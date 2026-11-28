@@ -55,6 +55,7 @@
   let consentInFlight = null;
   let autoTimer = null;
   let observer = null;
+  let consentRulesPromise = null;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -271,10 +272,237 @@
     }
   }
 
+  async function loadConsentRules() {
+    if (!consentRulesPromise) {
+      consentRulesPromise = (async () => {
+        try {
+          if (!chrome || !chrome.runtime || !chrome.runtime.getURL) return {};
+          const res = await fetch(chrome.runtime.getURL("rules/consent/rules.json"));
+          if (!res.ok) return {};
+          const data = await res.json();
+          return data && typeof data === "object" ? data : {};
+        } catch (error) {
+          log("warn", "Could not load Consent-O-Matic rules", error);
+          return {};
+        }
+      })();
+    }
+    return consentRulesPromise;
+  }
+
+  function queryConsentTarget(target, root = document) {
+    if (!target || typeof target !== "object") return [];
+    const selector = target.selector;
+    if (!selector) return [];
+    let matches = [];
+    try {
+      matches = Array.from(root.querySelectorAll(selector));
+    } catch (_error) {
+      return [];
+    }
+    if (Array.isArray(target.textFilter) && target.textFilter.length) {
+      const filters = target.textFilter.map((t) => String(t).toLowerCase());
+      matches = matches.filter((el) => {
+        const txt = clampText(el.innerText || el.textContent || "", 500).toLowerCase();
+        return filters.some((f) => txt.includes(f));
+      });
+    }
+    if (target.displayFilter) {
+      matches = matches.filter((el) => isVisible(el));
+    }
+    if (target.childFilter && target.childFilter.target) {
+      matches = matches.filter((el) => queryConsentTarget(target.childFilter.target, el).length > 0);
+    }
+    if (target.parent) {
+      matches = matches.filter((el) => {
+        const parent = el.parentElement;
+        return parent && queryConsentTarget(target.parent, parent.parentElement || document).includes(parent);
+      });
+    }
+    return matches;
+  }
+
+  function evalConsentMatcher(matcher) {
+    if (!matcher) return false;
+    if (Array.isArray(matcher)) return matcher.every((m) => evalConsentMatcher(m));
+    if (typeof matcher !== "object") return false;
+    const type = matcher.type || "css";
+    if (type === "url") {
+      try {
+        return new RegExp(matcher.url || "", "i").test(location.href);
+      } catch (_error) {
+        return false;
+      }
+    }
+    if (type === "css") {
+      return queryConsentTarget(matcher.target).length > 0;
+    }
+    if (type === "checkbox") {
+      const nodes = queryConsentTarget(matcher.target);
+      return nodes.some((n) => Boolean(n.checked));
+    }
+    return false;
+  }
+
+  function detectorMatches(detector) {
+    if (!detector || typeof detector !== "object") return false;
+    const present = detector.presentMatcher;
+    if (present && !evalConsentMatcher(present)) return false;
+    const showing = detector.showingMatcher;
+    if (showing && !evalConsentMatcher(showing)) return false;
+    return Boolean(present || showing);
+  }
+
+  async function runConsentAction(action, methodsMap, depth = 0) {
+    if (!action || typeof action !== "object" || depth > 12) return false;
+    let acted = false;
+    switch (action.type) {
+      case "list":
+        for (const sub of action.actions || []) {
+          if (await runConsentAction(sub, methodsMap, depth + 1)) acted = true;
+        }
+        return acted;
+      case "click": {
+        const nodes = queryConsentTarget(action.target);
+        for (const node of nodes) {
+          if (!isVisible(node)) continue;
+          try {
+            node.scrollIntoView({ block: "center", behavior: "instant" });
+            node.click();
+            acted = true;
+            await sleep(80);
+            if (!action.openInTab) break;
+          } catch (_error) {
+            // Try next node.
+          }
+        }
+        return acted;
+      }
+      case "wait":
+        await sleep(Math.min(Number(action.waitTime) || 150, 1500));
+        return true;
+      case "hide": {
+        for (const node of queryConsentTarget(action.target)) {
+          forceHideBanner(node);
+          acted = true;
+        }
+        return acted;
+      }
+      case "ifcss": {
+        const matched = queryConsentTarget(action.target).some((n) => isVisible(n));
+        const branch = matched ? action.trueAction : action.falseAction;
+        return branch ? runConsentAction(branch, methodsMap, depth + 1) : false;
+      }
+      case "foreach": {
+        const nodes = queryConsentTarget(action.target).slice(0, 20);
+        for (const node of nodes) {
+          if (action.action && action.action.type === "click" && isVisible(node)) {
+            try {
+              node.click();
+              acted = true;
+              await sleep(40);
+            } catch (_error) {
+              // Ignore individual toggle errors.
+            }
+          }
+        }
+        return acted;
+      }
+      case "runMethod": {
+        const targetMethod = action.method && methodsMap[action.method];
+        return targetMethod ? runConsentAction(targetMethod.action, methodsMap, depth + 1) : false;
+      }
+      case "consent": {
+        // Privacy-preserving preference: reject all non-essential categories (falseAction).
+        for (const item of action.consents || []) {
+          if (item.falseAction) {
+            if (await runConsentAction(item.falseAction, methodsMap, depth + 1)) acted = true;
+          } else if (item.toggleAction && item.matcher && evalConsentMatcher(item.matcher)) {
+            if (await runConsentAction(item.toggleAction, methodsMap, depth + 1)) acted = true;
+          }
+        }
+        return acted;
+      }
+      default:
+        return false;
+    }
+  }
+
+  async function runConsentOMatic() {
+    const rules = await loadConsentRules();
+    for (const [cmpName, rule] of Object.entries(rules)) {
+      if (!rule || !Array.isArray(rule.detectors) || !Array.isArray(rule.methods)) continue;
+      const matched = rule.detectors.some((det) => detectorMatches(det));
+      if (!matched) continue;
+
+      const methodsMap = {};
+      for (const m of rule.methods) {
+        if (m && m.name) methodsMap[m.name] = m;
+      }
+
+      let acted = false;
+      for (const stepName of ["OPEN_OPTIONS", "DO_CONSENT", "SAVE_CONSENT"]) {
+        if (methodsMap[stepName] && methodsMap[stepName].action) {
+          if (await runConsentAction(methodsMap[stepName].action, methodsMap, 0)) {
+            acted = true;
+            await sleep(160);
+          }
+        }
+      }
+      if (!acted && methodsMap.HIDE_CMP && methodsMap.HIDE_CMP.action) {
+        acted = await runConsentAction(methodsMap.HIDE_CMP.action, methodsMap, 0);
+      }
+
+      if (acted) {
+        await sleep(220);
+        const stillShowing = rule.detectors.some((det) => {
+          if (det.showingMatcher) return evalConsentMatcher(det.showingMatcher);
+          return false;
+        });
+        return { cmp: cmpName, acted: true, verified: !stillShowing };
+      }
+    }
+    return null;
+  }
+
   async function rejectConsent({ auto = false } = {}) {
     if (consentInFlight) return consentInFlight;
 
     consentInFlight = (async () => {
+      const started = Date.now();
+
+      // Tier 1: Known-CMP Consent-O-Matic rule interpreter
+      try {
+        const comResult = await runConsentOMatic();
+        if (comResult && comResult.acted) {
+          const remainingBanner = findConsentBanner();
+          const verified = Boolean(comResult.verified && (!remainingBanner || !isVisible(remainingBanner)));
+          if (!verified && remainingBanner) {
+            forceHideBanner(remainingBanner);
+          }
+          const result = {
+            found: true,
+            rejected: true,
+            tier: "consent-o-matic",
+            cmp: comResult.cmp,
+            method: `cmp:${comResult.cmp}`,
+            verified,
+            durationMs: Date.now() - started,
+            blockers: verified ? [] : ["CMP banner required local hide after rule"],
+            at: new Date().toISOString(),
+            url: location.href,
+            text: comResult.cmp,
+          };
+          consentResult = result;
+          log("info", `Consent rejected via Consent-O-Matic (${comResult.cmp}) in ${result.durationMs}ms`);
+          notifyBackground({ kind: "consent", ...result });
+          return result;
+        }
+      } catch (error) {
+        log("warn", "Consent-O-Matic tier failed; falling back", error);
+      }
+
+      // Tier 2: Generic ARIA/role/text scoring + fuzzy DOM walker
       let banner = findConsentBanner();
       let button = banner ? findRejectButton(banner) : null;
       let fuzzy = false;
@@ -302,54 +530,70 @@
           consentResult = {
             found: false,
             rejected: false,
+            tier: "none",
+            cmp: null,
             method: "none",
+            verified: false,
+            durationMs: Date.now() - started,
             blockers: [],
             at: new Date().toISOString(),
             url: location.href,
           };
         }
-        return consentResult || { found: false, rejected: false, method: "none", blockers: [] };
+        return consentResult || { found: false, rejected: false, tier: "none", cmp: null, method: "none", verified: false, durationMs: Date.now() - started, blockers: [] };
       }
 
       let method = "none";
+      let tier = "generic-scoring";
       const blockers = [];
       if (button) {
         try {
           button.scrollIntoView({ block: "center", behavior: "instant" });
           button.click();
           method = `${fuzzy ? "fuzzy" : "dom"}:${clampText(buttonText(button), 80) || button.tagName.toLowerCase()}`;
+          tier = fuzzy ? "dom-walker" : "generic-scoring";
         } catch (error) {
           blockers.push(`click failed: ${messageOf(error)}`);
         }
       }
 
+      let verified = false;
       if (method !== "none" && banner) {
-        const closed = await waitForConsentClosed(banner);
-        if (!closed) blockers.push("banner did not close normally");
+        verified = await waitForConsentClosed(banner);
+        if (!verified) blockers.push("banner did not close normally");
       }
 
+      // Tier 3: Local hide fallback
       if (banner) {
         const stillVisible = findConsentBanner();
         if (method === "none" || (stillVisible && isVisible(stillVisible))) {
           forceHideBanner(stillVisible || banner);
           method = method === "none" ? "dom-intervention" : `${method}+dom-intervention`;
+          tier = "local-hide";
+          verified = !isVisible(stillVisible || banner);
           if (!blockers.length) blockers.push("banner removed without a native reject control");
           await sleep(120);
         }
+      } else if (method !== "none") {
+        verified = true;
       }
 
       const result = {
         found: Boolean(banner || button),
         rejected: method !== "none",
+        tier,
+        cmp: null,
         method,
+        verified,
+        durationMs: Date.now() - started,
         blockers,
         at: new Date().toISOString(),
         url: location.href,
         text: clampText((banner || button) ? (banner || button).innerText || (banner || button).textContent || "" : "", 180),
       };
       consentResult = result;
-      if (result.rejected) log("info", `Consent banner rejected via ${method}`);
-      if (auto && result.rejected) notifyBackground({ kind: "consent", ...result });
+      if (result.rejected) log("info", `Consent banner rejected via ${method} (${tier}) in ${result.durationMs}ms`);
+      if (result.rejected) notifyBackground({ kind: "consent", ...result });
       return result;
     })().finally(() => {
       consentInFlight = null;

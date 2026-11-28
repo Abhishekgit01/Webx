@@ -10,7 +10,20 @@
     "tabs",
     "scripting",
     "activeTab",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "declarativeNetRequestFeedback"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "rules/consent/rules.json",
+        "rules/tracker_entities.json"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
   ],
   "host_permissions": [
     "<all_urls>"

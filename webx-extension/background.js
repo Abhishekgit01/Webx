@@ -73,7 +73,7 @@ function defaultState() {
     comparison: null,
     lastFill: null,
     lastRun: null,
-    metrics: { trackersBlocked: 0, tabs: 0, durationMs: 0 },
+    metrics: { trackersBlocked: 0, trackerOwners: {}, trackerSummary: "", tabs: 0, durationMs: 0 },
     aws: { status: "idle", detail: "Local only", runId: null, syncedAt: null },
     autoConsent: null,
     events: [],
@@ -401,6 +401,91 @@ async function openOrFocus(url) {
   const created = await chrome.tabs.create({ url, active: true });
   if (!created || !created.id) throw new Error(`Could not open ${url}`);
   return waitForTabReady(created.id);
+}
+
+let trackerMetaPromise = null;
+const tabMatchedRules = new Map();
+
+async function loadTrackerMetadata() {
+  if (!trackerMetaPromise) {
+    trackerMetaPromise = (async () => {
+      try {
+        const [entitiesRes, rulesRes] = await Promise.all([
+          fetch(chrome.runtime.getURL("rules/tracker_entities.json")),
+          fetch(chrome.runtime.getURL("rules/trackers.json")),
+        ]);
+        const entities = entitiesRes.ok ? (await entitiesRes.json()).domains || {} : {};
+        const rules = rulesRes.ok ? await rulesRes.json() : [];
+        const ruleIdToOwner = {};
+        for (const r of rules) {
+          const filter = (r.condition && r.condition.urlFilter) || "";
+          const domain = filter.replace(/^\|\|/, "").replace(/\^$/, "");
+          if (domain === "/shop/track/") {
+            ruleIdToOwner[r.id] = "Demo Tracker";
+          } else if (entities[domain]) {
+            ruleIdToOwner[r.id] = entities[domain].owner || "Unknown";
+          }
+        }
+        return { entities, ruleIdToOwner };
+      } catch (error) {
+        log("warn", "Could not load tracker metadata", error);
+        return { entities: {}, ruleIdToOwner: {} };
+      }
+    })();
+  }
+  return trackerMetaPromise;
+}
+
+if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.onRuleMatchedDebug) {
+  try {
+    chrome.declarativeNetRequest.onRuleMatchedDebug.addListener(async (info) => {
+      if (!info || !info.request || !info.request.tabId || info.request.tabId < 0) return;
+      const tabId = info.request.tabId;
+      const meta = await loadTrackerMetadata();
+      const owner = (info.rule && meta.ruleIdToOwner[info.rule.ruleId]) || "Tracker";
+      const entry = tabMatchedRules.get(tabId) || { count: 0, owners: {} };
+      entry.count += 1;
+      entry.owners[owner] = (entry.owners[owner] || 0) + 1;
+      tabMatchedRules.set(tabId, entry);
+    });
+  } catch (_error) {
+    // Debug feedback unavailable outside unpacked mode.
+  }
+}
+
+async function getTabTrackerReport(tabId, domFallbackCount = 0) {
+  const meta = await loadTrackerMetadata();
+  const owners = {};
+  let count = 0;
+
+  if (chrome.declarativeNetRequest && typeof chrome.declarativeNetRequest.getMatchedRules === "function") {
+    try {
+      const res = await chrome.declarativeNetRequest.getMatchedRules({ tabId });
+      for (const match of (res && res.rulesMatchedInfo) || []) {
+        const ruleId = match.rule && match.rule.ruleId;
+        const owner = meta.ruleIdToOwner[ruleId] || "Tracker";
+        owners[owner] = (owners[owner] || 0) + 1;
+        count += 1;
+      }
+    } catch (_error) {
+      // Fall back to onRuleMatchedDebug cache or DOM scan count.
+    }
+  }
+
+  if (count === 0 && tabMatchedRules.has(tabId)) {
+    const cached = tabMatchedRules.get(tabId);
+    count = cached.count;
+    Object.assign(owners, cached.owners);
+  }
+
+  if (count === 0 && domFallbackCount > 0) {
+    count = domFallbackCount;
+  }
+
+  const sortedOwners = Object.entries(owners).sort((a, b) => b[1] - a[1]);
+  const top = sortedOwners[0];
+  const summary = top && count > 0 ? `${top[1]} of ${count} blocked trackers belong to ${top[0]}` : "";
+  return { count, owners: Object.fromEntries(sortedOwners), summary };
 }
 
 async function resolveSourceTab(preferredId) {
@@ -926,7 +1011,11 @@ async function runMission() {
       method: "none",
       currentlyVisible: false,
     };
-    let trackerCount = clampNumber(scan && scan.trackers && scan.trackers.blocked);
+    const trackerReport = await getTabTrackerReport(
+      sourceTab.id,
+      clampNumber(scan && scan.trackers && scan.trackers.blocked)
+    );
+    let trackerCount = trackerReport.count;
 
     if (settings.autoConsent) {
       if (!consent.rejected && consent.currentlyVisible) {
@@ -951,6 +1040,8 @@ async function runMission() {
     const consentStatus = consent.rejected ? "done" : "skipped";
     await updateState((state) => {
       state.metrics.trackersBlocked = trackerCount;
+      state.metrics.trackerOwners = trackerReport.owners;
+      state.metrics.trackerSummary = trackerReport.summary;
       state.phases.consent = consentStatus;
     });
     await emit(

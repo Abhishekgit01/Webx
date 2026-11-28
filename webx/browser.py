@@ -2,14 +2,52 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .config import Settings
+
+_TRACKER_ENTITIES_PATH = Path(__file__).resolve().parent.parent / "webx-extension" / "rules" / "tracker_entities.json"
+_TRACKER_DOMAINS_CACHE: dict[str, dict[str, Any]] | None = None
+
+
+def load_tracker_entities() -> dict[str, dict[str, Any]]:
+    global _TRACKER_DOMAINS_CACHE
+    if _TRACKER_DOMAINS_CACHE is None:
+        try:
+            data = json.loads(_TRACKER_ENTITIES_PATH.read_text(encoding="utf-8"))
+            _TRACKER_DOMAINS_CACHE = data.get("domains", {}) if isinstance(data, dict) else {}
+        except Exception:
+            _TRACKER_DOMAINS_CACHE = {}
+    return _TRACKER_DOMAINS_CACHE
+
+
+def lookup_tracker_owner(url: str) -> tuple[bool, str]:
+    """Check if URL matches Tracker Radar blocklist or local patterns; return (blocked, owner)."""
+    if any(pattern.search(url) for pattern in TRACKER_PATTERNS):
+        host = (urlparse(url).hostname or "").lower()
+        entities = load_tracker_entities()
+        if host in entities:
+            return True, entities[host].get("owner") or "Unknown"
+        if "/track/" in url:
+            return True, "First-party Demo Tracker"
+        return True, host or "Tracker"
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return False, ""
+    entities = load_tracker_entities()
+    parts = host.split(".")
+    for i in range(len(parts) - 1):
+        candidate = ".".join(parts[i:])
+        if candidate in entities:
+            return True, entities[candidate].get("owner") or "Unknown"
+    return False, ""
 
 TRACKER_PATTERNS = [
     re.compile(r"/track/", re.I),
@@ -152,6 +190,7 @@ class BrowserSession:
         self.browser = None
         self.context = None
         self.blocked_trackers: list[str] = []
+        self.blocked_tracker_owners: dict[str, int] = {}
         self._shot_index = 0
         self.artifacts = Path(settings.artifacts_dir) / "latest"
         self.artifacts.mkdir(parents=True, exist_ok=True)
@@ -219,9 +258,11 @@ class BrowserSession:
 
     def _route(self, route) -> None:
         url = route.request.url
-        if any(pattern.search(url) for pattern in TRACKER_PATTERNS):
+        matched, owner = lookup_tracker_owner(url)
+        if matched:
             if url not in self.blocked_trackers:
                 self.blocked_trackers.append(url)
+                self.blocked_tracker_owners[owner] = self.blocked_tracker_owners.get(owner, 0) + 1
             try:
                 route.abort("blockedbyclient")
             except Exception:
@@ -231,6 +272,13 @@ class BrowserSession:
             route.continue_()
         except Exception:
             pass
+
+    def blocked_tracker_summary(self) -> dict[str, Any]:
+        total = len(self.blocked_trackers)
+        owners = dict(sorted(self.blocked_tracker_owners.items(), key=lambda item: (-item[1], item[0])))
+        top_owner = next(iter(owners.items()), None)
+        summary = f"{top_owner[1]} of {total} blocked trackers belong to {top_owner[0]}" if top_owner and total else ""
+        return {"count": total, "owners": owners, "summary": summary}
 
     def open_tab(self, url: str, *, wait_until: str = "domcontentloaded") -> Any:
         if not self.context:

@@ -240,7 +240,12 @@ function renderMetrics(metrics) {
   const trackers = $("metric-trackers");
   const tabs = $("metric-tabs");
   const duration = $("metric-duration");
-  if (trackers) trackers.textContent = String(value.trackersBlocked || 0);
+  if (trackers) {
+    trackers.textContent = String(value.trackersBlocked || 0);
+    trackers.title = value.trackerSummary || "";
+    const label = trackers.nextElementSibling;
+    if (label) label.textContent = value.trackerSummary || "Trackers blocked";
+  }
   if (tabs) tabs.textContent = String(value.tabs || 0);
   if (duration) duration.textContent = value.durationMs ? formatDuration(value.durationMs) : "0.0s";
 }

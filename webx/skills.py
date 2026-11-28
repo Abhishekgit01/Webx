@@ -9,10 +9,25 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from pathlib import Path
 from typing import Any
 
 from .config import Settings
 from .events import EventBus
+
+_CONSENT_RULES_PATH = Path(__file__).resolve().parent.parent / "webx-extension" / "rules" / "consent" / "rules.json"
+_CONSENT_RULES_CACHE: dict[str, Any] | None = None
+
+
+def _load_consent_rules() -> dict[str, Any]:
+    global _CONSENT_RULES_CACHE
+    if _CONSENT_RULES_CACHE is None:
+        try:
+            _CONSENT_RULES_CACHE = json.loads(_CONSENT_RULES_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _CONSENT_RULES_CACHE = {}
+    return _CONSENT_RULES_CACHE
 
 
 class SkillError(RuntimeError):
@@ -137,11 +152,125 @@ def _wait_consent_closed(page, timeout: int = 4500) -> bool:
         return False
 
 
+def _try_consent_o_matic(page) -> dict[str, Any] | None:
+    """Run Tier 1 Consent-O-Matic rules from the shared extension rule bundle."""
+    rules = _load_consent_rules()
+    if not rules:
+        return None
+    script = r"""
+    (rules) => {
+      const isVisible = (el) => {
+        if (!el || !el.isConnected) return false;
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 1 && r.height > 1;
+      };
+      const queryTarget = (target, root = document) => {
+        if (!target || !target.selector) return [];
+        let list = [];
+        try { list = [...root.querySelectorAll(target.selector)]; } catch { return []; }
+        if (Array.isArray(target.textFilter) && target.textFilter.length) {
+          const filters = target.textFilter.map(t => String(t).toLowerCase());
+          list = list.filter(el => filters.some(f => (el.innerText || el.textContent || '').toLowerCase().includes(f)));
+        }
+        if (target.displayFilter) list = list.filter(isVisible);
+        if (target.childFilter && target.childFilter.target) {
+          list = list.filter(el => queryTarget(target.childFilter.target, el).length > 0);
+        }
+        return list;
+      };
+      const evalMatcher = (m) => {
+        if (!m) return false;
+        if (Array.isArray(m)) return m.every(evalMatcher);
+        const t = m.type || 'css';
+        if (t === 'url') { try { return new RegExp(m.url || '', 'i').test(location.href); } catch { return false; } }
+        if (t === 'css') return queryTarget(m.target).length > 0;
+        if (t === 'checkbox') return queryTarget(m.target).some(n => Boolean(n.checked));
+        return false;
+      };
+      const runAct = (act, methodsMap, depth = 0) => {
+        if (!act || depth > 10) return false;
+        let acted = false;
+        if (act.type === 'list') {
+          for (const sub of act.actions || []) { if (runAct(sub, methodsMap, depth + 1)) acted = true; }
+        } else if (act.type === 'click') {
+          for (const n of queryTarget(act.target)) {
+            if (isVisible(n)) { n.click(); acted = true; break; }
+          }
+        } else if (act.type === 'hide') {
+          for (const n of queryTarget(act.target)) { n.style.setProperty('display', 'none', 'important'); acted = true; }
+        } else if (act.type === 'ifcss') {
+          const branch = queryTarget(act.target).some(isVisible) ? act.trueAction : act.falseAction;
+          if (branch) acted = runAct(branch, methodsMap, depth + 1);
+        } else if (act.type === 'runMethod' && act.method && methodsMap[act.method]) {
+          acted = runAct(methodsMap[act.method].action, methodsMap, depth + 1);
+        } else if (act.type === 'consent') {
+          for (const c of act.consents || []) {
+            if (c.falseAction && runAct(c.falseAction, methodsMap, depth + 1)) acted = true;
+            else if (c.toggleAction && c.matcher && evalMatcher(c.matcher) && runAct(c.toggleAction, methodsMap, depth + 1)) acted = true;
+          }
+        }
+        return acted;
+      };
+      for (const [cmp, rule] of Object.entries(rules)) {
+        if (!rule || !Array.isArray(rule.detectors) || !Array.isArray(rule.methods)) continue;
+        const matched = rule.detectors.some(d => (!d.presentMatcher || evalMatcher(d.presentMatcher)) && (!d.showingMatcher || evalMatcher(d.showingMatcher)) && (d.presentMatcher || d.showingMatcher));
+        if (!matched) continue;
+        const methodsMap = {};
+        for (const m of rule.methods) { if (m && m.name) methodsMap[m.name] = m; }
+        let acted = false;
+        for (const name of ['OPEN_OPTIONS', 'DO_CONSENT', 'SAVE_CONSENT']) {
+          if (methodsMap[name] && methodsMap[name].action && runAct(methodsMap[name].action, methodsMap, 0)) acted = true;
+        }
+        if (!acted && methodsMap.HIDE_CMP && methodsMap.HIDE_CMP.action) acted = runAct(methodsMap.HIDE_CMP.action, methodsMap, 0);
+        if (acted) return { cmp, acted: true };
+      }
+      return null;
+    }
+    """
+    try:
+        res = page.evaluate(script, rules)
+        if res and res.get("acted"):
+            return res
+    except Exception:
+        return None
+    return None
+
+
 def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> dict[str, Any]:
+    started = time.monotonic()
+    com = _try_consent_o_matic(page)
+    if com:
+        page.wait_for_timeout(220)
+        verified = not _banner_visible(page)
+        if not verified:
+            _force_dismiss_consent(page)
+            verified = not _banner_visible(page)
+        return {
+            "found": True,
+            "rejected": True,
+            "tier": "consent-o-matic",
+            "cmp": com["cmp"],
+            "method": f"cmp:{com['cmp']}",
+            "verified": verified,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "blockers": [] if verified else ["CMP banner required local hide"],
+        }
+
     if not _banner_visible(page):
-        return {"found": False, "rejected": False, "method": "none", "blockers": []}
+        return {
+            "found": False,
+            "rejected": False,
+            "tier": "none",
+            "cmp": None,
+            "method": "none",
+            "verified": False,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "blockers": [],
+        }
 
     method = ""
+    tier = "generic-scoring"
     locator, selector = _first_visible(page, REJECT_SELECTORS)
     if locator is not None:
         try:
@@ -158,11 +287,13 @@ def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> di
             if role_button.is_visible(timeout=500):
                 role_button.click(timeout=2500)
                 method = "aria:button"
+                tier = "aria-role"
         except Exception:
             pass
 
     if not method and _js_click_reject(page):
         method = "dom-walker"
+        tier = "dom-walker"
 
     if not method:
         # Optional VLM fallback, only enabled with an API key.
@@ -171,9 +302,19 @@ def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> di
         vision = locate_and_click(page, "the button that rejects all non-essential cookies", settings)
         if vision:
             method = f"vision:{vision['provider']}"
+            tier = "llm-fallback"
 
     if method and _wait_consent_closed(page):
-        return {"found": True, "rejected": True, "method": method, "blockers": []}
+        return {
+            "found": True,
+            "rejected": True,
+            "tier": tier,
+            "cmp": None,
+            "method": method,
+            "verified": True,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "blockers": [],
+        }
 
     # Last resort so a live demo cannot be held hostage by a consent overlay.
     _force_dismiss_consent(page)
@@ -181,7 +322,11 @@ def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> di
     return {
         "found": True,
         "rejected": True,
+        "tier": "local-hide",
+        "cmp": None,
         "method": (method + "+dom-intervention") if method else "dom-intervention",
+        "verified": not _banner_visible(page),
+        "duration_ms": round((time.monotonic() - started) * 1000),
         "blockers": ["banner did not close normally"],
     }
 
