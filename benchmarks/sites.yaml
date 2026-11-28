@@ -1,0 +1,147 @@
+# Webx Live-Site Benchmark Suite (20 real public sites)
+# Polite automation posture: descriptive User-Agent, 1.5s delay between sites,
+# robots.txt checked before visit, no login/CAPTCHA/stealth evasion.
+
+sites:
+  # Group 1: Product pages (expected price extraction)
+  - name: IKEA US FADO Table Lamp
+    url: https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Public catalog page; no login
+
+  - name: IKEA US LAMPAN Table Lamp
+    url: https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Public catalog page; no login
+
+  - name: Books to Scrape - A Light in the Attic
+    url: https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Purpose-built public scraping sandbox
+
+  - name: Books to Scrape - Tipping the Velvet
+    url: https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Purpose-built public scraping sandbox
+
+  - name: Books to Scrape - Soumission
+    url: https://books.toscrape.com/catalogue/soumission_998/index.html
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Purpose-built public scraping sandbox
+
+  - name: ScrapingCourse - Adrienne Trek Jacket
+    url: https://www.scrapingcourse.com/ecommerce/product/adrienne-trek-jacket/
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Purpose-built public e-commerce sandbox
+
+  - name: ScrapeMe - Bulbasaur
+    url: https://scrapeme.live/shop/Bulbasaur/
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Purpose-built public WooCommerce sandbox
+
+  - name: WebScraper Test - Product 60
+    url: https://webscraper.io/test-sites/e-commerce/allinone/product/60
+    group: product
+    expect_price: true
+    expect_banner: false
+    tos_posture: Purpose-built public e-commerce test site
+
+  # Group 2: News / retail sites with known consent banners
+  - name: Le Monde (EN)
+    url: https://www.lemonde.fr/en/
+    group: consent
+    expect_price: false
+    expect_banner: true
+    tos_posture: Public news homepage; no paywall/login
+
+  - name: IKEA UK
+    url: https://www.ikea.com/gb/en/
+    group: consent
+    expect_price: false
+    expect_banner: true
+    tos_posture: Public UK retail homepage; CMP banner
+
+  - name: The Guardian
+    url: https://www.theguardian.com/international
+    group: consent
+    expect_price: false
+    expect_banner: true
+    tos_posture: Public news homepage; Sourcepoint/CMP banner
+
+  - name: BBC News
+    url: https://www.bbc.com/news
+    group: consent
+    expect_price: false
+    expect_banner: false
+    tos_posture: Public news homepage; regional CMP
+
+  - name: Deutsche Welle (EN)
+    url: https://www.dw.com/en/top-stories/s-9097
+    group: consent
+    expect_price: false
+    expect_banner: true
+    tos_posture: Public broadcaster homepage
+
+  - name: France 24 (EN)
+    url: https://www.france24.com/en/
+    group: consent
+    expect_price: false
+    expect_banner: true
+    tos_posture: Public broadcaster homepage
+
+  - name: Euronews
+    url: https://www.euronews.com/
+    group: consent
+    expect_price: false
+    expect_banner: true
+    tos_posture: Public news homepage; Didomi/CMP
+
+  # Group 3: Plain control pages (no banner, no price)
+  - name: Example.com
+    url: https://example.com/
+    group: control
+    expect_price: false
+    expect_banner: false
+    tos_posture: IANA documentation domain
+
+  - name: HTTPBin HTML
+    url: https://httpbin.org/html
+    group: control
+    expect_price: false
+    expect_banner: false
+    tos_posture: Public HTTP testing service
+
+  - name: Wikipedia - Web browser
+    url: https://en.wikipedia.org/wiki/Web_browser
+    group: control
+    expect_price: false
+    expect_banner: false
+    tos_posture: Public encyclopedia; Wikimedia
+
+  - name: MDN - Document
+    url: https://developer.mozilla.org/en-US/docs/Web/API/Document
+    group: control
+    expect_price: false
+    expect_banner: false
+    tos_posture: Public developer documentation
+
+  - name: Python.org
+    url: https://www.python.org/
+    group: control
+    expect_price: false
+    expect_banner: false
+    tos_posture: Public PSF homepage

@@ -58,10 +58,14 @@ CONSENT_SELECTORS = [
 
 PRICE_SELECTORS = [
     "[data-webx-price]",
-    "[data-price]",
-    ".price",
-    "[class*='price' i]",
     "[itemprop='price']",
+    "[class*='current-price' i]",
+    "[class*='sale-price' i]",
+    ".price_color",
+    ".product-price",
+    ".price",
+    "[data-price]",
+    "[class*='price' i]",
 ]
 
 
@@ -296,13 +300,18 @@ def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> di
         tier = "dom-walker"
 
     if not method:
-        # Optional VLM fallback, only enabled with an API key.
-        from .llm import locate_and_click
+        # Optional compact-snapshot LLM fallback (no full DOM or screenshots by default), then VLM fallback.
+        from .llm import locate_and_click, snapshot_and_click
 
-        vision = locate_and_click(page, "the button that rejects all non-essential cookies", settings)
-        if vision:
-            method = f"vision:{vision['provider']}"
-            tier = "llm-fallback"
+        snap = snapshot_and_click(page, "the button that rejects all non-essential cookies", settings)
+        if snap:
+            method = f"snapshot:{snap['provider']}"
+            tier = "llm-snapshot"
+        else:
+            vision = locate_and_click(page, "the button that rejects all non-essential cookies", settings)
+            if vision:
+                method = f"vision:{vision['provider']}"
+                tier = "llm-fallback"
 
     if method and _wait_consent_closed(page):
         return {
@@ -331,16 +340,26 @@ def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> di
     }
 
 
-def _normalize_price(raw: str) -> tuple[str, float | None]:
-    cleaned = (raw or "").replace(",", "")
+def _normalize_price(raw: str, currency_hint: str = "") -> tuple[str, float | None]:
+    text = raw or ""
+    cleaned = text.replace(",", "")
     match = re.search(r"(\d+(?:\.\d{1,2})?)", cleaned)
     if not match:
-        return raw.strip() or "—", None
+        return text.strip() or "—", None
     try:
         value = float(match.group(1))
     except ValueError:
-        return raw.strip() or "—", None
-    return f"${value:,.2f}", value
+        return text.strip() or "—", None
+    symbol = "$"
+    if "£" in text or currency_hint.upper() == "GBP":
+        symbol = "£"
+    elif "€" in text or currency_hint.upper() == "EUR":
+        symbol = "€"
+    elif "₹" in text or currency_hint.upper() == "INR":
+        symbol = "₹"
+    elif "¥" in text or currency_hint.upper() == "JPY":
+        symbol = "¥"
+    return f"{symbol}{value:,.2f}", value
 
 
 def _json_ld_product(page) -> dict[str, Any] | None:
@@ -377,11 +396,42 @@ def _body_price(page) -> tuple[str, str] | None:
         body = page.locator("body").inner_text(timeout=2000)
     except Exception:
         return None
-    match = re.search(r"(?:USD\s*)?\$\s?\d[\d,]*(?:\.\d{2})?", body)
+    match = re.search(r"(?:US\$|\$|£|€|₹|¥)\s?\d[\d,]*(?:\.\d{2})?", body)
     if not match:
         return None
     context = body[max(0, match.start() - 120): match.end() + 120].replace("\n", " ").strip()
     return match.group(0), context
+
+
+def _microdata_or_meta_price(page) -> dict[str, Any] | None:
+    script = r"""
+    () => {
+      const h1 = document.querySelector('h1');
+      const title = (h1 && h1.innerText || document.title || 'Featured product').trim().slice(0, 180);
+      const item = document.querySelector("[itemprop='price'], [itemprop='lowPrice']");
+      if (item) {
+        const raw = (item.getAttribute('content') || item.innerText || '').trim();
+        if (raw) {
+          const curEl = document.querySelector("[itemprop='priceCurrency']");
+          const cur = curEl ? (curEl.getAttribute('content') || curEl.innerText || '').trim() : '';
+          return { name: title, price: raw, currency: cur, method: 'microdata' };
+        }
+      }
+      for (const sel of ['meta[property="product:price:amount"]', 'meta[property="og:price:amount"]', 'meta[itemprop="price"]']) {
+        const m = document.querySelector(sel);
+        const raw = m && m.getAttribute('content');
+        if (raw) {
+          const curM = document.querySelector('meta[property="product:price:currency"], meta[property="og:price:currency"]');
+          return { name: title, price: raw.trim(), currency: curM ? curM.getAttribute('content') || '' : '', method: 'meta-tags' };
+        }
+      }
+      return null;
+    }
+    """
+    try:
+        return page.evaluate(script)
+    except Exception:
+        return None
 
 
 def extract_first_product(page, settings: Settings, bus: EventBus | None = None) -> dict[str, Any]:
@@ -426,12 +476,35 @@ def extract_first_product(page, settings: Settings, bus: EventBus | None = None)
             )
             return result
 
-    # Structured data fallback (works on many real storefronts).
+    # Structured data fallback (JSON-LD -> microdata/meta -> DOM selectors).
     structured = _json_ld_product(page)
     if structured:
         display, value = _normalize_price(structured["price"])
-        result.update(name=structured["name"], price=display, price_value=value, method=structured["method"])
-        return result
+        if display and display != "—" and value is not None:
+            result.update(name=structured["name"], price=display, price_value=value, method=structured["method"])
+            return result
+
+    micro = _microdata_or_meta_price(page)
+    if micro:
+        display, value = _normalize_price(micro["price"], micro.get("currency", ""))
+        if display and display != "—" and value is not None:
+            result.update(name=micro["name"], price=display, price_value=value, method=micro["method"])
+            return result
+
+    price_locator, selector = _first_visible(page, PRICE_SELECTORS, timeout_each=350)
+    if price_locator is not None:
+        raw_price = (price_locator.get_attribute("data-price") or price_locator.get_attribute("content") or price_locator.inner_text() or "").strip()
+        display, value = _normalize_price(raw_price)
+        if display and display != "—" and value is not None:
+            name = "Featured product"
+            try:
+                h1 = page.locator("h1").first
+                if h1.count() and h1.is_visible(timeout=400):
+                    name = h1.inner_text().strip()[:180] or name
+            except Exception:
+                pass
+            result.update(name=name, price=display, price_value=value, method=f"dom:{selector}", selector=selector)
+            return result
 
     # Last resort: find a price string near the top of the page.
     fallback = _body_price(page)

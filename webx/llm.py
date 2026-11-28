@@ -10,11 +10,112 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from .config import Settings
+
+_SNAPSHOT_PROMPT = """You are a browser automation assistant.
+Given a compact list of interactive elements (ref, role, name) on the page, pick the single ref that best accomplishes the goal.
+Return ONLY compact JSON: {"found": true, "ref": "<ref>", "reason": "..."}.
+If none match, return {"found": false, "ref": "", "reason": "..."}."""
+
+
+def snapshot_llm_available(settings: Settings) -> bool:
+    return bool(settings.openai_api_key or settings.anthropic_api_key or os.getenv("OLLAMA_HOST"))
+
+
+def build_compact_snapshot(page, limit: int = 40) -> list[dict[str, str]]:
+    """Build a compact accessibility-style snapshot of interactive elements (role, name, ref)."""
+    script = r"""
+    (limit) => {
+      const out = [];
+      const isVisible = (el) => {
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 1 && r.height > 1;
+      };
+      const nodes = document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [role="link"]');
+      let idx = 0;
+      for (const el of nodes) {
+        if (out.length >= limit) break;
+        if (!isVisible(el)) continue;
+        const role = el.getAttribute('role') || el.tagName.toLowerCase();
+        const name = (el.innerText || el.getAttribute('aria-label') || el.value || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (!name) continue;
+        const ref = `e${++idx}`;
+        el.setAttribute('data-webx-ref', ref);
+        out.push({ ref, role, name });
+      }
+      return out;
+    }
+    """
+    try:
+        return page.evaluate(script, limit) or []
+    except Exception:
+        return []
+
+
+def snapshot_and_click(page, goal: str, settings: Settings) -> dict[str, Any] | None:
+    """Compact-snapshot LLM fallback (no full DOM, no screenshots by default)."""
+    if not snapshot_llm_available(settings):
+        return None
+    items = build_compact_snapshot(page)
+    if not items:
+        return None
+    prompt = f"{_SNAPSHOT_PROMPT}\n\nGoal: {goal}\nElements:\n" + "\n".join(
+        f"- [{item['ref']}] ({item['role']}) {item['name']}" for item in items
+    )
+    try:
+        import httpx
+
+        provider = ""
+        text = ""
+        if settings.openai_api_key:
+            provider = "openai"
+            r = httpx.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+                json={"model": settings.openai_model, "temperature": 0, "max_tokens": 120, "messages": [{"role": "user", "content": prompt}]},
+                timeout=20,
+            )
+            r.raise_for_status()
+            text = r.json()["choices"][0]["message"]["content"]
+        elif settings.anthropic_api_key:
+            provider = "anthropic"
+            r = httpx.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={"x-api-key": settings.anthropic_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                json={"model": settings.anthropic_model, "max_tokens": 120, "temperature": 0, "messages": [{"role": "user", "content": prompt}]},
+                timeout=20,
+            )
+            r.raise_for_status()
+            text = r.json()["content"][0]["text"]
+        elif os.getenv("OLLAMA_HOST"):
+            provider = "ollama"
+            host = os.environ["OLLAMA_HOST"].rstrip("/")
+            model = os.getenv("OLLAMA_MODEL", "llama3.2")
+            r = httpx.post(
+                f"{host}/api/generate",
+                json={"model": model, "prompt": prompt, "stream": False},
+                timeout=20,
+            )
+            r.raise_for_status()
+            text = r.json().get("response", "")
+
+        parsed = _extract_json(text)
+        ref = str(parsed.get("ref") or "").strip()
+        if not parsed.get("found") or not ref:
+            return None
+        loc = page.locator(f"[data-webx-ref='{ref}']").first
+        if loc.count() and loc.is_visible(timeout=500):
+            loc.click(timeout=2000)
+            return {"provider": provider, "ref": ref, "reason": str(parsed.get("reason") or "")}
+    except Exception:
+        return None
+    return None
 
 _PROMPT = """You are a browser automation vision model.
 Find the UI control described below in this screenshot and return its click point.

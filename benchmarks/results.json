@@ -1,0 +1,528 @@
+{
+  "run_at": "2026-11-28T19:26:16+00:00",
+  "total_sites": 20,
+  "loaded_ok": 19,
+  "product_pass": 7,
+  "product_total": 8,
+  "consent_detected": 1,
+  "consent_rejected": 1,
+  "consent_total": 7,
+  "control_pass": 5,
+  "control_total": 5,
+  "failures": {
+    "blocked by robots.txt": 1,
+    "no banner": 5
+  },
+  "results": [
+    {
+      "name": "IKEA US FADO Table Lamp",
+      "url": "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/",
+      "group": "product",
+      "robots": "allowed",
+      "tos_posture": "Public catalog page; no login",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": true,
+        "rejected": true,
+        "tier": "local-hide",
+        "cmp": null,
+        "method": "dom-intervention",
+        "verified": true
+      },
+      "price": {
+        "name": "FADO Table lamp - white 10 \"",
+        "price": "$29.99",
+        "price_value": 29.99,
+        "method": "json-ld"
+      },
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 6.24,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "IKEA US LAMPAN Table Lamp",
+      "url": "https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/",
+      "group": "product",
+      "robots": "allowed",
+      "tos_posture": "Public catalog page; no login",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": true,
+        "rejected": true,
+        "tier": "local-hide",
+        "cmp": null,
+        "method": "dom-intervention",
+        "verified": true
+      },
+      "price": {
+        "name": "Featured product",
+        "price": "$10.00",
+        "price_value": 10.0,
+        "method": "text-regex"
+      },
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 5.74,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Books to Scrape - A Light in the Attic",
+      "url": "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html",
+      "group": "product",
+      "robots": "no-robots",
+      "tos_posture": "Purpose-built public scraping sandbox",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": {
+        "name": "A Light in the Attic",
+        "price": "\u00a351.77",
+        "price_value": 51.77,
+        "method": "dom:.price_color"
+      },
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 4.73,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Books to Scrape - Tipping the Velvet",
+      "url": "https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html",
+      "group": "product",
+      "robots": "no-robots",
+      "tos_posture": "Purpose-built public scraping sandbox",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": {
+        "name": "Tipping the Velvet",
+        "price": "\u00a353.74",
+        "price_value": 53.74,
+        "method": "dom:.price_color"
+      },
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 4.59,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Books to Scrape - Soumission",
+      "url": "https://books.toscrape.com/catalogue/soumission_998/index.html",
+      "group": "product",
+      "robots": "no-robots",
+      "tos_posture": "Purpose-built public scraping sandbox",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": {
+        "name": "Soumission",
+        "price": "\u00a350.10",
+        "price_value": 50.1,
+        "method": "dom:.price_color"
+      },
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 4.58,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "ScrapingCourse - Adrienne Trek Jacket",
+      "url": "https://www.scrapingcourse.com/ecommerce/product/adrienne-trek-jacket/",
+      "group": "product",
+      "robots": "disallowed",
+      "tos_posture": "Purpose-built public e-commerce sandbox",
+      "loaded_ok": false,
+      "http_status": null,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none"
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 0.0,
+      "failure_category": "blocked by robots.txt",
+      "error": null
+    },
+    {
+      "name": "ScrapeMe - Bulbasaur",
+      "url": "https://scrapeme.live/shop/Bulbasaur/",
+      "group": "product",
+      "robots": "allowed",
+      "tos_posture": "Purpose-built public WooCommerce sandbox",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": {
+        "name": "Bulbasaur",
+        "price": "$63.00",
+        "price_value": 63.0,
+        "method": "json-ld"
+      },
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 7.55,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "WebScraper Test - Product 60",
+      "url": "https://webscraper.io/test-sites/e-commerce/allinone/product/60",
+      "group": "product",
+      "robots": "allowed",
+      "tos_posture": "Purpose-built public e-commerce test site",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": {
+        "name": "Test Sites",
+        "price": "$295.99",
+        "price_value": 295.99,
+        "method": "microdata"
+      },
+      "trackers_blocked": 2,
+      "tracker_owners": {
+        "termly.io": 1,
+        "www.googletagmanager.com": 1
+      },
+      "duration_s": 3.09,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Le Monde (EN)",
+      "url": "https://www.lemonde.fr/en/",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public news homepage; no paywall/login",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 2,
+      "tracker_owners": {
+        "Magnite": 1,
+        "cdn.amplitude.com": 1
+      },
+      "duration_s": 2.94,
+      "failure_category": "no banner",
+      "error": null
+    },
+    {
+      "name": "IKEA UK",
+      "url": "https://www.ikea.com/gb/en/",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public UK retail homepage; CMP banner",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": true,
+        "rejected": true,
+        "tier": "generic-scoring",
+        "cmp": null,
+        "method": "dom:#onetrust-reject-all-handler",
+        "verified": true
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 5.17,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "The Guardian",
+      "url": "https://www.theguardian.com/international",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public news homepage; Sourcepoint/CMP banner",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 3.43,
+      "failure_category": "no banner",
+      "error": null
+    },
+    {
+      "name": "BBC News",
+      "url": "https://www.bbc.com/news",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public news homepage; regional CMP",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 3.38,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Deutsche Welle (EN)",
+      "url": "https://www.dw.com/en/top-stories/s-9097",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public broadcaster homepage",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 1,
+      "tracker_owners": {
+        "Akamai": 1
+      },
+      "duration_s": 3.53,
+      "failure_category": "no banner",
+      "error": null
+    },
+    {
+      "name": "France 24 (EN)",
+      "url": "https://www.france24.com/en/",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public broadcaster homepage",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 1,
+      "tracker_owners": {
+        "Chartbeat": 1
+      },
+      "duration_s": 3.32,
+      "failure_category": "no banner",
+      "error": null
+    },
+    {
+      "name": "Euronews",
+      "url": "https://www.euronews.com/",
+      "group": "consent",
+      "robots": "allowed",
+      "tos_posture": "Public news homepage; Didomi/CMP",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 6,
+      "tracker_owners": {
+        "Chartbeat": 2,
+        "Adobe": 1,
+        "Connatix": 1,
+        "DoubleVerify": 1,
+        "securepubads.g.doubleclick.net": 1
+      },
+      "duration_s": 3.64,
+      "failure_category": "no banner",
+      "error": null
+    },
+    {
+      "name": "Example.com",
+      "url": "https://example.com/",
+      "group": "control",
+      "robots": "no-robots",
+      "tos_posture": "IANA documentation domain",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 2.82,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "HTTPBin HTML",
+      "url": "https://httpbin.org/html",
+      "group": "control",
+      "robots": "allowed",
+      "tos_posture": "Public HTTP testing service",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 3.23,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Wikipedia - Web browser",
+      "url": "https://en.wikipedia.org/wiki/Web_browser",
+      "group": "control",
+      "robots": "allowed",
+      "tos_posture": "Public encyclopedia; Wikimedia",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 3.09,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "MDN - Document",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document",
+      "group": "control",
+      "robots": "allowed",
+      "tos_posture": "Public developer documentation",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 3.03,
+      "failure_category": null,
+      "error": null
+    },
+    {
+      "name": "Python.org",
+      "url": "https://www.python.org/",
+      "group": "control",
+      "robots": "allowed",
+      "tos_posture": "Public PSF homepage",
+      "loaded_ok": true,
+      "http_status": 200,
+      "consent": {
+        "found": false,
+        "rejected": false,
+        "tier": "none",
+        "cmp": null,
+        "method": "none",
+        "verified": false
+      },
+      "price": null,
+      "trackers_blocked": 0,
+      "tracker_owners": {},
+      "duration_s": 3.11,
+      "failure_category": null,
+      "error": null
+    }
+  ]
+}
