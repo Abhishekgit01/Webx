@@ -2,12 +2,14 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_TARGET_FORM_URL = "http://127.0.0.1:4173/form/";
+const DEFAULT_TARGET_FORM_URL =
+  "https://docs.google.com/forms/d/e/1FAIpQLSc4DxOKb7AUBpN01aqSON1BdUWjx1Pxo682dH59GVoWgcXj6Q/viewform";
 const PHASES = ["consent", "capture", "handoff", "fill", "verify"];
 const QUICK_COMMANDS = {
   mission: "Get price and apply to target form",
   privacy: "Reject all cookies",
   capture: "Capture the price",
+  compare: "Compare prices",
   fill: "Fill the target form",
   reset: "Reset the session",
 };
@@ -332,6 +334,30 @@ function syncLiveTimer() {
   renderRunTime();
 }
 
+function renderComparison(comparison) {
+  const box = $("compare-list");
+  if (!box) return;
+  if (!comparison || !Array.isArray(comparison.items) || comparison.items.length < 2) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = "";
+  const heading = document.createElement("p");
+  heading.className = "capture-meta";
+  heading.textContent = `Compared ${comparison.items.length} tabs · Lowest selected`;
+  box.appendChild(heading);
+
+  comparison.items.forEach((item, index) => {
+    const row = document.createElement("div");
+    row.className = "capture-meta";
+    const badge = index === 0 ? "BEST · " : "";
+    row.textContent = `${badge}${item.price} — ${item.host || shortUrl(item.url)} (${item.name})`;
+    box.appendChild(row);
+  });
+}
+
 function renderState(raw) {
   const state = raw && typeof raw === "object" ? raw : EMPTY_STATE();
   ui.lastState = state;
@@ -350,6 +376,7 @@ function renderState(raw) {
 
   renderPhases(state.phases || {});
   renderCapture(state.capture || null);
+  renderComparison(state.comparison || null);
   renderMetrics(state.metrics || {});
   renderCloud(state.aws || {});
   renderLogs(state.events || []);
@@ -852,6 +879,8 @@ async function submitCommand(text, options = {}) {
       showToast("No blocking consent banner found.");
     } else if (intent === "capture" && response.capture) {
       showToast(`Captured ${response.capture.price}.`);
+    } else if (intent === "compare" && response.comparison && response.comparison.winner) {
+      showToast(`Compared ${response.comparison.items.length} sites — best: ${response.comparison.winner.price}.`);
     } else if (intent === "fill" || intent === "mission") {
       showToast("Mission complete. Receipt verified.");
     } else if (intent === "reset") {

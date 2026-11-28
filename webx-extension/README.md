@@ -53,7 +53,7 @@ next action, or after a reload.
 The default target is the provided Google Form:
 
 ```text
-https://docs.google.com/forms/d/e/1FAIpQLSc9BSPi3ZV4spfwYqeCKf9SGB5ievSGG8xrU7oYlAMoIdXDDA/viewform
+https://docs.google.com/forms/d/e/1FAIpQLSc4DxOKb7AUBpN01aqSON1BdUWjx1Pxo682dH59GVoWgcXj6Q/viewform
 ```
 
 1. Open a product page with a visible price, for example

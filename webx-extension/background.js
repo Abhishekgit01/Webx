@@ -8,7 +8,14 @@ const AUTOFILL_KEY = "webxAutoFill";
 const PHASES = ["consent", "capture", "handoff", "fill", "verify"];
 const MAX_EVENTS = 90;
 const MESSAGE_TIMEOUT = 20000;
-const DEFAULT_TARGET_FORM_URL = "http://127.0.0.1:4173/form/";
+const DEFAULT_TARGET_FORM_URL =
+  "https://docs.google.com/forms/d/e/1FAIpQLSc4DxOKb7AUBpN01aqSON1BdUWjx1Pxo682dH59GVoWgcXj6Q/viewform";
+const DEFAULT_LIVE_PRODUCT_URL =
+  "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/";
+const DEFAULT_COMPARE_URLS = [
+  "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html",
+  "https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html",
+];
 
 const DEFAULT_SETTINGS = Object.freeze({
   elevenLabsApiKey: "",
@@ -63,6 +70,7 @@ function defaultState() {
     updatedAt: new Date().toISOString(),
     phases: { consent: "idle", capture: "idle", handoff: "idle", fill: "idle", verify: "idle" },
     capture: null,
+    comparison: null,
     lastFill: null,
     lastRun: null,
     metrics: { trackersBlocked: 0, tabs: 0, durationMs: 0 },
@@ -388,9 +396,11 @@ async function openOrFocus(url) {
     } catch (_error) {
       // The tab is active even if the window cannot be focused.
     }
-    return existing;
+    return existing.status === "complete" ? existing : waitForTabReady(existing.id);
   }
-  return chrome.tabs.create({ url, active: true });
+  const created = await chrome.tabs.create({ url, active: true });
+  if (!created || !created.id) throw new Error(`Could not open ${url}`);
+  return waitForTabReady(created.id);
 }
 
 async function resolveSourceTab(preferredId) {
@@ -398,11 +408,17 @@ async function resolveSourceTab(preferredId) {
   let tab = preferredId ? await getTab(preferredId) : null;
   if (!tab) tab = await getActiveTab();
 
-  if (!tab || !tab.id) {
-    throw new Error("No active tab. Open a live product page, then try again.");
-  }
-  if (!isHttpUrl(tab.url)) {
-    throw new Error("This page cannot be automated. Open a regular http(s) product page first.");
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    const tabs = await allTabs();
+    const existing = tabs.find(
+      (candidate) =>
+        candidate.id &&
+        isHttpUrl(candidate.url) &&
+        !documentsMatch(candidate.url, settings.targetFormUrl)
+    );
+    if (existing) return existing;
+    await emit("Navigation", `Opening default product page (${hostOf(DEFAULT_LIVE_PRODUCT_URL)})`);
+    return openOrFocus(DEFAULT_LIVE_PRODUCT_URL);
   }
 
   if (documentsMatch(tab.url, settings.targetFormUrl)) {
@@ -415,7 +431,8 @@ async function resolveSourceTab(preferredId) {
         !documentsMatch(candidate.url, settings.targetFormUrl)
     );
     if (alternative) return alternative;
-    throw new Error("The active tab is the target form. Open a product page first.");
+    await emit("Navigation", `Opening default product page (${hostOf(DEFAULT_LIVE_PRODUCT_URL)})`);
+    return openOrFocus(DEFAULT_LIVE_PRODUCT_URL);
   }
 
   return tab;
@@ -1001,12 +1018,16 @@ async function runMission() {
 
 async function applyStoredCapture() {
   if (missionInFlight) return { ok: false, error: "A mission is already running." };
-  const stored = await loadCapture();
+  let stored = await loadCapture();
   if (!stored || !stored.capture || !stored.capture.price) {
-    return {
-      ok: false,
-      error: "No captured price yet. Open a product page and run a capture first.",
-    };
+    await captureFromActiveTab();
+    stored = await loadCapture();
+    if (!stored || !stored.capture || !stored.capture.price) {
+      return {
+        ok: false,
+        error: "No captured price yet. Open a product page and run a capture first.",
+      };
+    }
   }
 
   missionInFlight = true;
@@ -1115,6 +1136,80 @@ async function captureFromActiveTab() {
   return { ok: true, capture, trackers, tabId: tab.id, url: tab.url };
 }
 
+async function comparePrices() {
+  if (missionInFlight) return { ok: false, error: "Wait for the current mission to finish." };
+  const settings = await getSettings();
+  const tabs = await allTabs();
+  const candidates = tabs.filter(
+    (tab) => tab.id && isHttpUrl(tab.url) && !documentsMatch(tab.url, settings.targetFormUrl)
+  );
+
+  for (const fallbackUrl of DEFAULT_COMPARE_URLS) {
+    if (candidates.length >= 2) break;
+    if (candidates.some((tab) => documentsMatch(tab.url, fallbackUrl))) continue;
+    await emit("Navigation", `Opening comparison site (${hostOf(fallbackUrl)})`);
+    const opened = await openOrFocus(fallbackUrl);
+    if (opened && opened.id) candidates.push(opened);
+  }
+
+  const targets = candidates.slice(0, 4);
+  const items = [];
+  let totalTrackers = 0;
+
+  for (const tab of targets) {
+    try {
+      const readyTab = tab.status === "complete" ? tab : await waitForTabReady(tab.id);
+      await ensureContentScript(readyTab.id);
+      let scan = await sendToTab(readyTab.id, "page:scan", null, 10000);
+      if (settings.autoConsent && scan && scan.consent && scan.consent.currentlyVisible && !scan.consent.rejected) {
+        await sendToTab(readyTab.id, "consent:reject", null, 10000);
+        scan = await sendToTab(readyTab.id, "page:scan", null, 10000);
+      }
+      totalTrackers += clampNumber(scan && scan.trackers && scan.trackers.blocked);
+      const response = await sendToTab(readyTab.id, "price:extract", null, 10000);
+      if (response && response.ok && response.capture) {
+        items.push({
+          ...response.capture,
+          host: hostOf(readyTab.url || response.capture.url),
+          tabId: readyTab.id,
+        });
+      }
+    } catch (error) {
+      log("warn", `Comparison capture skipped for ${tab.url}`, error);
+    }
+  }
+
+  if (items.length === 0) {
+    throw new Error("Could not extract a price from the open tabs.");
+  }
+
+  items.sort((a, b) => Number(a.priceValue) - Number(b.priceValue));
+  const winner = items[0];
+  const comparison = {
+    items,
+    winner,
+    comparedAt: new Date().toISOString(),
+  };
+
+  await updateState((state) => {
+    state.capture = winner;
+    state.comparison = comparison;
+    state.metrics.tabs = items.length;
+    state.metrics.trackersBlocked = Math.max(state.metrics.trackersBlocked || 0, totalTrackers);
+    state.phases.capture = "done";
+  });
+  await saveCapture(winner, winner.url);
+
+  const summary = items.map((item) => `${item.price} (${item.host})`).join(" vs ");
+  await emit("Compare", `Best: ${winner.price} — ${summary}`, {
+    phase: "capture",
+    phaseStatus: "done",
+    data: { count: items.length, winner: winner.price, host: winner.host },
+  });
+
+  return { ok: true, comparison, capture: winner };
+}
+
 function toCloudPayload(run) {
   return {
     runId: String(run.id || newRunId()).slice(0, 80),
@@ -1221,6 +1316,7 @@ function parseIntent(raw) {
   ) {
     return "privacy";
   }
+  if (/\b(compare|comparison|cheapest|lowest|best price)\b/.test(text)) return "compare";
   if (/\b(fill|populate|apply|put)\b/.test(text) && /\b(form|sheet|document|target|price watch)\b/.test(text)) {
     return "fill";
   }
@@ -1273,6 +1369,9 @@ async function runCommand(text) {
         break;
       case "capture":
         result = await captureFromActiveTab();
+        break;
+      case "compare":
+        result = await comparePrices();
         break;
       case "fill":
         result = await applyStoredCapture();
@@ -1340,6 +1439,8 @@ async function handleMessage(message, sender) {
       return rejectConsentOnActiveTab();
     case "price:capture":
       return captureFromActiveTab();
+    case "price:compare":
+      return comparePrices();
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {

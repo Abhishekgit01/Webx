@@ -740,10 +740,10 @@
   function extractPrice() {
     const extractors = [
       extractFromDemoCard,
-      extractFromDataPrices,
       extractFromJsonLd,
       extractFromMicrodata,
       extractFromMeta,
+      extractFromDataPrices,
       extractFromSelectors,
       extractFromBodyText,
     ];
