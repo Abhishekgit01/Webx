@@ -124,9 +124,11 @@ webx/
 ## 5. Verification, Commands & Setup
 
 ### Verified Test & Syntax Results
-- `python3 -m pytest -q`: **10 passed** (7 mission parsing, 2 dashboard API, 1 headless e2e storefront→form flow; run after merging PR #1).
-- Fresh local headless run (`PRESENTATION_CONTEXT.md`): **7.3s**, `$149.00` (`Ridgeline Field Lantern`), **3 trackers blocked**, **2 tabs**, **14 events**, **6 screenshots**, **0 API keys** required.
-- Extension JS syntax (`node --check` after final edits): `background.js`, `content.js`, and `sidepanel.js` all passed (`JS syntax OK`).
+- `python3 -m pytest -q`: **10 passed** (7 mission parsing, 2 dashboard API, 1 headless e2e storefront→form flow).
+- **Live-site benchmark (`python3 scripts/benchmark.py`):** 19/20 sites loaded (1 disallowed by `robots.txt`), **7/8 (88%)** product price extraction (7/7 excluding `robots.txt`-disallowed), **5/5** control pages clean (`benchmarks/results.md`).
+- **Rule sets (`THIRD_PARTY.md`):** 203 Consent-O-Matic CMP rules (MIT, `8ca8500d2643`) + 366 DuckDuckGo Tracker Radar MV3 rules (CC BY-NC-SA 4.0, `0114ce9bb23b`).
+- **Extension JS syntax (`node --check`):** `background.js`, `content.js`, and `sidepanel.js` all passed (`JS syntax OK`).
+- **MCP Server:** `python3 -m webx.mcp_server` exposes 6 stdio tools (`reject_consent`, `extract_price`, `blocked_trackers`, `handoff`, `verify_receipt`, `run_mission`).
 
 ### Quick Commands
 ```bash

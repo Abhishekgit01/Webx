@@ -238,9 +238,43 @@ The included flow is a guarded runbook tuned to the local storefront and form. I
 not attempt arbitrary purchases, authentication, or CAPTCHA solving. The optional
 vision model can click unfamiliar controls, but it is not part of the critical path.
 
+## MCP server
+
+Webx exposes its privacy-first browser skills over stdio using the official Python MCP SDK (`webx/mcp_server.py`):
+
+- `reject_consent(url)`
+- `extract_price(url)`
+- `blocked_trackers(url)`
+- `handoff(key, value, source, target)`
+- `verify_receipt(run_id)`
+- `run_mission(mission)`
+
+Register in an MCP client (`claude_desktop_config.json` or Antigravity MCP config):
+
+```json
+{
+  "mcpServers": {
+    "webx": {
+      "command": "python3",
+      "args": ["-m", "webx.mcp_server"],
+      "cwd": "/home/abhi/Projects/webx"
+    }
+  }
+}
+```
+
+Example tool call: `extract_price(url="https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/")` returns structured JSON with product name, `$29.99`, `json-ld` method, consent outcome, blocked tracker owners, and screenshot path.
+
+### Extension permissions
+
+The Chrome extension adds `declarativeNetRequestFeedback` (alongside `declarativeNetRequest`, `sidePanel`, `storage`, `tabs`, `scripting`, `activeTab`, `<all_urls>`) solely to read per-tab matched DNR tracker rules and attribute them to owners in the side panel (fails soft outside unpacked/feedback mode).
+
 ## Docs
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Demo script](docs/DEMO_SCRIPT.md)
+- [Third-party licenses](THIRD_PARTY.md)
+- [Benchmark results](benchmarks/results.md)
 - [Hackathon runbook](docs/HACKATHON.md)
 - [AWS run memory](infra/README.md)
 
