@@ -171,6 +171,21 @@ def create_app(settings: Settings, demo: DemoServer) -> FastAPI:
             "default_task": DEFAULT_TASK,
         }
 
+    @app.get("/api/cloud/runs")
+    def cloud_runs(limit: int = 10) -> dict[str, Any]:
+        from .cloud import CloudMemory
+
+        return CloudMemory(settings).list_runs(limit=limit)
+
+    @app.get("/api/receipt-audio")
+    def receipt_audio():
+        voice_dir = Path(settings.artifacts_dir) / "latest" / "voice"
+        if voice_dir.exists():
+            clips = sorted(voice_dir.glob("receipt-*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if clips:
+                return FileResponse(clips[0], media_type="audio/mpeg")
+        return JSONResponse({"ok": False, "reason": "No cached receipt audio"}, status_code=404)
+
     return app
 
 

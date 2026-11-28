@@ -52,3 +52,23 @@ class CloudMemory:
             return {"ok": False, "status": exc.code, "error": exc.reason}
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:300]}
+
+    def list_runs(self, limit: int = 10) -> dict[str, Any]:
+        """Fetch recent run records from the AWS SAM API, failing soft if unconfigured."""
+        if not self.enabled:
+            return {"ok": False, "skipped": True, "runs": [], "reason": "WEBX_CLOUD_URL not configured"}
+        sep = "&" if "?" in self.url else "?"
+        url = f"{self.url}{sep}limit={max(1, min(limit, 50))}"
+        headers = {"accept": "application/json", "user-agent": "Webx/0.1"}
+        if self.settings.cloud_token:
+            headers["authorization"] = f"Bearer {self.settings.cloud_token}"
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                data = json.loads(response.read().decode("utf-8", errors="replace"))
+                runs = data.get("runs") if isinstance(data, dict) else []
+                return {"ok": True, "runs": runs if isinstance(runs, list) else []}
+        except urllib.error.HTTPError as exc:
+            return {"ok": False, "runs": [], "status": exc.code, "reason": exc.reason}
+        except Exception as exc:
+            return {"ok": False, "runs": [], "reason": str(exc)[:200]}

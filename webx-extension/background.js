@@ -1395,6 +1395,64 @@ async function syncLastRun() {
   return syncCloud(state.lastRun);
 }
 
+async function fetchCloudHistory() {
+  const settings = await getSettings();
+  if (!settings.cloudUrl) {
+    return { ok: false, skipped: true, runs: [], reason: "No cloud endpoint configured." };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const headers = { accept: "application/json" };
+    if (settings.cloudToken) headers.authorization = `Bearer ${settings.cloudToken}`;
+    const sep = settings.cloudUrl.includes("?") ? "&" : "?";
+    const response = await fetch(`${settings.cloudUrl}${sep}limit=8`, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { ok: false, runs: [], reason: `Cloud endpoint returned ${response.status}.` };
+    }
+    return { ok: true, runs: Array.isArray(data.runs) ? data.runs : [] };
+  } catch (error) {
+    return { ok: false, runs: [], reason: messageOf(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readPageSummary() {
+  const tab = await resolveSourceTab();
+  await ensureContentScript(tab.id);
+  const scan = await sendToTab(tab.id, "page:scan", null, 10000);
+  const trackerReport = await getTabTrackerReport(
+    tab.id,
+    clampNumber(scan && scan.trackers && scan.trackers.blocked)
+  );
+  let capture = null;
+  try {
+    const priceRes = await sendToTab(tab.id, "price:extract", null, 10000);
+    if (priceRes && priceRes.ok) capture = priceRes.capture;
+  } catch (_error) {
+    // Page may not have a product price.
+  }
+  const consent = (scan && scan.consent) || {};
+  const consentText = consent.rejected
+    ? "Cookie banner rejected."
+    : consent.currentlyVisible
+    ? "Cookie banner is visible."
+    : "No blocking cookie banner detected.";
+  const trackerText = trackerReport.summary || `${trackerReport.count} trackers blocked.`;
+  const productText = capture
+    ? `Product ${capture.name}, price ${capture.price}, extracted via ${capture.method}.`
+    : "No product price found on this page.";
+  const summary = `${productText} ${consentText} ${trackerText}`;
+  await emit("Accessibility", summary, { data: { url: tab.url } });
+  return { ok: true, summary, capture, trackers: trackerReport };
+}
+
 function parseIntent(raw) {
   const text = String(raw || "").toLowerCase().trim();
   if (!text) return "unknown";
@@ -1408,6 +1466,7 @@ function parseIntent(raw) {
     return "privacy";
   }
   if (/\b(compare|comparison|cheapest|lowest|best price)\b/.test(text)) return "compare";
+  if (/\b(read|speak|summary|aloud|accessibility)\b/.test(text)) return "readSummary";
   if (/\b(fill|populate|apply|put)\b/.test(text) && /\b(form|sheet|document|target|price watch)\b/.test(text)) {
     return "fill";
   }
@@ -1463,6 +1522,9 @@ async function runCommand(text) {
         break;
       case "compare":
         result = await comparePrices();
+        break;
+      case "readSummary":
+        result = await readPageSummary();
         break;
       case "fill":
         result = await applyStoredCapture();
@@ -1543,6 +1605,10 @@ async function handleMessage(message, sender) {
       return resetState();
     case "aws:sync":
       return syncLastRun();
+    case "aws:history":
+      return fetchCloudHistory();
+    case "page:summary":
+      return readPageSummary();
     case "tab:openTarget": {
       const tab = await ensureTargetTab();
       await emit("Navigation", `Opened ${tab.url || DEFAULT_TARGET_FORM_URL}`);

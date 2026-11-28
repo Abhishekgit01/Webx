@@ -12,8 +12,18 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from .config import Settings
+
+
+def build_spoken_receipt(result: dict[str, Any]) -> str:
+    """Build a concise spoken summary of what the agent did and blocked."""
+    cookies = "Rejected the cookie banner" if result.get("cookies_rejected") else "Checked for cookie banners"
+    trackers = int(result.get("trackers_blocked") or 0)
+    price = result.get("price") or "the price"
+    submitted = "form submitted and verified" if result.get("form_submitted") else "capture complete"
+    return f"{cookies}, blocked {trackers} trackers, found the price of {price}, {submitted}."
 
 
 class VoiceEngine:
@@ -43,6 +53,12 @@ class VoiceEngine:
             return any(p.suffix.lower() in {".mp3", ".wav"} for p in Path(self.settings.voice_dir).glob("*"))
         except OSError:
             return False
+
+    def synthesize_receipt(self, run_id: str, text: str) -> Path | None:
+        """Synthesize and cache the spoken receipt MP3 per run_id when ElevenLabs key is set."""
+        if not self.settings.elevenlabs_api_key or not text:
+            return None
+        return self._synthesize(f"receipt-{run_id}", text)
 
     def say(self, key: str, text: str) -> str | None:
         """Play a cached clip or synthesize one. Returns the audio path if played."""

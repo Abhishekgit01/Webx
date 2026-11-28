@@ -78,6 +78,7 @@
         <button class="chip" type="button" data-action="capture">Capture price</button>
         <button class="chip" type="button" data-action="compare">Compare prices</button>
         <button class="chip" type="button" data-action="fill">Fill form</button>
+        <button class="chip" type="button" data-action="readSummary">Read summary</button>
         <button class="chip" type="button" data-action="reset">Reset</button>
       </div>
 
@@ -118,7 +119,10 @@
       <section class="card capture" aria-labelledby="capture-title">
         <div class="card-head">
           <h2 id="capture-title">Captured data</h2>
-          <span class="tag" id="capture-method">No data</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="text-button" id="play-receipt" type="button">Play receipt</button>
+            <span class="tag" id="capture-method">No data</span>
+          </div>
         </div>
         <p class="empty" id="capture-empty">No price captured yet. Run a mission or capture a price from the active tab.</p>
         <div class="capture-body" id="capture-body" hidden>
@@ -149,7 +153,17 @@
           <h2 id="cloud-title">Run memory</h2>
           <p id="cloud-status">Local only</p>
         </div>
-        <button class="text-button" id="cloud-sync" type="button">Sync</button>
+        <div style="display:flex;gap:8px">
+          <button class="text-button" id="refresh-history" type="button">History</button>
+          <button class="text-button" id="cloud-sync" type="button">Sync</button>
+        </div>
+      </section>
+      <section class="card" id="history-card" hidden aria-labelledby="history-title">
+        <div class="card-head">
+          <h2 id="history-title">Cloud run history</h2>
+          <span class="tag" id="history-count">0</span>
+        </div>
+        <ul class="log-list" id="history-list"></ul>
       </section>
 
       <footer class="footer">

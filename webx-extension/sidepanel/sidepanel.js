@@ -11,6 +11,7 @@ const QUICK_COMMANDS = {
   capture: "Capture the price",
   compare: "Compare prices",
   fill: "Fill the target form",
+  readSummary: "Read page summary",
   reset: "Reset the session",
 };
 const PHASE_COPY = {
@@ -363,6 +364,20 @@ function renderComparison(comparison) {
   });
 }
 
+function buildSpokenReceipt(state) {
+  const cookies = state && state.phases && state.phases.consent === "done"
+    ? "Rejected the cookie banner"
+    : "Checked for cookie banners";
+  const trackers = (state && state.metrics && state.metrics.trackersBlocked) || 0;
+  const price = (state && state.lastRun && state.lastRun.price) || (state && state.capture && state.capture.price);
+  const lowest = state && state.comparison && state.comparison.winner ? "lowest " : "";
+  const pricePart = price ? `found the ${lowest}price of ${price}` : "completed the scan";
+  const verified = state && state.phases && state.phases.verify === "done"
+    ? "form submitted and verified"
+    : "ready for handoff";
+  return `${cookies}, blocked ${trackers} trackers, ${pricePart}, ${verified}.`;
+}
+
 function renderState(raw) {
   const state = raw && typeof raw === "object" ? raw : EMPTY_STATE();
   ui.lastState = state;
@@ -395,11 +410,7 @@ function renderState(raw) {
   }
   if (state.status === "complete" && runId && runId !== ui.lastSpokenRunId) {
     ui.lastSpokenRunId = runId;
-    const price = state.lastRun.price || (state.capture && state.capture.price);
-    const line = price
-      ? `Price of ${price} has been captured and populated into the target form. Submission verified.`
-      : "Mission complete. The target form was verified.";
-    speak(line);
+    speak(buildSpokenReceipt(state), runId);
   }
 }
 
@@ -826,9 +837,13 @@ function playAudioBlob(blob, fallbackText) {
   }
 }
 
-async function speak(text) {
+async function speak(text, cacheKey = "") {
   if (!text) return;
   if (ui.settings && ui.settings.speak === false) return;
+  if (cacheKey && ui.receiptAudioCache && ui.receiptAudioCache.has(cacheKey)) {
+    playAudioBlob(ui.receiptAudioCache.get(cacheKey), text);
+    return;
+  }
   const settings = ui.settings || {};
   const key = String(settings.elevenLabsApiKey || "").trim();
   if (!key) {
@@ -854,6 +869,10 @@ async function speak(text) {
     if (!response.ok) throw new Error(`ElevenLabs TTS returned ${response.status}.`);
     const blob = await response.blob();
     if (!blob.size) throw new Error("ElevenLabs returned empty audio.");
+    if (cacheKey) {
+      if (!ui.receiptAudioCache) ui.receiptAudioCache = new Map();
+      ui.receiptAudioCache.set(cacheKey, blob);
+    }
     playAudioBlob(blob, text);
   } catch (error) {
     log("warn", "ElevenLabs speech failed", error);
@@ -886,6 +905,9 @@ async function submitCommand(text, options = {}) {
       showToast(`Captured ${response.capture.price}.`);
     } else if (intent === "compare" && response.comparison && response.comparison.winner) {
       showToast(`Compared ${response.comparison.items.length} sites — best: ${response.comparison.winner.price}.`);
+    } else if (intent === "readSummary" && response.summary) {
+      showToast("Reading page summary.");
+      speak(response.summary, `summary-${Date.now()}`);
     } else if (intent === "fill" || intent === "mission") {
       showToast("Mission complete. Receipt verified.");
     } else if (intent === "reset") {
@@ -977,6 +999,44 @@ function bindEvents() {
   });
   $("cloud-sync").addEventListener("click", syncCloud);
   $("open-demo").addEventListener("click", openDemo);
+  if ($("play-receipt")) {
+    $("play-receipt").addEventListener("click", () => {
+      const state = ui.lastState || EMPTY_STATE();
+      const runId = (state.lastRun && state.lastRun.id) || "latest";
+      speak(buildSpokenReceipt(state), runId);
+    });
+  }
+  if ($("refresh-history")) {
+    $("refresh-history").addEventListener("click", async () => {
+      const card = $("history-card");
+      const list = $("history-list");
+      const count = $("history-count");
+      try {
+        const res = await send("aws:history");
+        const runs = (res && res.runs) || [];
+        if (card) card.hidden = false;
+        if (count) count.textContent = String(runs.length);
+        if (list) {
+          list.innerHTML = "";
+          if (!runs.length) {
+            const li = document.createElement("li");
+            li.className = "log-item";
+            li.textContent = (res && res.reason) || "No cloud runs recorded yet.";
+            list.appendChild(li);
+          } else {
+            for (const run of runs) {
+              const li = document.createElement("li");
+              li.className = "log-item";
+              li.textContent = `${run.price || "—"} · ${run.product || run.task || run.runId} (${run.status || "ok"})`;
+              list.appendChild(li);
+            }
+          }
+        }
+      } catch (error) {
+        showToast(messageOf(error), true);
+      }
+    });
+  }
 
   chrome.storage.session.onChanged.addListener((changes, area) => {
     if (area !== "session" || !changes.webxState) return;
