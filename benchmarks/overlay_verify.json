@@ -1,0 +1,64 @@
+[
+  {
+    "site": "books_listing",
+    "url": "https://books.toscrape.com/catalogue/page-1.html",
+    "mounted": true,
+    "clean_after_esc": true,
+    "dom_untouched": true,
+    "page_errors": 0,
+    "widths_ok": [
+      390,
+      768,
+      1440
+    ]
+  },
+  {
+    "site": "webscraper_laptops",
+    "url": "https://webscraper.io/test-sites/e-commerce/allinone/computers/laptops",
+    "mounted": true,
+    "clean_after_esc": true,
+    "dom_untouched": true,
+    "page_errors": 0,
+    "widths_ok": []
+  },
+  {
+    "site": "demoblaze_spa",
+    "url": "https://www.demoblaze.com/",
+    "mounted": true,
+    "clean_after_esc": true,
+    "dom_untouched": true,
+    "page_errors": 0,
+    "widths_ok": [
+      390,
+      768,
+      1440
+    ]
+  },
+  {
+    "site": "scrapeme_shop",
+    "url": "https://scrapeme.live/shop/",
+    "mounted": true,
+    "clean_after_esc": true,
+    "dom_untouched": true,
+    "page_errors": 0,
+    "widths_ok": []
+  },
+  {
+    "site": "ikea_fado",
+    "url": "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/",
+    "mounted": true,
+    "clean_after_esc": true,
+    "dom_untouched": true,
+    "page_errors": 0,
+    "widths_ok": []
+  },
+  {
+    "site": "example",
+    "url": "https://example.com/",
+    "mounted": true,
+    "clean_after_esc": true,
+    "dom_untouched": true,
+    "page_errors": 0,
+    "widths_ok": []
+  }
+]

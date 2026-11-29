@@ -532,7 +532,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1434,6 +1434,25 @@ async function comparePrices(payload = {}) {
     state.phases.capture = ranked.best ? "done" : "error";
   });
   if (ranked.best) await saveCapture(ranked.best, ranked.best.url);
+
+  const totalTabs = rows.length;
+  ranked.items.forEach((row, idx) => {
+    if (!row.tabId) return;
+    const rankLabel = `#${idx + 1} of ${totalTabs}`;
+    sendToTab(row.tabId, "overlay:render", {
+      rankLabel,
+      reason: ranked.reason,
+      items: ranked.items.map((r) => ({
+        host: r.host,
+        title: r.title,
+        price: r.price,
+        priceValue: r.priceValue,
+        availability: r.availability,
+        confidence: r.confidence,
+        tabId: r.tabId,
+      })),
+    }, 5000).catch(() => {});
+  });
 
   await emit("Compare", ranked.reason, {
     phase: "capture",

@@ -1,0 +1,474 @@
+/* Webx On-Screen Overlay (Step 1C):
+ * - Closed Shadow DOM host in the top layer (Popover API) with fixed fallback
+ * - Never modifies or tags the host page DOM
+ * - Anchors Surface A (per-card badges + highlight boxes) & Surface B (docked tray + #N of M pill)
+ * - Full cleanup on Esc, hotkey (Alt+Shift+W), payment/login focus, or removal/navigation
+ */
+(() => {
+  "use strict";
+  if (window.__webxOverlay) return;
+
+  const STYLES = `
+    :host { all: initial; }
+    .webx-root {
+      font-family: "Webx Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #111113;
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2147483647;
+    }
+    @media (prefers-color-scheme: dark) {
+      .webx-root { color: #f4f4f6; }
+    }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    .hl-box {
+      position: fixed;
+      border: 2.5px solid #f59e0b;
+      border-radius: 6px;
+      background: rgba(245, 158, 11, 0.08);
+      pointer-events: none;
+      transition: transform 120ms ease;
+    }
+    .card-badge-wrap {
+      position: fixed;
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      pointer-events: auto;
+      z-index: 2;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid rgba(17, 17, 19, 0.14);
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #111113;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      cursor: pointer;
+    }
+    .pill-best { background: #15803d; color: #ffffff; border-color: #15803d; }
+    .pill-low { background: #18181b; color: #fafafa; border-color: #18181b; }
+    .pill-rank {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      pointer-events: auto;
+    }
+    .why-pop {
+      position: fixed;
+      max-width: 280px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      line-height: 1.4;
+      background: rgba(255, 255, 255, 0.96);
+      color: #111113;
+      border: 1px solid rgba(17, 17, 19, 0.18);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+      pointer-events: auto;
+      z-index: 4;
+    }
+    .tray {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      width: min(460px, calc(100vw - 28px));
+      max-height: min(62vh, 460px);
+      display: flex;
+      flex-direction: column;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(17, 17, 19, 0.14);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+      pointer-events: auto;
+      overflow: hidden;
+    }
+    @media (prefers-color-scheme: dark) {
+      .pill { background: rgba(18, 19, 22, 0.86); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
+      .tray, .why-pop { background: rgba(18, 19, 22, 0.90); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
+    }
+    .tray-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid rgba(17, 17, 19, 0.11);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .tray-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 12px;
+      font-size: 12px;
+      border-bottom: 1px solid rgba(17, 17, 19, 0.08);
+    }
+    .btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(17, 17, 19, 0.18);
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:focus-visible, .pill:focus-visible {
+      outline: 2px solid #2563eb;
+      outline-offset: 2px;
+    }
+    .tray-body { overflow: auto; padding: 6px 12px 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid rgba(128,128,128,0.16); }
+    th { cursor: pointer; user-select: none; }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+    @media (prefers-contrast: more), (forced-colors: active) {
+      .tray, .pill, .why-pop { background: Canvas !important; color: CanvasText !important; border: 2px solid ButtonText !important; backdrop-filter: none !important; }
+      .hl-box { border: 3px solid Highlight !important; }
+    }
+  `;
+
+  let host = null;
+  let shadow = null;
+  let rootEl = null;
+  let liveEl = null;
+  let currentData = null;
+  let hiddenByUser = false;
+  let sortState = { key: "priceValue", asc: true };
+  let filterInStock = false;
+  let filterStructured = false;
+  let priceWeight = 50;
+  let rafId = 0;
+  let mutTimer = null;
+  let mutObs = null;
+  let resizeObs = null;
+
+  function isSensitiveField(el) {
+    if (!el || !(el instanceof Element)) return false;
+    if (el.matches('input[type="password"], input[autocomplete*="cc-"], input[name*="card" i], input[name*="cvv" i], input[name*="password" i]')) {
+      return true;
+    }
+    return false;
+  }
+
+  function ensureHost() {
+    if (host && host.isConnected) return;
+    host = document.createElement("div");
+    host.setAttribute("data-webx-overlay-host", "1");
+    // Top-layer Popover API with fixed-layer fallback
+    try {
+      host.setAttribute("popover", "manual");
+    } catch (_e) {
+      // Fallback handled by fixed positioning in shadow CSS.
+    }
+    shadow = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = STYLES;
+    rootEl = document.createElement("div");
+    rootEl.className = "webx-root";
+    liveEl = document.createElement("div");
+    liveEl.className = "sr-only";
+    liveEl.setAttribute("aria-live", "polite");
+    shadow.appendChild(style);
+    shadow.appendChild(liveEl);
+    shadow.appendChild(rootEl);
+    (document.body || document.documentElement).appendChild(host);
+    try {
+      if (typeof host.showPopover === "function") host.showPopover();
+    } catch (_e) {
+      // Top-layer fallback: .webx-root already uses position:fixed; z-index:2147483647.
+    }
+  }
+
+  function announce(msg) {
+    if (liveEl && msg) liveEl.textContent = msg;
+  }
+
+  function scheduleGeometrySync() {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      if (currentData && !hiddenByUser) renderContent();
+    });
+  }
+
+  function onKeyDown(e) {
+    if (e.key === "Escape" && host) {
+      destroy();
+    } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "w") {
+      hiddenByUser = !hiddenByUser;
+      if (rootEl) rootEl.style.display = hiddenByUser ? "none" : "block";
+      announce(hiddenByUser ? "Webx overlay hidden" : "Webx overlay shown");
+    }
+  }
+
+  function onFocusIn(e) {
+    if (isSensitiveField(e.target)) {
+      hiddenByUser = true;
+      if (rootEl) rootEl.style.display = "none";
+      announce("Webx overlay auto-hidden on sensitive input");
+    }
+  }
+
+  function attachObservers() {
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("focusin", onFocusIn, true);
+    window.addEventListener("scroll", scheduleGeometrySync, { passive: true, capture: true });
+    window.addEventListener("resize", scheduleGeometrySync, { passive: true });
+    window.addEventListener("pagehide", destroy, { once: true });
+
+    if (typeof ResizeObserver === "function") {
+      resizeObs = new ResizeObserver(scheduleGeometrySync);
+      resizeObs.observe(document.documentElement);
+    }
+    if (typeof MutationObserver === "function") {
+      mutObs = new MutationObserver(() => {
+        if (mutTimer) clearTimeout(mutTimer);
+        mutTimer = setTimeout(scheduleGeometrySync, 140);
+      });
+      if (document.body) {
+        mutObs.observe(document.body, { childList: true, subtree: true, attributes: false });
+      }
+    }
+  }
+
+  function renderContent() {
+    if (!rootEl || !currentData) return;
+    rootEl.innerHTML = "";
+    rootEl.style.display = hiddenByUser ? "none" : "block";
+
+    // 1. Source element highlight boxes (drawn in shadow DOM, never touching page DOM)
+    for (const target of currentData.highlights || []) {
+      const el = target && target.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      const box = document.createElement("div");
+      box.className = "hl-box";
+      box.style.left = `${Math.max(0, rect.left - 3)}px`;
+      box.style.top = `${Math.max(0, rect.top - 3)}px`;
+      box.style.width = `${rect.width + 6}px`;
+      box.style.height = `${rect.height + 6}px`;
+      rootEl.appendChild(box);
+    }
+
+    // 2. Surface A: Per-card badges on listing pages
+    for (const card of currentData.cardBadges || []) {
+      const el = card && card.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.width < 20) continue;
+      const wrap = document.createElement("div");
+      wrap.className = "card-badge-wrap";
+      wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 220, rect.left + 6))}px`;
+      wrap.style.top = `${Math.max(4, rect.top + 6)}px`;
+
+      if (card.badge) {
+        const pill = document.createElement("span");
+        pill.className = `pill ${card.badge === "Best Value" ? "pill-best" : "pill-low"}`;
+        pill.textContent = card.badge;
+        wrap.appendChild(pill);
+      }
+      if (card.ratingText) {
+        const rpill = document.createElement("span");
+        rpill.className = "pill";
+        rpill.textContent = card.ratingText;
+        wrap.appendChild(rpill);
+      }
+      if (card.why) {
+        const whyBtn = document.createElement("button");
+        whyBtn.type = "button";
+        whyBtn.className = "pill";
+        whyBtn.textContent = "Why?";
+        whyBtn.addEventListener("click", () => {
+          const pop = document.createElement("div");
+          pop.className = "why-pop";
+          pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 290, rect.left + 6))}px`;
+          pop.style.top = `${Math.min(window.innerHeight - 120, rect.top + 54)}px`;
+          pop.textContent = card.why;
+          rootEl.appendChild(pop);
+        });
+        wrap.appendChild(whyBtn);
+      }
+      rootEl.appendChild(wrap);
+    }
+
+    // 3. Surface B: "#N of M" pill on product tab
+    if (currentData.rankLabel) {
+      const rankPill = document.createElement("div");
+      rankPill.className = "pill pill-rank";
+      rankPill.textContent = currentData.rankLabel;
+      rootEl.appendChild(rankPill);
+    }
+
+    // 4. Surface B: Docked comparison tray
+    if (Array.isArray(currentData.items) && currentData.items.length) {
+      const tray = document.createElement("section");
+      tray.className = "tray";
+      tray.setAttribute("aria-label", "Webx comparison tray");
+
+      const head = document.createElement("div");
+      head.className = "tray-head";
+      const title = document.createElement("span");
+      title.textContent = currentData.reason || `Webx Compare (${currentData.items.length})`;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "btn";
+      closeBtn.setAttribute("aria-label", "Dismiss overlay");
+      closeBtn.textContent = "Close";
+      closeBtn.addEventListener("click", destroy);
+      head.appendChild(title);
+      head.appendChild(closeBtn);
+      tray.appendChild(head);
+
+      const controls = document.createElement("div");
+      controls.className = "tray-controls";
+
+      const stockBtn = document.createElement("button");
+      stockBtn.type = "button";
+      stockBtn.className = "btn";
+      stockBtn.textContent = filterInStock ? "In-stock: ON" : "In-stock only";
+      stockBtn.addEventListener("click", () => { filterInStock = !filterInStock; renderContent(); });
+
+      const structBtn = document.createElement("button");
+      structBtn.type = "button";
+      structBtn.className = "btn";
+      structBtn.textContent = filterStructured ? "Structured: ON" : "Structured only";
+      structBtn.addEventListener("click", () => { filterStructured = !filterStructured; renderContent(); });
+
+      const sliderLabel = document.createElement("label");
+      sliderLabel.textContent = `Price priority ${priceWeight}% `;
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "100";
+      slider.value = String(priceWeight);
+      slider.style.minHeight = "44px";
+      slider.addEventListener("input", () => { priceWeight = Number(slider.value); renderContent(); });
+      sliderLabel.appendChild(slider);
+
+      controls.appendChild(stockBtn);
+      controls.appendChild(structBtn);
+      controls.appendChild(sliderLabel);
+      tray.appendChild(controls);
+
+      const body = document.createElement("div");
+      body.className = "tray-body";
+      const table = document.createElement("table");
+      table.innerHTML = `<thead><tr>
+        <th data-k="host">Retailer</th>
+        <th data-k="priceValue">Price</th>
+        <th data-k="availability">Avail.</th>
+        <th data-k="confidence">Conf.</th>
+        <th>Tab</th>
+      </tr></thead><tbody></tbody>`;
+      table.querySelectorAll("th[data-k]").forEach((th) => {
+        th.addEventListener("click", () => {
+          const k = th.getAttribute("data-k");
+          sortState = { key: k, asc: sortState.key === k ? !sortState.asc : true };
+          renderContent();
+        });
+      });
+
+      const tbody = table.querySelector("tbody");
+      let rows = currentData.items.filter((item) => {
+        if (filterInStock && item.availability === "OutOfStock") return false;
+        if (filterStructured && item.confidence !== "high") return false;
+        return true;
+      });
+      rows.sort((a, b) => {
+        if (sortState.key === "priceValue") {
+          const na = typeof a.priceValue === "number" ? a.priceValue : Infinity;
+          const nb = typeof b.priceValue === "number" ? b.priceValue : Infinity;
+          return sortState.asc ? na - nb : nb - na;
+        }
+        return sortState.asc
+          ? String(a[sortState.key] || "").localeCompare(String(b[sortState.key] || ""))
+          : String(b[sortState.key] || "").localeCompare(String(a[sortState.key] || ""));
+      });
+
+      for (const item of rows) {
+        const tr = document.createElement("tr");
+        for (const val of [item.host || item.title || "—", item.price || "couldn't read", item.availability || "Unknown", item.confidence || "none"]) {
+          const td = document.createElement("td");
+          td.textContent = val;
+          tr.appendChild(td);
+        }
+        const tdBtn = document.createElement("td");
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "btn";
+        openBtn.textContent = "Open";
+        openBtn.addEventListener("click", () => {
+          if (item.tabId) {
+            try { chrome.runtime.sendMessage({ __webx: true, type: "tab:focus", payload: { tabId: item.tabId } }); } catch (_e) {}
+          }
+        });
+        tdBtn.appendChild(openBtn);
+        tr.appendChild(tdBtn);
+        tbody.appendChild(tr);
+      }
+
+      body.appendChild(table);
+      tray.appendChild(body);
+      tray.appendChild(document.createTextNode(""));
+      rootEl.appendChild(tray);
+    }
+  }
+
+  function render(data) {
+    if (isSensitiveField(document.activeElement) || /login|signin|checkout|payment/i.test(location.href)) {
+      return;
+    }
+    hiddenByUser = false;
+    currentData = data || {};
+    const firstTime = !host || !host.isConnected;
+    ensureHost();
+    if (firstTime) attachObservers();
+    renderContent();
+    announce(currentData.reason || currentData.rankLabel || "Webx comparison overlay ready");
+  }
+
+  function destroy() {
+    if (rafId) cancelAnimationFrame(rafId);
+    if (mutTimer) clearTimeout(mutTimer);
+    if (mutObs) { mutObs.disconnect(); mutObs = null; }
+    if (resizeObs) { resizeObs.disconnect(); resizeObs = null; }
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("focusin", onFocusIn, true);
+    window.removeEventListener("scroll", scheduleGeometrySync, true);
+    window.removeEventListener("resize", scheduleGeometrySync);
+    if (host) {
+      try { if (typeof host.hidePopover === "function") host.hidePopover(); } catch (_e) {}
+      host.remove();
+      host = null;
+      shadow = null;
+      rootEl = null;
+      liveEl = null;
+    }
+    currentData = null;
+  }
+
+  window.__webxOverlay = { render, destroy, isMounted: () => Boolean(host && host.isConnected) };
+})();

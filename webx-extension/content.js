@@ -1878,6 +1878,15 @@
         return revertAccessibilityFixes();
       case "listing:extract":
         return { ok: true, cards: extractListingCards((payload && payload.maxCards) || 12) };
+      case "overlay:render":
+        if (window.__webxOverlay) {
+          window.__webxOverlay.render(payload || {});
+          return { ok: true, mounted: window.__webxOverlay.isMounted() };
+        }
+        return { ok: false, error: "Overlay script not loaded" };
+      case "overlay:destroy":
+        if (window.__webxOverlay) window.__webxOverlay.destroy();
+        return { ok: true, mounted: false };
       case "page:scan":
         return scanPage();
       case "consent:reject": {
