@@ -715,9 +715,10 @@ async function transcribeAudio(blob) {
   if (transcript) transcript.textContent = "Transcribing locally with Whisper…";
   try {
     let text = "";
+    let bridgeError = null;
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
+      const timer = setTimeout(() => ctrl.abort(), 45000);
       try {
         const sttRes = await fetch("http://127.0.0.1:8766/stt", {
           method: "POST",
@@ -728,12 +729,22 @@ async function transcribeAudio(blob) {
         if (sttRes.ok) {
           const sttData = await sttRes.json();
           text = String((sttData && sttData.text) || "").trim();
+        } else {
+          try {
+            const errData = await sttRes.json();
+            bridgeError = errData.error || `Bridge /stt returned ${sttRes.status}`;
+          } catch (_) {
+            bridgeError = `Bridge /stt returned ${sttRes.status}`;
+          }
         }
       } finally {
         clearTimeout(timer);
       }
     } catch (_bridgeErr) {
       // Bridge unreachable; fall through to optional ElevenLabs fallback
+      bridgeError = _bridgeErr && _bridgeErr.name === "AbortError"
+        ? "Local Whisper timed out (> 45 s). Start bridge: python3 scripts/start_bridge.py"
+        : "Local bridge unreachable — start it with: python3 scripts/start_bridge.py";
     }
 
     if (!text && key) {
@@ -753,7 +764,10 @@ async function transcribeAudio(blob) {
     }
 
     if (!text) {
-      throw new Error("Local STT unavailable — start local bridge (scripts/start_bridge.py).");
+      throw new Error(
+        bridgeError ||
+        "Whisper returned no text — try speaking more clearly, or check that the bridge is running (python3 scripts/start_bridge.py).",
+      );
     }
     if ($("command-input")) $("command-input").value = text;
     if (transcript) transcript.textContent = `“${text}”`;
