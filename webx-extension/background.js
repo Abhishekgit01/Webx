@@ -1,6 +1,8 @@
 /* Webx service worker: orchestration, cross-tab state, and run memory. */
 "use strict";
 
+importScripts("providers.js");
+
 const SETTINGS_KEY = "webxSettings";
 const STATE_KEY = "webxState";
 const CAPTURE_KEY = "webxCapture";

@@ -1,0 +1,82 @@
+# Webx Provider Router Configuration (local-first, cloud-ready)
+# Local-only by default. Any cloud adapter requires allow_cloud: true (or explicit opt-in)
+# and never receives sensitive/tainted page content unless user_approved_cloud is true for the run.
+
+policy:
+  local_only: true
+  allow_cloud: false
+  sensitive_requires_approval: true
+
+llm:
+  timeout_s: 15
+  max_tokens: 160
+  num_ctx: 2048
+  chain:
+    - name: ollama
+      type: ollama
+      scope: local
+      enabled: true
+      base_url: http://localhost:11434/v1
+      model: qwen2.5:1.5b
+    - name: openai
+      type: openai
+      scope: cloud
+      enabled: false
+      base_url: https://api.openai.com/v1
+      model: gpt-4o-mini
+    - name: anthropic
+      type: anthropic
+      scope: cloud
+      enabled: false
+      model: claude-3-5-haiku-latest
+    - name: bedrock
+      type: bedrock
+      scope: cloud
+      enabled: false
+      region: us-east-1
+      model: anthropic.claude-3-5-haiku-20241022-v1:0
+
+tts:
+  timeout_s: 20
+  chain:
+    - name: kokoro_local
+      type: kokoro_local
+      scope: local
+      enabled: true
+      voice: af_heart
+    - name: piper_local
+      type: piper_local
+      scope: local
+      enabled: true
+    - name: elevenlabs
+      type: elevenlabs
+      scope: cloud
+      enabled: false
+      voice_id: 21m00Tcm4TlvDq8ikWAM
+      model_id: eleven_turbo_v2_5
+
+stt:
+  timeout_s: 20
+  chain:
+    - name: whisper_local
+      type: whisper_local
+      scope: local
+      enabled: true
+      model_size: base.en
+      device: cpu
+    - name: cloud_stt_stub
+      type: cloud_stt_stub
+      scope: cloud
+      enabled: false
+
+store:
+  timeout_s: 6
+  chain:
+    - name: local_file
+      type: local_file
+      scope: local
+      enabled: true
+    - name: aws_sam
+      type: aws_sam
+      scope: cloud
+      enabled: false

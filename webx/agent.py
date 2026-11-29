@@ -417,6 +417,15 @@ class WebxAgent:
                 phase="done",
             )
 
+        try:
+            from .providers import ProviderRouter
+
+            router = ProviderRouter(settings=self.settings, bus=self.bus)
+            router.put_run({"task": mission.task, **result})
+            result["provider_receipts"] = router.receipts
+        except Exception:
+            result.setdefault("provider_receipts", [])
+
         summary_title = "Mission complete" if result["success"] else "Mission failed"
         summary_detail = (
             f"{result.get('price') or '—'} captured · {result['trackers_blocked']} trackers blocked · "

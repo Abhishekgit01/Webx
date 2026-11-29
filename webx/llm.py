@@ -69,49 +69,34 @@ def snapshot_and_click(page, goal: str, settings: Settings) -> dict[str, Any] | 
         f"- [{item['ref']}] ({item['role']}) {item['name']}" for item in items
     )
     try:
-        import httpx
+        from .providers import ProviderRouter
 
-        provider = ""
-        text = ""
-        if settings.openai_api_key:
-            provider = "openai"
-            r = httpx.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
-                json={"model": settings.openai_model, "temperature": 0, "max_tokens": 120, "messages": [{"role": "user", "content": prompt}]},
-                timeout=20,
-            )
-            r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"]
-        elif settings.anthropic_api_key:
-            provider = "anthropic"
-            r = httpx.post(
-                "https://api.anthropic.com/v1/messages",
-                headers={"x-api-key": settings.anthropic_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                json={"model": settings.anthropic_model, "max_tokens": 120, "temperature": 0, "messages": [{"role": "user", "content": prompt}]},
-                timeout=20,
-            )
-            r.raise_for_status()
-            text = r.json()["content"][0]["text"]
-        elif os.getenv("OLLAMA_HOST"):
-            provider = "ollama"
-            host = os.environ["OLLAMA_HOST"].rstrip("/")
-            model = os.getenv("OLLAMA_MODEL", "llama3.2")
-            r = httpx.post(
-                f"{host}/api/generate",
-                json={"model": model, "prompt": prompt, "stream": False},
-                timeout=20,
-            )
-            r.raise_for_status()
-            text = r.json().get("response", "")
-
-        parsed = _extract_json(text)
+        router = ProviderRouter(settings=settings)
+        schema = {
+            "type": "object",
+            "properties": {
+                "found": {"type": "boolean"},
+                "ref": {"type": "string"},
+                "reason": {"type": "string"},
+            },
+            "required": ["found", "ref"],
+            "additionalProperties": False,
+        }
+        parsed = router.generate_structured(
+            [{"role": "user", "content": prompt}],
+            schema,
+            max_tokens=120,
+            timeout=15.0,
+        )
+        if not parsed:
+            return None
         ref = str(parsed.get("ref") or "").strip()
         if not parsed.get("found") or not ref:
             return None
         loc = page.locator(f"[data-webx-ref='{ref}']").first
         if loc.count() and loc.is_visible(timeout=500):
             loc.click(timeout=2000)
+            provider = router.receipts[-1]["provider"] if router.receipts else "router"
             return {"provider": provider, "ref": ref, "reason": str(parsed.get("reason") or "")}
     except Exception:
         return None
