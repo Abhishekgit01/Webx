@@ -1778,6 +1778,17 @@ async function handleMessage(message, sender) {
       await chrome.tabs.update(payload.tabId, { active: true });
       return { ok: true };
     }
+    case "tab:focusAndHighlight": {
+      if (!payload || !payload.tabId) return { ok: false, error: "No tabId provided." };
+      await chrome.tabs.update(payload.tabId, { active: true });
+      await ensureContentScript(payload.tabId);
+      await sendToTab(payload.tabId, "card:scrollAndHighlight", { cardIdx: payload.cardIdx }, 5000);
+      return { ok: true };
+    }
+    case "search:detectQuery":
+      return detectActiveSearchContext();
+    case "search:compare":
+      return compareSearchAcrossTabs(payload || {});
     case "overlay:restore": {
       const tab = await getActiveTab();
       if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
@@ -2091,15 +2102,15 @@ async function executeLoopFromCursor(approvedStepId = null) {
     const decision = isPreApproved
       ? { decision: "allow", reason: "Explicitly approved by user.", target_origin: step.target_origin, fields: [step.target_name].filter(Boolean) }
       : gate.evaluate({
-          action: step.action,
-          targetOrigin: step.target_origin,
-          initialGoalOrigins: plan.initial_goal_origins,
-          targetRole: step.target_role,
-          targetName: step.target_name,
-          taintedInputs: ["fill", "select"].includes(step.action) ? loopState.taintedBest : [],
-          payloadText: resolvedVal,
-          fields: step.target_name ? [step.target_name] : [],
-        });
+        action: step.action,
+        targetOrigin: step.target_origin,
+        initialGoalOrigins: plan.initial_goal_origins,
+        targetRole: step.target_role,
+        targetName: step.target_name,
+        taintedInputs: ["fill", "select"].includes(step.action) ? loopState.taintedBest : [],
+        payloadText: resolvedVal,
+        fields: step.target_name ? [step.target_name] : [],
+      });
 
     if (decision.decision === "block") {
       step.status = "blocked";
@@ -2190,6 +2201,314 @@ async function executeLoopFromCursor(approvedStepId = null) {
   const receipt = await loopState.receiptBuilder.finalize();
   loopState.lastReceipt = receipt;
   return { ok: true, status: "completed", receipt, plan };
+}
+
+const SEARCH_ACCESSORY_KW = [
+  "cover", "stand", "trolley", "hose", "pipe", "inlet", "cleaner", "powder",
+  "descaler", "bag", "mat", "knob", "hinge", "spare", "replacement", "mount",
+  "cable", "case", "protector"
+];
+
+function normalizeSearchQuery(q) {
+  return String(q || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function extractQuerySpecsJs(query) {
+  const q = normalizeSearchQuery(query);
+  const units = [];
+  const re = /\b(\d+(?:\.\d+)?)\s*(kg|g|l|ltr|ml|gb|tb|mb|inch|in|cm|mm|w|watt|watts|hz|rpm)\b|(\d+(?:\.\d+)?)\s*"/gi;
+  let m;
+  while ((m = re.exec(q)) !== null) {
+    if (m[1] && m[2]) {
+      let u = m[2].toLowerCase();
+      if (u === "in") u = "inch";
+      else if (u === "watts") u = "w";
+      else if (u === "ltr") u = "l";
+      units.push([parseFloat(m[1]), u]);
+    } else if (m[3]) {
+      units.push([parseFloat(m[3]), "inch"]);
+    }
+  }
+  const mods = ["front load", "top load", "semi automatic", "fully automatic", "inverter", "4k", "oled", "ips"].filter((mod) => q.includes(mod));
+  const stop = new Set(["the", "for", "and", "with", "under", "below", "best", "buy", "online"]);
+  const unitSet = new Set(units.map((u) => u[1]));
+  const headNouns = (q.match(/[a-z]{3,}/g) || []).filter((w) => !stop.has(w) && !unitSet.has(w));
+  return { units, mods, headNouns };
+}
+
+function filterAndScoreSearchCards(cards, query, priorM = 25) {
+  const qLow = normalizeSearchQuery(query);
+  const specs = extractQuerySpecsJs(qLow);
+  const pricedVals = cards.map((c) => c.priceValue).filter((v) => typeof v === "number" && v > 0).sort((a, b) => a - b);
+  const medianRaw = pricedVals.length >= 5 ? pricedVals[Math.floor(pricedVals.length / 2)] : null;
+
+  const qualifying = [];
+  const filteredOut = [];
+
+  for (const raw of cards) {
+    const card = { ...raw };
+    const tLow = String(card.title || card.name || "").toLowerCase();
+    const accHit = SEARCH_ACCESSORY_KW.find((kw) => new RegExp(`\\b${kw}s?\\b`, "i").test(tLow) && !new RegExp(`\\b${kw}s?\\b`, "i").test(qLow));
+    if (accHit) {
+      card.filteredOut = "accessory";
+      filteredOut.push(card);
+      continue;
+    }
+    if (medianRaw && typeof card.priceValue === "number" && card.priceValue < 0.25 * medianRaw) {
+      const matchesNouns = specs.headNouns.length > 0 && specs.headNouns.every((n) => tLow.includes(n));
+      if (!matchesNouns) {
+        card.filteredOut = "price_outlier (<25% median)";
+        filteredOut.push(card);
+        continue;
+      }
+    }
+    const cSpecs = extractQuerySpecsJs(tLow);
+    const matchedSpecs = [];
+    let specMismatch = false;
+    for (const [qNum, qUnit] of specs.units) {
+      const same = cSpecs.units.filter((u) => u[1] === qUnit).map((u) => u[0]);
+      if (same.length) {
+        if (same.some((n) => Math.abs(n - qNum) < 1e-6)) {
+          matchedSpecs.push(`${qNum}${qUnit} ✓`);
+        } else {
+          specMismatch = true;
+          matchedSpecs.push(`${same[0]}${qUnit} ✗`);
+        }
+      }
+    }
+    for (const mod of specs.mods) {
+      if (tLow.includes(mod)) matchedSpecs.push(`${mod} ✓`);
+    }
+    card.specMismatch = specMismatch;
+    card.matchedSpecs = matchedSpecs;
+    qualifying.push(card);
+  }
+
+  const exactMatches = qualifying.filter((c) => !c.specMismatch);
+  const pool = (exactMatches.length ? exactMatches : qualifying).filter((c) => typeof c.priceValue === "number" && c.availability !== "OutOfStock");
+  if (!pool.length) {
+    return { qualifyingCount: 0, filteredOut, specMismatches: qualifying.filter((c) => c.specMismatch), ranked: [], badges: {} };
+  }
+  const rated = pool.filter((c) => typeof c.rating === "number" && typeof c.reviewCount === "number");
+  const priorC = rated.length ? rated.reduce((s, c) => s + c.rating, 0) / rated.length : 0;
+  for (const c of pool) {
+    if (typeof c.rating === "number" && typeof c.reviewCount === "number") {
+      const v = Math.max(0, c.reviewCount);
+      c.adjustedRating = Number((((v / (v + priorM)) * c.rating) + ((priorM / (v + priorM)) * priorC)).toFixed(2));
+    } else {
+      c.adjustedRating = null;
+    }
+  }
+  const pSorted = pool.map((c) => c.priceValue).sort((a, b) => a - b);
+  const medPrice = pSorted[Math.floor(pSorted.length / 2)];
+  const adjSorted = pool.map((c) => c.adjustedRating).filter((x) => x !== null).sort((a, b) => a - b);
+  const medAdj = adjSorted.length ? adjSorted[Math.floor(adjSorted.length / 2)] : null;
+  for (const c of pool) {
+    if (c.adjustedRating !== null && medAdj && medPrice) {
+      c.valueIndex = Number(((c.adjustedRating / medAdj) / (c.priceValue / medPrice)).toFixed(2));
+    } else {
+      c.valueIndex = null;
+    }
+  }
+  const lowestPrice = pool.reduce((a, b) => (b.priceValue < a.priceValue ? b : a), pool[0]);
+  const bestRated = rated.length ? rated.reduce((a, b) => (b.adjustedRating > a.adjustedRating ? b : a), rated[0]) : null;
+  const bestValue = rated.length >= 2 ? rated.reduce((a, b) => ((b.valueIndex || 0) > (a.valueIndex || 0) ? b : a), rated[0]) : null;
+
+  pool.sort((a, b) => (b.valueIndex || 0) - (a.valueIndex || 0) || a.priceValue - b.priceValue);
+  return {
+    qualifyingCount: pool.length,
+    filteredOut,
+    specMismatches: qualifying.filter((c) => c.specMismatch),
+    ranked: pool,
+    badges: { lowestPrice, bestRated, bestValue },
+  };
+}
+
+async function getPrimaryHttpTab() {
+  let tab = await getActiveTab();
+  const tabs = await allTabs();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    const httpTabs = tabs.filter((t) => t.id && isHttpUrl(t.url));
+    tab = httpTabs.length ? httpTabs[httpTabs.length - 1] : null;
+  }
+  return { tab, allTabs: tabs };
+}
+
+async function waitForTabLoad(tabId, timeoutMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const t = await getTab(tabId);
+    if (t && t.status === "complete") break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  await new Promise((r) => setTimeout(r, 450));
+}
+
+async function detectActiveSearchContext() {
+  const { tab, allTabs: tabs } = await getPrimaryHttpTab();
+  let query = "";
+  if (tab && tab.id) {
+    try {
+      await ensureContentScript(tab.id);
+      const res = await sendToTab(tab.id, "search:detectQuery", null, 3000);
+      query = (res && res.query) || "";
+    } catch (_e) {}
+  }
+  const otherTabs = [];
+  for (const t of tabs) {
+    if (!t.id || !isHttpUrl(t.url) || (tab && t.id === tab.id)) continue;
+    let info = { query: "", hasSearchBox: false };
+    try {
+      await ensureContentScript(t.id);
+      info = (await sendToTab(t.id, "search:detectQuery", null, 2500)) || info;
+    } catch (_e) {}
+    const host = new URL(t.url).hostname;
+    const knownRetailer = /amazon|ebay|flipkart|walmart|bestbuy|target|ikea|shop/i.test(host);
+    otherTabs.push({
+      tabId: t.id,
+      title: t.title || host,
+      host,
+      url: t.url,
+      hasSearchBox: Boolean(info.hasSearchBox),
+      currentQuery: info.query || "",
+      eligible: Boolean(info.hasSearchBox || knownRetailer),
+    });
+  }
+  return { ok: true, activeTabId: tab ? tab.id : null, query, otherTabs };
+}
+
+function buildBadgesForTab(scored, tabSite) {
+  const badges = [];
+  const { bestValue, lowestPrice, bestRated } = scored.badges || {};
+  const seen = new Set();
+  const add = (card, label) => {
+    if (!card || seen.has(card.cardIdx)) return;
+    seen.add(card.cardIdx);
+    badges.push({
+      cardIdx: card.cardIdx,
+      tier: "listing",
+      confidence: "medium",
+      badge: label,
+      ratingText: card.adjustedRating ? `★ ${card.adjustedRating} (${card.reviewCount || 0})` : "",
+      why: `${label} on ${tabSite} · ${card.price}${(card.matchedSpecs || []).length ? " · " + card.matchedSpecs.join(" ") : ""}`,
+    });
+  };
+  add(bestValue, "Best value");
+  add(lowestPrice, "Lowest price");
+  add(bestRated, "Best rated");
+  return badges;
+}
+
+async function compareSearchAcrossTabs(payload = {}) {
+  const { tab: activeTab, allTabs: tabs } = await getPrimaryHttpTab();
+  if (!activeTab || !activeTab.id) return { ok: false, error: "No active http(s) tab." };
+
+  await ensureContentScript(activeTab.id);
+  const det = await sendToTab(activeTab.id, "search:detectQuery", null, 3000);
+  const query = String(payload.query || (det && det.query) || "").trim();
+  const activeHost = new URL(activeTab.url).hostname;
+
+  // 1. Rank active search tab first
+  const activeExt = await sendToTab(activeTab.id, "listing:extract", { maxCards: 60 }, 5000);
+  const activeScored = filterAndScoreSearchCards((activeExt && activeExt.cards) || [], query);
+  const activeBadges = buildBadgesForTab(activeScored, activeHost);
+  await sendToTab(activeTab.id, "search:renderBadges", {
+    queryLabel: query ? `Query: "${query}"` : "",
+    rankLabel: activeScored.qualifyingCount ? `#1 of ${activeScored.qualifyingCount} qualifying` : "",
+    reason: activeScored.badges.bestValue
+      ? `Best on ${activeHost}: ${activeScored.badges.bestValue.title} (${activeScored.badges.bestValue.price})`
+      : `${activeHost}: ${activeScored.qualifyingCount} qualifying`,
+    cardBadges: activeBadges,
+    items: activeScored.ranked.slice(0, 8).map((c) => ({
+      ...c,
+      host: activeHost,
+      tabId: activeTab.id,
+      isCurrentTab: true,
+    })),
+  }, 4000).catch(() => {});
+
+  const perTabResults = [{
+    tabId: activeTab.id,
+    site: activeHost,
+    scored: activeScored,
+    best: activeScored.badges.bestValue || activeScored.badges.lowestPrice || null,
+  }];
+
+  // 2. Scan other open tabs and auto-search when eligible
+  const selectedIds = Array.isArray(payload.selectedTabIds) ? new Set(payload.selectedTabIds) : null;
+  for (const t of tabs) {
+    if (!t.id || !isHttpUrl(t.url) || t.id === activeTab.id) continue;
+    if (selectedIds && !selectedIds.has(t.id)) continue;
+    const host = new URL(t.url).hostname;
+    try {
+      await ensureContentScript(t.id);
+      const tDet = await sendToTab(t.id, "search:detectQuery", null, 3000);
+      const knownRetailer = /amazon|ebay|flipkart|walmart|bestbuy|target|ikea|shop/i.test(host);
+      if (!selectedIds && !(tDet && tDet.hasSearchBox) && !knownRetailer) continue;
+
+      if (query && normalizeSearchQuery(tDet && tDet.query) !== normalizeSearchQuery(query) && tDet && tDet.hasSearchBox) {
+        await sendToTab(t.id, "search:autoSearch", { query }, 4000);
+        await waitForTabLoad(t.id, 6000);
+        await ensureContentScript(t.id);
+      }
+
+      const ext = await sendToTab(t.id, "listing:extract", { maxCards: 60 }, 5000);
+      const scored = filterAndScoreSearchCards((ext && ext.cards) || [], query);
+      if (scored.qualifyingCount > 0) {
+        const badges = buildBadgesForTab(scored, host);
+        await sendToTab(t.id, "search:renderBadges", {
+          queryLabel: query ? `Query: "${query}"` : "",
+          rankLabel: `#1 of ${scored.qualifyingCount} qualifying`,
+          reason: `Best on ${host}: ${(scored.badges.bestValue || scored.badges.lowestPrice).price}`,
+          cardBadges: badges,
+          items: scored.ranked.slice(0, 6).map((c) => ({ ...c, host, tabId: t.id, isCurrentTab: true })),
+        }, 4000).catch(() => {});
+        perTabResults.push({
+          tabId: t.id,
+          site: host,
+          scored,
+          best: scored.badges.bestValue || scored.badges.lowestPrice || null,
+        });
+      }
+    } catch (_e) {}
+  }
+
+  // 3. Combine top qualifying candidates across tabs (grouped by currency)
+  const combined = [];
+  for (const r of perTabResults) {
+    for (const c of r.scored.ranked) {
+      combined.push({ ...c, site: r.site, host: r.site, tabId: r.tabId, isCurrentTab: r.tabId === activeTab.id });
+    }
+  }
+  const currencies = Array.from(new Set(combined.map((c) => String(c.currency || "USD").toUpperCase())));
+  const crossRetailer = perTabResults.length > 1;
+  if (currencies.length === 1 && combined.length) {
+    combined.sort((a, b) => (b.valueIndex || 0) - (a.valueIndex || 0) || a.priceValue - b.priceValue);
+    await sendToTab(activeTab.id, "search:renderBadges", {
+      queryLabel: query ? `Query: "${query}"` : "",
+      rankLabel: `${perTabResults.length} tabs · ${combined.length} qualifying`,
+      reason: crossRetailer
+        ? `Cross-tab search (${perTabResults.map((r) => r.site).join(" vs ")}) · cross-retailer rating calibration is lower confidence`
+        : `Best on ${activeHost}`,
+      cardBadges: activeBadges,
+      items: combined.slice(0, 10),
+    }, 4000).catch(() => {});
+  }
+
+  return {
+    ok: true,
+    query,
+    currencies,
+    crossRetailerWarning: crossRetailer,
+    perTabWinners: perTabResults.map((r) => ({
+      tabId: r.tabId,
+      site: r.site,
+      qualifyingCount: r.scored.qualifyingCount,
+      filteredOutCount: r.scored.filteredOut.length,
+      best: r.best,
+    })),
+    combined: combined.slice(0, 12),
+  };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

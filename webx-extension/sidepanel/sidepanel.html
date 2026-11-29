@@ -74,6 +74,22 @@
         </div>
       </section>
 
+      <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
+        <div class="card-head">
+          <h2 id="search-compare-title">Search Compare</h2>
+          <button class="text-button" id="detect-search-btn" type="button">Detect</button>
+        </div>
+        <div class="field-row" style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+          <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)" style="flex:1;" />
+          <button class="btn-primary" id="compare-search-btn" type="button">Compare Search</button>
+        </div>
+        <details id="search-tabs-toggle" style="margin-bottom:8px;">
+          <summary style="cursor:pointer;font-size:12px;">+ Search on another open tab</summary>
+          <div id="search-tabs-list" style="margin-top:6px;font-size:12px;"></div>
+        </details>
+        <div id="search-compare-results" hidden></div>
+      </section>
+
       <section class="card" id="plan-card" hidden aria-labelledby="plan-title">
         <div class="card-head">
           <h2 id="plan-title">Execution Plan</h2>

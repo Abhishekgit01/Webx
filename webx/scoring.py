@@ -201,3 +201,127 @@ def score_options(
         },
         "scored": comparable,
     }
+
+
+ACCESSORY_KEYWORDS = (
+    "cover",
+    "stand",
+    "trolley",
+    "hose",
+    "pipe",
+    "inlet",
+    "cleaner",
+    "powder",
+    "descaler",
+    "bag",
+    "mat",
+    "knob",
+    "hinge",
+    "spare",
+    "replacement",
+    "mount",
+    "cable",
+    "case",
+    "protector",
+)
+
+_SPEC_UNIT_RE = re.compile(
+    r"\b(\d+(?:\.\d+)?)\s*(kg|g|l|ltr|ml|gb|tb|mb|inch|in|cm|mm|w|watt|watts|hz|rpm)\b|(\d+(?:\.\d+)?)\s*\"",
+    re.I,
+)
+_MODIFIER_TOKENS = ("front load", "top load", "semi automatic", "fully automatic", "inverter", "4k", "oled", "ips")
+
+
+def extract_query_specs(query: str) -> dict[str, Any]:
+    """Extract numeric+unit tokens and key modifiers from a search query."""
+    q = (query or "").strip().lower()
+    units: list[tuple[float, str]] = []
+    for m in _SPEC_UNIT_RE.finditer(q):
+        if m.group(1) and m.group(2):
+            unit = m.group(2).lower()
+            if unit in ("in",):
+                unit = "inch"
+            elif unit in ("watts",):
+                unit = "w"
+            elif unit in ("ltr",):
+                unit = "l"
+            units.append((float(m.group(1)), unit))
+        elif m.group(3):
+            units.append((float(m.group(3)), "inch"))
+    modifiers = [mod for mod in _MODIFIER_TOKENS if mod in q]
+    stop = {"the", "for", "and", "with", "under", "below", "best", "buy", "online"}
+    head_nouns = [
+        w
+        for w in re.findall(r"[a-z]{3,}", q)
+        if w not in stop and not any(w == u for _, u in units)
+    ]
+    return {"units": units, "modifiers": modifiers, "head_nouns": head_nouns}
+
+
+def filter_search_cards(cards: list[dict[str, Any]], query: str = "") -> dict[str, Any]:
+    """Apply accessory, low-price outlier, and spec-mismatch guards to listing cards."""
+    q_low = (query or "").strip().lower()
+    specs = extract_query_specs(q_low)
+    priced_vals = [float(c["price_value"]) for c in cards if c.get("price_value") is not None and float(c["price_value"]) > 0]
+    median_price = statistics.median(priced_vals) if len(priced_vals) >= 5 else None
+
+    qualifying: list[dict[str, Any]] = []
+    filtered_out: list[dict[str, Any]] = []
+
+    for raw in cards:
+        card = dict(raw)
+        title = str(card.get("title") or card.get("name") or "")
+        t_low = title.lower()
+
+        # (a) Accessory / Spare-Part Guard
+        acc_hit = next(
+            (kw for kw in ACCESSORY_KEYWORDS if re.search(rf"\b{re.escape(kw)}s?\b", t_low) and not re.search(rf"\b{re.escape(kw)}s?\b", q_low)),
+            None,
+        )
+        if acc_hit:
+            card["filtered_out"] = "accessory"
+            card["filter_reason"] = f"accessory keyword '{acc_hit}'"
+            filtered_out.append(card)
+            continue
+
+        # (b) Implausible Low-Price Outlier Guard (>= 5 priced items, < 25% of median)
+        pv = card.get("price_value")
+        if median_price and pv is not None and float(pv) < 0.25 * median_price:
+            matches_all_nouns = bool(specs["head_nouns"]) and all(n in t_low for n in specs["head_nouns"])
+            if not matches_all_nouns:
+                card["filtered_out"] = "price_outlier (<25% median)"
+                card["filter_reason"] = f"price {pv} < 25% of median {median_price:.2f}"
+                filtered_out.append(card)
+                continue
+
+        # (c) Query Spec Matcher
+        card_specs = extract_query_specs(t_low)
+        matched_specs: list[str] = []
+        spec_mismatch = False
+        for q_num, q_unit in specs["units"]:
+            same_unit = [c_num for c_num, c_unit in card_specs["units"] if c_unit == q_unit]
+            if same_unit:
+                if any(abs(c_num - q_num) < 1e-6 for c_num in same_unit):
+                    label = f"{int(q_num) if q_num.is_integer() else q_num}{q_unit}"
+                    matched_specs.append(f"{label} ✓")
+                else:
+                    spec_mismatch = True
+                    bad = same_unit[0]
+                    bad_lbl = f"{int(bad) if bad.is_integer() else bad}{q_unit}"
+                    matched_specs.append(f"{bad_lbl} ✗")
+        for mod in specs["modifiers"]:
+            if mod in t_low:
+                matched_specs.append(f"{mod} ✓")
+
+        card["spec_mismatch"] = spec_mismatch
+        card["matched_specs"] = matched_specs
+        qualifying.append(card)
+
+    exact_matches = [c for c in qualifying if not c.get("spec_mismatch")]
+    return {
+        "qualifying": qualifying,
+        "exact_matches": exact_matches,
+        "filtered_out": filtered_out,
+        "median_price": round(median_price, 2) if median_price is not None else None,
+        "specs": specs,
+    }

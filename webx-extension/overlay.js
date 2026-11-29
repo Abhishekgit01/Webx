@@ -388,7 +388,8 @@
       const head = document.createElement("div");
       head.className = "tray-head";
       const title = document.createElement("span");
-      const baseTitle = currentData.reason || `Webx Compare (${currentData.items.length})`;
+      const queryPrefix = currentData.queryLabel ? `${currentData.queryLabel} · ` : "";
+      const baseTitle = queryPrefix + (currentData.reason || `Webx Compare (${currentData.items.length})`);
       title.textContent = currentData.trayOnly
         ? `${baseTitle} · ${currentData.anchorState || "can't anchor badges on this page"}`
         : baseTitle;
@@ -479,10 +480,17 @@
         const openBtn = document.createElement("button");
         openBtn.type = "button";
         openBtn.className = "btn";
-        openBtn.textContent = "Open";
+        openBtn.textContent = item.isCurrentTab && item.cardIdx !== undefined
+          ? "Jump to card"
+          : (item.tabId && item.cardIdx !== undefined ? "Switch to tab & highlight" : "Open");
         openBtn.addEventListener("click", () => {
-          if (item.tabId) {
-            try { chrome.runtime.sendMessage({ __webx: true, type: "tab:focus", payload: { tabId: item.tabId } }); } catch (_e) {}
+          if (item.isCurrentTab && typeof item.onJump === "function") {
+            item.onJump();
+          } else if (item.tabId) {
+            try {
+              const msgType = item.cardIdx !== undefined ? "tab:focusAndHighlight" : "tab:focus";
+              chrome.runtime.sendMessage({ __webx: true, type: msgType, payload: { tabId: item.tabId, cardIdx: item.cardIdx } });
+            } catch (_e) {}
           }
         });
         tdBtn.appendChild(openBtn);
@@ -523,7 +531,7 @@
     window.removeEventListener("scroll", scheduleGeometrySync, true);
     window.removeEventListener("resize", scheduleGeometrySync);
     if (host) {
-      try { if (typeof host.hidePopover === "function") host.hidePopover(); } catch (_e) {}
+      try { if (typeof host.hidePopover === "function") host.hidePopover(); } catch (_e) { }
       host.remove();
       host = null;
       shadow = null;
@@ -545,9 +553,9 @@
     getBadgeBoxes: () =>
       rootEl
         ? Array.from(rootEl.querySelectorAll(".card-badge-wrap")).map((el) => {
-            const r = el.getBoundingClientRect();
-            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
-          })
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        })
         : [],
     getFocusableCount: () => (rootEl ? rootEl.querySelectorAll("button, input, [tabindex]").length : 0),
   };

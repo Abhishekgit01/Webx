@@ -1182,6 +1182,99 @@ function bindEvents() {
     });
   }
 
+  async function refreshSearchContext() {
+    try {
+      const res = await send("search:detectQuery");
+      if (!res || !res.ok) return;
+      const inp = $("search-query-input");
+      if (inp && res.query && !inp.value) inp.value = res.query;
+      const list = $("search-tabs-list");
+      if (list) {
+        list.innerHTML = "";
+        for (const t of res.otherTabs || []) {
+          const lbl = document.createElement("label");
+          lbl.className = "check-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.value = String(t.tabId);
+          cb.checked = Boolean(t.eligible);
+          const sp = document.createElement("span");
+          sp.textContent = `${t.host} — ${t.title.slice(0, 42)}${t.hasSearchBox ? " (search box)" : ""}`;
+          lbl.appendChild(cb);
+          lbl.appendChild(sp);
+          list.appendChild(lbl);
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function renderSearchCompareResults(res) {
+    const box = $("search-compare-results");
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = "";
+
+    const winners = document.createElement("div");
+    winners.style.cssText = "font-size:12px;margin-bottom:8px;";
+    winners.textContent = (res.perTabWinners || [])
+      .map((w) => `Best on ${w.site}: ${w.best ? `${w.best.title.slice(0, 32)} (${w.best.price})` : "none"}`)
+      .join(" vs ");
+    box.appendChild(winners);
+
+    if (res.crossRetailerWarning) {
+      const warn = document.createElement("p");
+      warn.className = "field-note";
+      warn.textContent = "Note: cross-retailer rating calibration is lower confidence.";
+      box.appendChild(warn);
+    }
+
+    for (const row of res.combined || []) {
+      const div = document.createElement("div");
+      div.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid rgba(128,128,128,0.18);font-size:12px;";
+      const info = document.createElement("div");
+      const specs = (row.matchedSpecs || []).join(" ");
+      const adj = row.adjustedRating ? `★ ${row.adjustedRating} (${row.reviewCount || 0})` : "unrated";
+      info.innerHTML = `<strong>${row.title.slice(0, 48)}</strong><br><small>[${row.site}] · ${row.price} · ${adj}${specs ? " · " + specs : ""} · VI ${row.valueIndex ?? "—"}</small>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-secondary";
+      btn.textContent = row.isCurrentTab ? "Jump to card" : "Switch to tab & highlight";
+      btn.addEventListener("click", () => {
+        send("tab:focusAndHighlight", { tabId: row.tabId, cardIdx: row.cardIdx }).catch(() => {});
+      });
+      div.appendChild(info);
+      div.appendChild(btn);
+      box.appendChild(div);
+    }
+  }
+
+  if ($("detect-search-btn")) {
+    $("detect-search-btn").addEventListener("click", refreshSearchContext);
+  }
+  if ($("compare-search-btn")) {
+    $("compare-search-btn").addEventListener("click", async () => {
+      const query = ($("search-query-input") && $("search-query-input").value || "").trim();
+      const selectedTabIds = Array.from(document.querySelectorAll("#search-tabs-list input[type='checkbox']:checked"))
+        .map((el) => Number(el.value))
+        .filter((n) => !Number.isNaN(n));
+      try {
+        const res = await send("search:compare", {
+          query,
+          selectedTabIds: selectedTabIds.length ? selectedTabIds : null,
+        });
+        if (res && res.ok) {
+          if ($("search-query-input") && res.query) $("search-query-input").value = res.query;
+          renderSearchCompareResults(res);
+        } else {
+          showToast((res && res.error) || "Search compare failed", true);
+        }
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+  refreshSearchContext();
+
   let activeLoopPlan = null;
   let loopPausedForApproval = false;
 

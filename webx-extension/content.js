@@ -1824,11 +1824,96 @@
     return out;
   }
 
+  let lastCardElements = [];
+  let lastSearchOverlayPayload = null;
+
+  function extractSearchQuery() {
+    try {
+      const url = new URL(location.href);
+      for (const param of ["k", "q", "_nkw", "query", "search", "s", "term", "keyword", "search_query", "ntt"]) {
+        for (const [k, v] of url.searchParams.entries()) {
+          if (k.toLowerCase() === param && v.trim()) {
+            return clampText(v, 120);
+          }
+        }
+      }
+    } catch (_e) {}
+
+    for (const sel of [
+      'input[role="searchbox"]',
+      '[role="searchbox"]',
+      'input[type="search"]',
+      'input[name="k"]',
+      'input[name="q"]',
+      'input[name="_nkw"]',
+      'input[name="query"]',
+      'input[name="s"]',
+      'input[name="term"]',
+      'input[name="keyword"]',
+    ]) {
+      const el = document.querySelector(sel);
+      if (el && isVisible(el) && typeof el.value === "string" && el.value.trim()) {
+        return clampText(el.value, 120);
+      }
+    }
+
+    for (const h of document.querySelectorAll("h1, h2, h3, [role='heading']")) {
+      const txt = clampText(h.innerText || h.textContent || "", 160);
+      const m = txt.match(/(?:showing\s+)?results\s+for\s+[\"'“]?([^\"'”\n\r]{2,120})[\"'”]?/i);
+      if (m && m[1]) return clampText(m[1], 120);
+    }
+    return "";
+  }
+
+  function findSearchInput() {
+    for (const sel of [
+      'input[role="searchbox"]',
+      '[role="searchbox"]',
+      'input[type="search"]',
+      'input[name="k"]',
+      'input[name="q"]',
+      'input[name="_nkw"]',
+      'input[name="query"]',
+      'input[name="s"]',
+      'input[name="term"]',
+      'input[name="keyword"]',
+    ]) {
+      const el = document.querySelector(sel);
+      if (el && isVisible(el)) return el;
+    }
+    return null;
+  }
+
+  function autoSearchOnPage(query) {
+    const input = findSearchInput();
+    if (!input) return { ok: false, hasSearchBox: false, error: "No visible search box found." };
+    input.focus();
+    input.value = String(query || "");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    const form = input.form || input.closest("form");
+    if (form) {
+      const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit(submitBtn || undefined);
+      } else if (submitBtn) {
+        submitBtn.click();
+      } else {
+        form.submit();
+      }
+    } else {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+    }
+    return { ok: true, hasSearchBox: true, submitted: true };
+  }
+
   function extractListingCards(maxCards = 60) {
-    const priceRe = /(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*/;
+    const priceRe = /(?:US\$|\$|£|€|₹|¥|Rs\.?\s?|INR\s?)\s?\d[\d.,]*/i;
     const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?)/i;
     const reviewsRe = /\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b/i;
     let best = [];
+    let bestEls = [];
 
     for (const parent of document.querySelectorAll("ul, ol, div, section")) {
       const groups = new Map();
@@ -1842,6 +1927,7 @@
       for (const siblings of groups.values()) {
         if (siblings.length < 2) continue;
         const cards = [];
+        const els = [];
         for (const card of siblings.slice(0, maxCards)) {
           const txt = clampText(card.innerText || card.textContent || "", 400);
           const pm = txt.match(priceRe);
@@ -1857,7 +1943,10 @@
           const rm = txt.match(ratingRe);
           const revm = txt.match(reviewsRe);
           const img = card.querySelector("img");
+          const cardIdx = cards.length;
+          els.push(card);
           cards.push({
+            cardIdx,
             title,
             name: title,
             price: parsed.display,
@@ -1874,9 +1963,13 @@
             matchedSnippet: pm[0],
           });
         }
-        if (cards.length >= 2 && cards.length > best.length) best = cards;
+        if (cards.length >= 2 && cards.length > best.length) {
+          best = cards;
+          bestEls = els;
+        }
       }
     }
+    lastCardElements = bestEls;
     return best;
   }
 
@@ -1958,7 +2051,52 @@
       case "a11y:revert":
         return revertAccessibilityFixes();
       case "listing:extract":
-        return { ok: true, cards: extractListingCards((payload && payload.maxCards) || 12) };
+        return { ok: true, cards: extractListingCards((payload && payload.maxCards) || 60) };
+      case "search:detectQuery":
+        return { ok: true, query: extractSearchQuery(), hasSearchBox: Boolean(findSearchInput()), url: location.href };
+      case "search:autoSearch":
+        return autoSearchOnPage((payload && payload.query) || "");
+      case "search:renderBadges": {
+        if (!window.__webxOverlay) return { ok: false, error: "Overlay script not loaded" };
+        const p = payload || {};
+        const badges = (p.cardBadges || [])
+          .filter((b) => b && lastCardElements[b.cardIdx])
+          .map((b) => ({ ...b, element: lastCardElements[b.cardIdx] }));
+        const items = (p.items || []).map((it) => ({
+          ...it,
+          onJump: it.isCurrentTab && it.cardIdx !== undefined
+            ? () => {
+                const el = lastCardElements[it.cardIdx];
+                if (el) {
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                  window.__webxOverlay.render({ ...(lastSearchOverlayPayload || {}), highlights: [{ element: el }] });
+                }
+              }
+            : undefined,
+        }));
+        lastSearchOverlayPayload = {
+          queryLabel: p.queryLabel || "",
+          rankLabel: p.rankLabel || "",
+          reason: p.reason || "",
+          cardBadges: badges,
+          items,
+          highlights: p.highlightCardIdx !== undefined && lastCardElements[p.highlightCardIdx]
+            ? [{ element: lastCardElements[p.highlightCardIdx] }]
+            : [],
+        };
+        window.__webxOverlay.render(lastSearchOverlayPayload);
+        return { ok: true, mounted: window.__webxOverlay.isMounted(), badgeCount: badges.length };
+      }
+      case "card:scrollAndHighlight": {
+        const idx = payload && payload.cardIdx;
+        const el = idx !== undefined ? lastCardElements[idx] : null;
+        if (!el) return { ok: false, error: "Card element not found" };
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (window.__webxOverlay) {
+          window.__webxOverlay.render({ ...(lastSearchOverlayPayload || {}), highlights: [{ element: el }] });
+        }
+        return { ok: true, scrolled: true };
+      }
       case "overlay:render":
         if (window.__webxOverlay) {
           window.__webxOverlay.render(payload || {});
