@@ -774,6 +774,18 @@ async function startMediaRecording() {
   }
 
   try {
+    if (navigator.permissions && typeof navigator.permissions.query === "function") {
+      try {
+        const perm = await navigator.permissions.query({ name: "microphone" });
+        if (perm && perm.state !== "granted" && chrome.tabs && chrome.tabs.create) {
+          await chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html"), active: true });
+          showToast("Approve microphone access in the opened tab, then tap Mic again.", true);
+          return;
+        }
+      } catch (_permErr) {
+        // Ignore if permissions.query({name:'microphone'}) is unsupported in this context.
+      }
+    }
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
@@ -831,7 +843,7 @@ async function startMediaRecording() {
     log("warn", "Microphone access failed", error && error.name, error && error.message);
     const errName = String((error && error.name) || "");
     if (/NotAllowedError|PermissionDeniedError/i.test(errName) && chrome.tabs && chrome.tabs.create) {
-      chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html") }).catch(() => { });
+      chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html"), active: true }).catch(() => { });
       showToast("Approve microphone access in the opened tab, then tap Mic again.", true);
     } else {
       showToast("Microphone access was not granted. Type a command instead.", true);
