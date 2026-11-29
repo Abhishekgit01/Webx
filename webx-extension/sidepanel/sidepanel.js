@@ -1080,6 +1080,15 @@ async function submitCommand(text, options = {}) {
   }
 
   if (
+    /(?:brief\s+(?:my|open)\s+tabs|podcast|summarize\s+open\s+tabs)/i.test(command) &&
+    typeof window.__webxBriefTabs === "function"
+  ) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return window.__webxBriefTabs();
+  }
+
+  if (
     (/\?$/.test(command) || /^(?:what|when|how|where|can\s+i|is\s+there)\b/i.test(command)) &&
     !/\b(compare|price|reset|search\s+tabs)\b/i.test(command) &&
     typeof window.__webxAskTaskQuestion === "function"
@@ -1171,6 +1180,10 @@ function bindEvents() {
   document.querySelector(".quick-actions").addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
+    if (button.dataset.action === "briefTabs" && typeof window.__webxBriefTabs === "function") {
+      window.__webxBriefTabs();
+      return;
+    }
     if (button.dataset.action === "organizeTabs" && typeof window.__webxOrganizeTabs === "function") {
       window.__webxOrganizeTabs();
       return;
@@ -2246,6 +2259,9 @@ function bindEvents() {
       case "organize_tabs":
         runTabOrganizerUi();
         break;
+      case "brief_tabs":
+        runTwoVoiceBriefingUi();
+        break;
       case "circle_search":
         send("circle:start").then((r) => {
           if (r && r.ok) showToast("Draw a circle on the page to search or explain.");
@@ -2514,8 +2530,228 @@ function bindEvents() {
     });
   }
 
+  // --- Two-Voice Local Tab Briefing Player (Juno + Mira) ---
+  const briefingState = {
+    turns: [],
+    currentIdx: 0,
+    playing: false,
+    audio: null,
+  };
+
+  function stopBriefingPlayback() {
+    briefingState.playing = false;
+    if (briefingState.audio) {
+      try {
+        briefingState.audio.pause();
+        briefingState.audio.onended = null;
+      } catch (_e) { }
+      briefingState.audio = null;
+    }
+    if (typeof window.speechSynthesis !== "undefined") {
+      try { window.speechSynthesis.cancel(); } catch (_e) { }
+    }
+    if ($("briefing-play-btn")) $("briefing-play-btn").textContent = "▶";
+    if ($("briefing-eq")) $("briefing-eq").classList.remove("is-playing");
+  }
+
+  function renderBriefingActiveTurn() {
+    const total = briefingState.turns.length;
+    if ($("briefing-progress")) {
+      $("briefing-progress").textContent = total ? `Turn ${briefingState.currentIdx + 1} of ${total}` : "Turn 0 of 0";
+    }
+    const items = document.querySelectorAll("#briefing-transcript .briefing-turn");
+    items.forEach((el, idx) => {
+      el.classList.toggle("is-active", idx === briefingState.currentIdx);
+    });
+  }
+
+  function playBriefingTurn(idx) {
+    if (!briefingState.turns.length) return;
+    const bounded = Math.max(0, Math.min(briefingState.turns.length - 1, idx));
+    briefingState.currentIdx = bounded;
+    renderBriefingActiveTurn();
+
+    const turn = briefingState.turns[bounded];
+    const autoFollow = Boolean($("briefing-autofollow-toggle") && $("briefing-autofollow-toggle").checked);
+    if (autoFollow && turn && typeof turn.tabId === "number") {
+      send("tab:focus", { tabId: turn.tabId }).catch(() => { });
+    }
+
+    if (!briefingState.playing) return;
+    if (briefingState.audio) {
+      try {
+        briefingState.audio.pause();
+        briefingState.audio.onended = null;
+      } catch (_e) { }
+      briefingState.audio = null;
+    }
+    if ($("briefing-play-btn")) $("briefing-play-btn").textContent = "⏸";
+    if ($("briefing-eq")) $("briefing-eq").classList.add("is-playing");
+
+    const advanceNext = () => {
+      if (!briefingState.playing) return;
+      if (briefingState.currentIdx + 1 < briefingState.turns.length) {
+        playBriefingTurn(briefingState.currentIdx + 1);
+      } else {
+        stopBriefingPlayback();
+      }
+    };
+
+    if (turn && turn.audio_b64) {
+      const audio = new Audio(`data:audio/wav;base64,${turn.audio_b64}`);
+      briefingState.audio = audio;
+      audio.onended = advanceNext;
+      audio.onerror = advanceNext;
+      audio.play().catch(advanceNext);
+    } else if (typeof window.speechSynthesis !== "undefined" && turn && turn.text) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(turn.text);
+        utt.pitch = turn.speaker === "Mira" ? 1.12 : 0.96;
+        utt.onend = advanceNext;
+        utt.onerror = advanceNext;
+        window.speechSynthesis.speak(utt);
+      } catch (_e) {
+        advanceNext();
+      }
+    } else {
+      setTimeout(advanceNext, 1200);
+    }
+  }
+
+  async function runTwoVoiceBriefingUi() {
+    const card = $("tab-briefing-card");
+    const headlineEl = $("briefing-headline");
+    const statusEl = $("briefing-status");
+    const controlsEl = $("briefing-controls");
+    const transcriptEl = $("briefing-transcript");
+    const appEl = document.querySelector(".app");
+    if (!card || !transcriptEl) return null;
+
+    stopBriefingPlayback();
+    if ($("empty-state")) $("empty-state").hidden = true;
+    card.hidden = false;
+    card.classList.add("is-scanning");
+    if (appEl) appEl.dataset.busy = "true";
+    if (headlineEl) headlineEl.textContent = "Generating Tab Briefing…";
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Reading open tabs & synthesizing Juno + Mira voices…";
+    }
+    if (controlsEl) controlsEl.hidden = true;
+    transcriptEl.textContent = "";
+
+    try {
+      const res = await send("tabs:briefing");
+      if (!res || !res.ok || !Array.isArray(res.turns) || !res.turns.length) {
+        if (headlineEl) headlineEl.textContent = "Briefing Unavailable";
+        if (statusEl) statusEl.textContent = (res && res.error) || "Could not generate tab briefing.";
+        return res;
+      }
+
+      briefingState.turns = res.turns;
+      briefingState.currentIdx = 0;
+      if (headlineEl) headlineEl.textContent = res.headline || "Tab Briefing";
+      if (statusEl) statusEl.hidden = true;
+      if (controlsEl) controlsEl.hidden = false;
+
+      res.turns.forEach((turn, idx) => {
+        const li = document.createElement("li");
+        li.className = "briefing-turn";
+        if (idx === 0) li.classList.add("is-active");
+
+        const head = document.createElement("div");
+        head.className = "briefing-turn-head";
+
+        const speakerWrap = document.createElement("span");
+        speakerWrap.className = "briefing-speaker-wrap";
+        const dot = document.createElement("span");
+        const isMira = String(turn.speaker || "").toLowerCase() === "mira";
+        dot.className = `speaker-dot ${isMira ? "speaker-dot-mira" : "speaker-dot-juno"}`;
+        dot.setAttribute("aria-hidden", "true");
+        const spName = document.createElement("span");
+        spName.textContent = isMira ? "Mira" : "Juno";
+        speakerWrap.appendChild(dot);
+        speakerWrap.appendChild(spName);
+        head.appendChild(speakerWrap);
+
+        if (turn.tabLabel || typeof turn.tabId === "number") {
+          const tabPill = document.createElement("button");
+          tabPill.type = "button";
+          tabPill.className = "briefing-tab-pill";
+          tabPill.textContent = turn.tabLabel || "Tab";
+          tabPill.addEventListener("click", () => {
+            if (typeof turn.tabId === "number") {
+              send("tab:focus", { tabId: turn.tabId }).catch(() => { });
+            }
+          });
+          head.appendChild(tabPill);
+        }
+
+        const textEl = document.createElement("p");
+        textEl.className = "briefing-turn-text";
+        textEl.textContent = turn.text || "";
+
+        li.appendChild(head);
+        li.appendChild(textEl);
+        li.addEventListener("click", (e) => {
+          if (e.target && e.target.closest("button")) return;
+          briefingState.currentIdx = idx;
+          renderBriefingActiveTurn();
+          if (briefingState.playing) playBriefingTurn(idx);
+        });
+        transcriptEl.appendChild(li);
+      });
+
+      renderBriefingActiveTurn();
+      return res;
+    } catch (err) {
+      if (headlineEl) headlineEl.textContent = "Briefing Error";
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = messageOf(err);
+      }
+      return null;
+    } finally {
+      card.classList.remove("is-scanning");
+      if (appEl) appEl.dataset.busy = "false";
+    }
+  }
+  window.__webxBriefTabs = runTwoVoiceBriefingUi;
+
+  if ($("briefing-play-btn")) {
+    $("briefing-play-btn").addEventListener("click", () => {
+      if (!briefingState.turns.length) return;
+      if (briefingState.playing) {
+        stopBriefingPlayback();
+      } else {
+        briefingState.playing = true;
+        playBriefingTurn(briefingState.currentIdx);
+      }
+    });
+  }
+  if ($("briefing-prev-btn")) {
+    $("briefing-prev-btn").addEventListener("click", () => {
+      if (!briefingState.turns.length) return;
+      const prev = Math.max(0, briefingState.currentIdx - 1);
+      briefingState.currentIdx = prev;
+      renderBriefingActiveTurn();
+      if (briefingState.playing) playBriefingTurn(prev);
+    });
+  }
+  if ($("briefing-next-btn")) {
+    $("briefing-next-btn").addEventListener("click", () => {
+      if (!briefingState.turns.length) return;
+      const next = Math.min(briefingState.turns.length - 1, briefingState.currentIdx + 1);
+      briefingState.currentIdx = next;
+      renderBriefingActiveTurn();
+      if (briefingState.playing) playBriefingTurn(next);
+    });
+  }
+
   if ($("close-sidepanel-btn")) {
     $("close-sidepanel-btn").addEventListener("click", async () => {
+      stopBriefingPlayback();
       try {
         await send("overlay:destroy");
       } catch (_e) { }

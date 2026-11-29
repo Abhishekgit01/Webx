@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "headline": "Washer Comparison & Return Terms",
+  "turn_count": 4,
+  "tab_pills": [
+    "Washer Deal A",
+    "Washer Deal B",
+    "Return Policy",
+    "Washer Deal A"
+  ],
+  "progress_after_next": "Turn 2 of 4",
+  "overflow_at_360": false,
+  "small_buttons": [],
+  "receipt_actions": [
+    "tab_briefing"
+  ]
+}

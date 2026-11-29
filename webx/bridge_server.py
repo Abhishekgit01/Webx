@@ -20,6 +20,7 @@ from webx.cursor_explain import CursorExplainEngine
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
+from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
 
 
@@ -69,6 +70,7 @@ def create_bridge_server(
     tts_provider: Any | None = None,
     stt_provider: Any | None = None,
     vision_engine: Any | None = None,
+    briefing_engine: Any | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
     llm = llm_provider or OpenAICompatibleLLMProvider(
@@ -81,6 +83,7 @@ def create_bridge_server(
     stt = stt_provider or WhisperLocalSTTProvider()
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
     vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
+    briefing = briefing_engine or TabBriefingEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
 
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_cors_headers(self) -> None:
@@ -166,6 +169,16 @@ def create_bridge_server(
                 )
                 status = 200 if res.get("ok") else (502 if res.get("offline") else 400)
                 self._send_json(status, res)
+                return
+
+            if path == "/tab_briefing":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                tabs = data.get("tabs") if isinstance(data.get("tabs"), list) else []
+                res = briefing.generate(tabs)
+                self._send_json(200, res)
                 return
 
             if path == "/tts":

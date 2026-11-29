@@ -125,6 +125,34 @@
           </div>
         </section>
 
+        <section class="card briefing-player glass" id="tab-briefing-card" aria-labelledby="briefing-headline" hidden>
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+              <h2 id="briefing-headline">Audio Briefing</h2>
+              <span class="tag">Local · Juno &amp; Mira</span>
+            </div>
+            <label class="briefing-autofollow-label">
+              <input type="checkbox" id="briefing-autofollow-toggle" checked />
+              <span>Auto-follow tabs</span>
+            </label>
+          </div>
+          <p class="field-note" id="briefing-status" hidden></p>
+          <div class="briefing-controls" id="briefing-controls" hidden>
+            <button class="btn-icon" id="briefing-prev-btn" type="button" aria-label="Previous turn" title="Previous turn">⏮</button>
+            <button class="btn-primary btn--round briefing-play-btn" id="briefing-play-btn" type="button" aria-label="Play briefing" title="Play / Pause">▶</button>
+            <button class="btn-icon" id="briefing-next-btn" type="button" aria-label="Next turn" title="Next turn">⏭</button>
+            <div class="briefing-eq" id="briefing-eq" aria-hidden="true">
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+            </div>
+            <span class="tag" id="briefing-progress">Turn 1 of 4</span>
+          </div>
+          <ol class="briefing-transcript" id="briefing-transcript"></ol>
+        </section>
+
         <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
           <div class="card-head">
             <h2 id="search-compare-title">Search Compare</h2>
@@ -401,6 +429,7 @@
 
       <div class="quick-actions" role="group" aria-label="Quick actions">
         <button class="chip" id="explain-mode-toggle" type="button" aria-pressed="false">Explain Mode</button>
+        <button class="chip" id="brief-tabs-btn" type="button" data-action="briefTabs">Brief open tabs</button>
         <button class="chip" id="organize-tabs-btn" type="button" data-action="organizeTabs">Organize tabs</button>
         <button class="chip" type="button" data-action="compare">Compare search</button>
         <button class="chip" type="button" data-action="healA11y">Heal a11y</button>

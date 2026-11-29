@@ -1859,6 +1859,8 @@ async function handleMessage(message, sender) {
       return closeDuplicateTabs(payload || {});
     case "tabs:ungroupAll":
       return ungroupAllWindowTabs(payload || {});
+    case "tabs:briefing":
+      return generateTwoVoiceTabBriefing(payload || {});
     case "price:checkHistory":
       return executePriceHistoryLookup(payload || {});
     case "price:record": {
@@ -4056,6 +4058,7 @@ async function getSmartPageBrief(payload = {}) {
   if (counts.table_rows >= 3) pills.push({ id: "inspect_table", label: `Inspect table (${counts.table_rows} rows)`, count: counts.table_rows });
   if (counts.has_price_history >= 1 || info.hasPriceHistory) pills.push({ id: "price_history", label: "Check price history", count: 0 });
   if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
+  pills.push({ id: "brief_tabs", label: "Brief open tabs", count: 0 });
   pills.push({ id: "organize_tabs", label: "Organize tabs", count: 0 });
   pills.push({ id: "circle_search", label: "Circle to Search (Alt+Shift+S)", count: 0 });
   pills.push({ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 });
@@ -4627,7 +4630,7 @@ function classifyTabForOrganizer(url, title = "") {
   const t = String(title || "").trim();
   const combined = `${u} ${t}`;
   let host = "";
-  try { host = new URL(u).hostname.toLowerCase(); } catch (_e) {}
+  try { host = new URL(u).hostname.toLowerCase(); } catch (_e) { }
 
   if (/docs\.google\.com\/forms/i.test(u) || /\b(?:forms?|checkout|apply|register|application|survey)\b/i.test(combined)) {
     return "Forms & Portals";
@@ -4818,6 +4821,128 @@ async function ungroupAllWindowTabs(_payload = {}) {
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err || "Ungroup failed") };
   }
+}
+
+function buildFallbackTabBriefing(tabsPayload) {
+  if (!tabsPayload.length) {
+    return {
+      ok: true,
+      headline: "No Open Tabs to Brief",
+      turns: [
+        { speaker: "Juno", text: "Open a few webpages first, and I will brief you on them.", tabId: null, tabLabel: "Overview", audio_b64: null },
+        { speaker: "Mira", text: "Tap Brief open tabs anytime to hear a quick two-voice summary.", tabId: null, tabLabel: "Overview", audio_b64: null },
+      ],
+      source: "deterministic_fallback",
+    };
+  }
+  const turns = [];
+  const speakers = ["Juno", "Mira"];
+  for (let i = 0; i < Math.min(4, Math.max(4, tabsPayload.length)); i++) {
+    const t = tabsPayload[i % tabsPayload.length];
+    const lead = String(t.text || "").split(/(?<=[.!?])\s+/)[0] || `Covers ${t.title}.`;
+    const words = `${i === 0 ? "Starting with" : "Next,"} ${t.title}: ${lead}`.trim().split(/\s+/).slice(0, 22).join(" ");
+    turns.push({
+      speaker: speakers[i % 2],
+      text: words,
+      tabId: t.tabId,
+      tabLabel: String(t.title || "Tab").slice(0, 32),
+      audio_b64: null,
+    });
+  }
+  return {
+    ok: true,
+    headline: `Briefing across ${tabsPayload.length} open tabs`,
+    turns,
+    source: "deterministic_fallback",
+  };
+}
+
+async function generateTwoVoiceTabBriefing(_payload = {}) {
+  const allTabs = await chrome.tabs.query({ currentWindow: true });
+  const eligible = allTabs.filter((t) => t.id && isHttpUrl(t.url)).slice(0, 5);
+  if (!eligible.length) {
+    return { ok: false, error: "Open at least one http(s) tab to generate a briefing." };
+  }
+
+  const tabsPayload = [];
+  for (const tab of eligible) {
+    await ensureContentScript(tab.id).catch(() => { });
+    const res = await sendToTab(tab.id, "task:extractBlocks", null, 4000).catch(() => null);
+    let combinedText = "";
+    if (res && res.ok && Array.isArray(res.blocks)) {
+      combinedText = res.blocks.map((b) => String(b.text || "").trim()).filter(Boolean).join(" ");
+    }
+    if (!combinedText) {
+      combinedText = String(tab.title || tab.url || "");
+    }
+    tabsPayload.push({
+      tabId: tab.id,
+      title: String((res && res.title) || tab.title || tab.url || "Tab").slice(0, 90),
+      url: String(tab.url || ""),
+      text: combinedText.replace(/\s+/g, " ").trim().slice(0, 1200),
+    });
+  }
+
+  let briefing = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 35000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/tab_briefing", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tabs: tabsPayload }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok && Array.isArray(data.turns) && data.turns.length) {
+          briefing = data;
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) { }
+
+  if (!briefing) {
+    briefing = buildFallbackTabBriefing(tabsPayload);
+  }
+
+  const turnsCount = Array.isArray(briefing.turns) ? briefing.turns.length : 0;
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Two-Voice Tab Briefing");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "tab_briefing",
+    targetRole: "window",
+    targetName: `${tabsPayload.length} tabs`,
+    verification: "verified",
+    policyDecision: "allow",
+    providerCalls: [
+      { capability: "llm", provider: "ollama", model: "gemma3:4b", local: true },
+      { capability: "tts", provider: "woof_local", model: "Juno+Mira", local: true },
+    ],
+    details: {
+      tabs_used: tabsPayload.length,
+      turns: turnsCount,
+      providers: ["ollama/gemma3:4b", "woof_local/Juno+Mira"],
+      local: true,
+    },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+
+  return {
+    ...briefing,
+    ok: true,
+    tabs_used: tabsPayload.length,
+    receipt,
+  };
 }
 
 log("info", "Service worker ready");
