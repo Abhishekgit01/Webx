@@ -23,8 +23,10 @@ sys.path.insert(0, str(ROOT))
 
 from webx.browser import find_browser
 from webx.config import load_settings
+from webx.receipt import verify_receipt
 
 EXT_DIR = ROOT / "webx-extension"
+VERIFY_HTML = ROOT / "verify.html"
 
 
 def _card_html(title: str, price: str, rating: str, reviews: int) -> str:
@@ -153,18 +155,39 @@ def main() -> int:
                     tab2.wait_for_timeout(450)
                 tab2_scroll_y = tab2.evaluate("() => window.scrollY")
 
+                # Export and verify the Ed25519 receipt for the cross-tab search
+                receipt = sp.evaluate("""async () => {
+                  const res = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({ __webx: true, type: "loop:exportReceipt", payload: {} }, resolve);
+                  });
+                  return res && res.receipt;
+                }""")
+                py_verify = verify_receipt(receipt) if receipt else None
+                vp = ctx.new_page()
+                vp.goto(VERIFY_HTML.as_uri(), wait_until="domcontentloaded", timeout=8000)
+                vp.fill("#receipt-json", json.dumps(receipt or {}, indent=2))
+                vp.click("#verify-btn")
+                vp.wait_for_selector("#result:not([hidden])", timeout=5000)
+                vp_text = vp.locator("#result").inner_text()
+
                 report["scenario1_local_two_retailer"] = {
                     "detected_query": detected_q,
                     "tab2_auto_searched_url": tab2_url_after,
                     "switch_button_count": switch_count,
                     "tab2_scroll_y": tab2_scroll_y,
                     "has_shopb_winner_in_results": "ShopB Value 7kg Washing Machine" in results_text,
+                    "has_why_filtered": "Excluded" in results_text,
+                    "receipt_events": [e.get("action") for e in (receipt or {}).get("events", [])],
+                    "receipt_verified": bool(py_verify and py_verify.valid and "Verified: hash chain intact & Ed25519 signature valid" in vp_text),
                     "passed": (
                         detected_q == "washing machine 7kg"
                         and "/search?q=washing" in tab2_url_after
                         and "ShopB Value 7kg Washing Machine" in results_text
+                        and "Excluded" in results_text
                         and switch_count >= 1
                         and tab2_scroll_y > 0
+                        and bool(py_verify and py_verify.valid)
+                        and "Verified: hash chain intact & Ed25519 signature valid" in vp_text
                     ),
                 }
 

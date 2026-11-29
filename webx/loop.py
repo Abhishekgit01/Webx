@@ -129,6 +129,31 @@ def plan_goal(
 
     steps: list[PlanStep] = []
 
+    # Template 0: Compare Search Across Tabs
+    if ("search" in lower and any(w in lower for w in ("compare", "tabs", "across", "open"))) or (
+        lower.startswith("search ") and "tab" in lower
+    ):
+        from .search_flow import extract_search_query
+
+        detected_q = extract_search_query(current_url)
+        m_q = re.search(r"(?:search|for)\s+[\"'“]?([^\"'”]+?)[\"'”]?\s+(?:across|on|in)\s+(?:my\s+)?tabs", clean_goal, re.I)
+        query_val = (m_q.group(1).strip() if m_q else "") or detected_q or clean_goal
+        steps.append(
+            PlanStep(
+                id="s1",
+                action="search_compare",
+                description=f"Rank active search list and auto-search '{query_val}' across open retailer tabs",
+                value=query_val,
+                target_origin=curr_origin,
+            )
+        )
+        return ExecutionPlan(
+            goal=clean_goal,
+            initial_goal_origins=sorted(origins),
+            steps=steps,
+            planner_source="template:compare_search",
+        )
+
     # Template 1: Compare & Fill
     if "compare" in lower and any(w in lower for w in ("fill", "form", "order", "inquiry", "checkout")):
         steps.append(
@@ -368,7 +393,7 @@ class LoopExecutor:
     ) -> tuple[bool, str]:
         if not act_res.get("ok", True):
             return False, str(act_res.get("error") or "action failed")
-        if step.action in ("extract_compare", "heal_a11y", "wait_for_user"):
+        if step.action in ("extract_compare", "search_compare", "heal_a11y", "wait_for_user"):
             return True, "verified"
         if step.action in ("fill", "select"):
             expected = str(self._resolve_value(step.value) or "").strip()

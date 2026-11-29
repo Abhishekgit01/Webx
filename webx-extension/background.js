@@ -1892,7 +1892,24 @@ async function planLoopGoal(payload = {}) {
   let plannerSource = "template";
   const providerCalls = [];
 
-  if (lower.includes("compare") && /(fill|form|order|inquiry|checkout)/.test(lower)) {
+  if ((lower.includes("search") && /(compare|tabs|across|open)/.test(lower)) || (/^search\s+/.test(lower) && lower.includes("tab"))) {
+    plannerSource = "template:compare_search";
+    const detQ = await sendToTab(tab.id, "search:detectQuery", null, 2500).catch(() => ({}));
+    const mQ = goal.match(/(?:search|for)\s+[\"'“]?([^\"'”]+?)[\"'”]?\s+(?:across|on|in)\s+(?:my\s+)?tabs/i);
+    const qVal = (mQ && mQ[1] ? mQ[1].trim() : "") || (detQ && detQ.query) || goal;
+    steps.push({
+      id: "s1",
+      action: "search_compare",
+      description: `Rank active search list and auto-search '${qVal}' across open retailer tabs`,
+      target_role: "searchbox",
+      target_name: activeOrigin,
+      ref: "",
+      value: qVal,
+      target_origin: activeOrigin,
+      enabled: true,
+      status: "pending",
+    });
+  } else if (lower.includes("compare") && /(fill|form|order|inquiry|checkout)/.test(lower)) {
     plannerSource = "template:compare_and_fill";
     steps.push({
       id: "s1",
@@ -2152,7 +2169,10 @@ async function executeLoopFromCursor(approvedStepId = null) {
     let detail = "verified";
     let healed = false;
 
-    if (step.action === "extract_compare") {
+    if (step.action === "search_compare") {
+      const sc = await compareSearchAcrossTabs({ query: resolvedVal });
+      detail = sc && sc.ok ? `compared ${(sc.perTabWinners || []).length} tabs` : "search compare failed";
+    } else if (step.action === "extract_compare") {
       const cmp = await comparePrices();
       const comparison = (cmp && cmp.comparison) || {};
       const items = comparison.items || [];
@@ -2407,11 +2427,25 @@ async function compareSearchAcrossTabs(payload = {}) {
   const det = await sendToTab(activeTab.id, "search:detectQuery", null, 3000);
   const query = String(payload.query || (det && det.query) || "").trim();
   const activeHost = new URL(activeTab.url).hostname;
+  const rb = new WebxReceipt.ReceiptBuilder(query ? `Compare search: ${query}` : "Compare search across tabs");
 
   // 1. Rank active search tab first
   const activeExt = await sendToTab(activeTab.id, "listing:extract", { maxCards: 60 }, 5000);
   const activeScored = filterAndScoreSearchCards((activeExt && activeExt.cards) || [], query);
   const activeBadges = buildBadgesForTab(activeScored, activeHost);
+  await rb.addEvent({
+    action: "search_extract",
+    targetRole: "list",
+    targetName: activeHost,
+    verification: "verified",
+    policyDecision: "allow",
+    details: {
+      query,
+      qualifyingCount: activeScored.qualifyingCount,
+      filteredOutCount: activeScored.filteredOut.length,
+      specMismatchCount: activeScored.specMismatches.length,
+    },
+  });
   await sendToTab(activeTab.id, "search:renderBadges", {
     queryLabel: query ? `Query: "${query}"` : "",
     rankLabel: activeScored.qualifyingCount ? `#1 of ${activeScored.qualifyingCount} qualifying` : "",
@@ -2446,14 +2480,30 @@ async function compareSearchAcrossTabs(payload = {}) {
       const knownRetailer = /amazon|ebay|flipkart|walmart|bestbuy|target|ikea|shop/i.test(host);
       if (!selectedIds && !(tDet && tDet.hasSearchBox) && !knownRetailer) continue;
 
+      let autoSearched = false;
       if (query && normalizeSearchQuery(tDet && tDet.query) !== normalizeSearchQuery(query) && tDet && tDet.hasSearchBox) {
         await sendToTab(t.id, "search:autoSearch", { query }, 4000);
         await waitForTabLoad(t.id, 6000);
         await ensureContentScript(t.id);
+        autoSearched = true;
       }
 
       const ext = await sendToTab(t.id, "listing:extract", { maxCards: 60 }, 5000);
       const scored = filterAndScoreSearchCards((ext && ext.cards) || [], query);
+      await rb.addEvent({
+        action: autoSearched ? "search_auto" : "search_extract",
+        targetRole: "searchbox",
+        targetName: host,
+        verification: scored.qualifyingCount > 0 ? "verified" : "empty",
+        policyDecision: "allow",
+        details: {
+          query,
+          autoSearched,
+          qualifyingCount: scored.qualifyingCount,
+          filteredOutCount: scored.filteredOut.length,
+          specMismatchCount: scored.specMismatches.length,
+        },
+      });
       if (scored.qualifyingCount > 0) {
         const badges = buildBadgesForTab(scored, host);
         await sendToTab(t.id, "search:renderBadges", {
@@ -2475,11 +2525,25 @@ async function compareSearchAcrossTabs(payload = {}) {
 
   // 3. Combine top qualifying candidates across tabs (grouped by currency)
   const combined = [];
+  let accExcluded = 0;
+  let outlierExcluded = 0;
+  let specMismatchCount = 0;
   for (const r of perTabResults) {
+    for (const f of r.scored.filteredOut || []) {
+      if (f.filteredOut === "accessory") accExcluded += 1;
+      else outlierExcluded += 1;
+    }
+    specMismatchCount += (r.scored.specMismatches || []).length;
     for (const c of r.scored.ranked) {
       combined.push({ ...c, site: r.site, host: r.site, tabId: r.tabId, isCurrentTab: r.tabId === activeTab.id });
     }
   }
+  const filterParts = [];
+  if (accExcluded) filterParts.push(`${accExcluded} accessor${accExcluded === 1 ? "y" : "ies"}`);
+  if (outlierExcluded) filterParts.push(`${outlierExcluded} outlier${outlierExcluded === 1 ? "" : "s"}`);
+  if (specMismatchCount) filterParts.push(`${specMismatchCount} spec mismatch${specMismatchCount === 1 ? "" : "es"}`);
+  const whyFiltered = filterParts.length ? `Excluded ${filterParts.join(", ")}` : "All cards matched";
+
   const currencies = Array.from(new Set(combined.map((c) => String(c.currency || "USD").toUpperCase())));
   const crossRetailer = perTabResults.length > 1;
   if (currencies.length === 1 && combined.length) {
@@ -2488,17 +2552,29 @@ async function compareSearchAcrossTabs(payload = {}) {
       queryLabel: query ? `Query: "${query}"` : "",
       rankLabel: `${perTabResults.length} tabs · ${combined.length} qualifying`,
       reason: crossRetailer
-        ? `Cross-tab search (${perTabResults.map((r) => r.site).join(" vs ")}) · cross-retailer rating calibration is lower confidence`
-        : `Best on ${activeHost}`,
+        ? `Cross-tab search (${perTabResults.map((r) => r.site).join(" vs ")}) · ${whyFiltered} · cross-retailer rating calibration is lower confidence`
+        : `Best on ${activeHost} · ${whyFiltered}`,
       cardBadges: activeBadges,
       items: combined.slice(0, 10),
     }, 4000).catch(() => {});
   }
 
+  await rb.addEvent({
+    action: "search_compare",
+    targetRole: "region",
+    targetName: perTabResults.map((r) => r.site).join(" vs "),
+    verification: "verified",
+    policyDecision: "allow",
+    details: { query, combinedCount: combined.length, whyFiltered },
+  });
+  const receipt = await rb.finalize();
+  loopState.lastReceipt = receipt;
+
   return {
     ok: true,
     query,
     currencies,
+    whyFiltered,
     crossRetailerWarning: crossRetailer,
     perTabWinners: perTabResults.map((r) => ({
       tabId: r.tabId,
@@ -2508,6 +2584,7 @@ async function compareSearchAcrossTabs(payload = {}) {
       best: r.best,
     })),
     combined: combined.slice(0, 12),
+    receipt,
   };
 }
 

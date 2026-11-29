@@ -1221,6 +1221,13 @@ function bindEvents() {
       .join(" vs ");
     box.appendChild(winners);
 
+    if (res.whyFiltered) {
+      const wf = document.createElement("p");
+      wf.className = "field-note";
+      wf.textContent = res.whyFiltered;
+      box.appendChild(wf);
+    }
+
     if (res.crossRetailerWarning) {
       const warn = document.createElement("p");
       warn.className = "field-note";
@@ -1264,6 +1271,7 @@ function bindEvents() {
         });
         if (res && res.ok) {
           if ($("search-query-input") && res.query) $("search-query-input").value = res.query;
+          if ($("export-receipt-btn") && res.receipt) $("export-receipt-btn").hidden = false;
           renderSearchCompareResults(res);
         } else {
           showToast((res && res.error) || "Search compare failed", true);

@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from webx.loop import plan_goal
 from webx.search_flow import compare_search_tabs, extract_search_query, rank_search_results
 
 
@@ -94,3 +95,14 @@ def test_cross_tab_search_comparison_flags_cross_retailer():
     assert len(out["per_tab_winners"]) == 2
     assert out["unified"]["cross_retailer_warning"] is True
     assert out["unified"]["badges"]["best_value"]["site"] == "shopb.example"
+
+
+def test_loop_planner_includes_compare_search_template():
+    plan = plan_goal(
+        "Compare this search across open tabs",
+        [],
+        current_url="https://www.amazon.in/s?k=washing+machine+7kg",
+    )
+    assert plan.planner_source == "template:compare_search"
+    assert plan.steps[0].action == "search_compare"
+    assert plan.steps[0].value == "washing machine 7kg"
