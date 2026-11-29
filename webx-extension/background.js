@@ -4870,10 +4870,9 @@ async function generateTwoVoiceTabBriefing(_payload = {}) {
     return { ok: false, error: "Open at least one http(s) tab to generate a briefing." };
   }
 
-  const tabsPayload = [];
-  for (const tab of eligible) {
+  const tabsPayload = await Promise.all(eligible.map(async (tab) => {
     await ensureContentScript(tab.id).catch(() => { });
-    const res = await sendToTab(tab.id, "task:extractBlocks", null, 4000).catch(() => null);
+    const res = await sendToTab(tab.id, "task:extractBlocks", null, 1500).catch(() => null);
     let combinedText = "";
     if (res && res.ok && Array.isArray(res.blocks)) {
       combinedText = res.blocks.map((b) => String(b.text || "").trim()).filter(Boolean).join(" ");
@@ -4881,18 +4880,18 @@ async function generateTwoVoiceTabBriefing(_payload = {}) {
     if (!combinedText) {
       combinedText = String(tab.title || tab.url || "");
     }
-    tabsPayload.push({
+    return {
       tabId: tab.id,
       title: String((res && res.title) || tab.title || tab.url || "Tab").slice(0, 90),
       url: String(tab.url || ""),
       text: combinedText.replace(/\s+/g, " ").trim().slice(0, 1200),
-    });
-  }
+    };
+  }));
 
   let briefing = null;
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 65000);
+    const timer = setTimeout(() => ctrl.abort(), 18000);
     try {
       const resp = await fetch("http://127.0.0.1:8766/tab_briefing", {
         method: "POST",
@@ -5053,28 +5052,27 @@ async function composeCanvasMiniApp(payload = {}) {
     return { ok: false, error: "Open at least one http(s) tab to generate a mini-app." };
   }
 
-  const tabsPayload = [];
-  for (const tab of eligible) {
+  const tabsPayload = await Promise.all(eligible.map(async (tab) => {
     await ensureContentScript(tab.id).catch(() => { });
-    const res = await sendToTab(tab.id, "task:extractBlocks", null, 4000).catch(() => null);
+    const res = await sendToTab(tab.id, "task:extractBlocks", null, 1500).catch(() => null);
     let combinedText = "";
     if (res && res.ok && Array.isArray(res.blocks)) {
       combinedText = res.blocks.map((b) => String(b.text || "").trim()).filter(Boolean).join(" ");
     }
     if (!combinedText) combinedText = String(tab.title || tab.url || "");
-    tabsPayload.push({
+    return {
       tabId: tab.id,
       title: String((res && res.title) || tab.title || tab.url || "Tab").slice(0, 90),
       url: String(tab.url || ""),
       text: combinedText.replace(/\s+/g, " ").trim().slice(0, 1200),
-    });
-  }
+    };
+  }));
 
   let spec = null;
   let source = "deterministic";
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 25000);
+    const timer = setTimeout(() => ctrl.abort(), 7000);
     try {
       const resp = await fetch("http://127.0.0.1:8766/compose_canvas", {
         method: "POST",
@@ -5143,39 +5141,39 @@ function buildFallbackExplainerSpec(topic, context = "", followUp = "") {
   if (/(black hole|event horizon|singularity|quasar)/.test(low)) {
     const turns = followUp
       ? [
-          {
-            speaker: "Juno",
-            text: `Great question on ${followUp.replace(/\?+$/, "")}: raising solar mass expands the event horizon radius linearly.`,
-            hotspot_id: 2,
-          },
-          {
-            speaker: "Mira",
-            text: "Drag the Mass slider above to watch the event horizon and accretion disk respond live.",
-            hotspot_id: 1,
-          },
-        ]
+        {
+          speaker: "Juno",
+          text: `Great question on ${followUp.replace(/\?+$/, "")}: raising solar mass expands the event horizon radius linearly.`,
+          hotspot_id: 2,
+        },
+        {
+          speaker: "Mira",
+          text: "Drag the Mass slider above to watch the event horizon and accretion disk respond live.",
+          hotspot_id: 1,
+        },
+      ]
       : [
-          {
-            speaker: "Juno",
-            text: "See that glowing ring? That's the accretion disk—gas heating up as it spirals inward.",
-            hotspot_id: 1,
-          },
-          {
-            speaker: "Mira",
-            text: "And that dark sphere in the center is the event horizon. Cross it, and not even light returns.",
-            hotspot_id: 2,
-          },
-          {
-            speaker: "Juno",
-            text: "Twisted magnetic fields also launch twin relativistic jets from the poles.",
-            hotspot_id: 3,
-          },
-          {
-            speaker: "Mira",
-            text: "Try dragging the solar mass slider—doubling the mass doubles the event horizon radius.",
-            hotspot_id: 2,
-          },
-        ];
+        {
+          speaker: "Juno",
+          text: "See that glowing ring? That's the accretion disk—gas heating up as it spirals inward.",
+          hotspot_id: 1,
+        },
+        {
+          speaker: "Mira",
+          text: "And that dark sphere in the center is the event horizon. Cross it, and not even light returns.",
+          hotspot_id: 2,
+        },
+        {
+          speaker: "Juno",
+          text: "Twisted magnetic fields also launch twin relativistic jets from the poles.",
+          hotspot_id: 3,
+        },
+        {
+          speaker: "Mira",
+          text: "Try dragging the solar mass slider—doubling the mass doubles the event horizon radius.",
+          hotspot_id: 2,
+        },
+      ];
     return {
       ok: true,
       topic: clean,

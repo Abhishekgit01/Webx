@@ -250,7 +250,7 @@ class TabBriefingEngine:
         tabs: list[dict[str, Any]],
         *,
         synthesize_audio: bool = True,
-        timeout: float = 25.0,
+        timeout: float = 10.0,
     ) -> dict[str, Any]:
         trimmed = trim_tabs_for_briefing(tabs)
         script: dict[str, Any] | None = None

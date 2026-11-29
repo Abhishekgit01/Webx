@@ -479,7 +479,7 @@ class CanvasComposer:
         *,
         goal: str = "",
         tabs: list[dict[str, Any]] | None = None,
-        timeout: float = 20.0,
+        timeout: float = 6.0,
     ) -> dict[str, Any]:
         safe_tabs = [t for t in (tabs or [])[:5] if isinstance(t, dict)]
 
