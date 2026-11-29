@@ -22,6 +22,7 @@ from .llm_adapters import (
 from .store_adapters import AWSStoreProvider, LocalFileStoreProvider
 from .stt_adapters import CloudSTTStubProvider, WhisperLocalSTTProvider
 from .tts_adapters import ElevenLabsTTSProvider, KokoroLocalTTSProvider, PiperLocalTTSProvider
+from .tts_woof import WoofLocalTTSProvider
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "providers.yaml"
 
@@ -65,6 +66,8 @@ def _build_llm(entry: dict[str, Any], settings: Settings, num_ctx: int) -> LLMPr
 
 def _build_tts(entry: dict[str, Any], settings: Settings) -> TTSProvider | None:
     kind = entry.get("type")
+    if kind == "woof_local":
+        return WoofLocalTTSProvider(voice=entry.get("voice", "Juno"))
     if kind == "kokoro_local":
         return KokoroLocalTTSProvider(voice=entry.get("voice", "af_heart"))
     if kind == "piper_local":

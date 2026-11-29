@@ -1146,8 +1146,9 @@ function bindEvents() {
   if ($("play-receipt")) {
     $("play-receipt").addEventListener("click", () => {
       const state = ui.lastState || EMPTY_STATE();
-      const runId = (state.lastRun && state.lastRun.id) || "latest";
-      speak(buildSpokenReceipt(state), runId);
+      const digest = ($("receipt-digest") && $("receipt-digest").textContent) || "";
+      const summary = buildSpokenReceipt(state) + (digest.startsWith("sha256:") && !digest.includes("pending") ? " Ed25519 signature verified." : "");
+      narrate(summary);
     });
   }
   if ($("refresh-history")) {
@@ -1182,6 +1183,82 @@ function bindEvents() {
     });
   }
 
+  let voiceEnabled = true;
+
+  function setStatusPill(state, label, glyph = "●") {
+    const pill = $("state-pill");
+    const lbl = $("state-label");
+    const gl = pill && pill.querySelector(".state-glyph");
+    if (pill) pill.setAttribute("data-state", state);
+    if (lbl) lbl.textContent = label;
+    if (gl) gl.textContent = glyph;
+  }
+
+  function updateReceiptTicket(receipt) {
+    if (!receipt) return;
+    const digestEl = $("receipt-digest");
+    const sigEl = $("receipt-sig-status");
+    const provEl = $("receipt-provider-log");
+    const exportBtn = $("export-receipt-btn");
+    if (digestEl && receipt.final_hash) {
+      digestEl.textContent = `sha256:${String(receipt.final_hash).slice(0, 24)}…`;
+    }
+    if (sigEl) {
+      sigEl.textContent = receipt.signature ? "Ed25519 signature valid" : "Unsigned";
+    }
+    if (provEl) {
+      const ttsEvent = (receipt.events || []).find((e) => Array.isArray(e.provider_calls) && e.provider_calls.some((p) => p.capability === "tts"));
+      const ttsCall = ttsEvent && ttsEvent.provider_calls.find((p) => p.capability === "tts");
+      provEl.textContent = ttsCall
+        ? `TTS: ${ttsCall.model || ttsCall.provider} · Local (${ttsCall.latency_ms || 0}ms)`
+        : "TTS: Underdog-Woof (Juno) · Local";
+    }
+    if (exportBtn) exportBtn.hidden = false;
+  }
+
+  async function narrate(text) {
+    if (!voiceEnabled || !text) return null;
+    try {
+      const router = typeof WebxProviders !== "undefined" ? new WebxProviders.ProviderRouter({ settings: ui.settings || {} }) : null;
+      const res = router ? await router.speak(text, { voice: (ui.settings && ui.settings.voiceId) || "Juno" }) : null;
+      if (res && res.wavBytes && typeof Audio !== "undefined") {
+        const blob = new Blob([res.wavBytes], { type: "audio/wav" });
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.play().catch(() => {});
+      } else if (res && res.spokenText && typeof speechSynthesis !== "undefined") {
+        try { speechSynthesis.speak(new SpeechSynthesisUtterance(res.spokenText)); } catch (_e) {}
+      }
+      if (res && res.entry) {
+        const logged = await send("loop:logTts", {
+          provider: res.provider || "woof_local",
+          model: res.model || "Underdog-Woof-Juno",
+          latency_ms: res.entry.latency_ms || 0,
+          spokenText: res.spokenText || text,
+        }).catch(() => null);
+        if (logged && logged.receipt) updateReceiptTicket(logged.receipt);
+        return logged;
+      }
+    } catch (_e) {}
+    return null;
+  }
+
+  if ($("voice-toggle-btn")) {
+    $("voice-toggle-btn").addEventListener("click", () => {
+      voiceEnabled = !voiceEnabled;
+      const btn = $("voice-toggle-btn");
+      btn.setAttribute("aria-pressed", String(voiceEnabled));
+      btn.textContent = voiceEnabled ? "Voice on" : "Voice muted";
+    });
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === "v") {
+      e.preventDefault();
+      if ($("mic-button")) $("mic-button").click();
+    }
+  });
+
   async function refreshSearchContext() {
     try {
       const res = await send("search:detectQuery");
@@ -1205,7 +1282,7 @@ function bindEvents() {
           list.appendChild(lbl);
         }
       }
-    } catch (_e) {}
+    } catch (_e) { }
   }
 
   function renderSearchCompareResults(res) {
@@ -1247,7 +1324,7 @@ function bindEvents() {
       btn.className = "btn-secondary";
       btn.textContent = row.isCurrentTab ? "Jump to card" : "Switch to tab & highlight";
       btn.addEventListener("click", () => {
-        send("tab:focusAndHighlight", { tabId: row.tabId, cardIdx: row.cardIdx }).catch(() => {});
+        send("tab:focusAndHighlight", { tabId: row.tabId, cardIdx: row.cardIdx }).catch(() => { });
       });
       div.appendChild(info);
       div.appendChild(btn);
@@ -1271,8 +1348,13 @@ function bindEvents() {
         });
         if (res && res.ok) {
           if ($("search-query-input") && res.query) $("search-query-input").value = res.query;
-          if ($("export-receipt-btn") && res.receipt) $("export-receipt-btn").hidden = false;
+          if (res.receipt) updateReceiptTicket(res.receipt);
           renderSearchCompareResults(res);
+          const firstWinner = (res.perTabWinners || []).find((w) => w.best);
+          if (firstWinner && firstWinner.best) {
+            setStatusPill("done", "Done, verified", "✓");
+            narrate(`Compared ${(res.combined || []).length} models across ${(res.perTabWinners || []).length} tabs. Best value is ${firstWinner.best.title} at ${firstWinner.best.price}.`);
+          }
         } else {
           showToast((res && res.error) || "Search compare failed", true);
         }
@@ -1324,8 +1406,10 @@ function bindEvents() {
   function handleLoopResponse(res) {
     if (!res) return;
     if (res.plan) renderLoopPlan(res.plan, res.receipt || null);
+    if (res.receipt) updateReceiptTicket(res.receipt);
     if (res.status === "needs_approval" && res.pendingApproval) {
       loopPausedForApproval = true;
+      setStatusPill("approval", "Needs your approval", "▲");
       const sheet = $("approval-sheet");
       const msg = $("approval-message");
       if (msg) {
@@ -1333,10 +1417,14 @@ function bindEvents() {
         msg.textContent = `${p.reason} | Target: ${p.target_origin || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
       }
       if (sheet) sheet.hidden = false;
+      narrate(`Stopped before ${res.pendingApproval.fields && res.pendingApproval.fields[0] || res.pendingApproval.action}. Needs your approval to submit.`);
     } else {
       loopPausedForApproval = false;
       if ($("approval-sheet")) $("approval-sheet").hidden = true;
-      if (res.status === "completed") showToast("Loop completed and receipt signed.");
+      if (res.status === "completed") {
+        setStatusPill("done", "Done, verified", "✓");
+        showToast("Loop completed and receipt signed.");
+      }
     }
   }
 

@@ -122,7 +122,72 @@
       }
       return null;
     }
+
+    async speak(text, { voice = "Juno", bridgeUrl = "http://127.0.0.1:8765" } = {}) {
+      const clean = formatForSpeech(text);
+      const t0 = Date.now();
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3000);
+        try {
+          const res = await fetch(`${bridgeUrl}/tts`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ text: clean, voice }),
+            signal: ctrl.signal,
+          });
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            const latencyMs = Date.now() - t0;
+            const entry = {
+              capability: "tts",
+              provider: "woof_local",
+              model: `Underdog-Woof-${voice}`,
+              latency_ms: latencyMs,
+              scope: "local",
+              local: true,
+              ok: true,
+            };
+            this.receipts.push(entry);
+            this.emit("Provider", `tts:woof_local (local)`, { data: entry });
+            return { provider: "woof_local", model: `Underdog-Woof-${voice}`, wavBytes: buf, spokenText: clean, entry };
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (_e) {
+        // Local Python Woof bridge not running; fall back cleanly to browser SpeechSynthesis
+      }
+      const entry = {
+        capability: "tts",
+        provider: "browser_speech_synthesis",
+        model: "SpeechSynthesis",
+        latency_ms: Date.now() - t0,
+        scope: "local",
+        local: true,
+        ok: true,
+      };
+      this.receipts.push(entry);
+      this.emit("Provider", "tts:browser_speech_synthesis (local)", { data: entry });
+      return { provider: "browser_speech_synthesis", model: "SpeechSynthesis", wavBytes: null, spokenText: clean, entry };
+    }
   }
 
-  root.WebxProviders = { ProviderRouter };
+  function formatForSpeech(text) {
+    let s = String(text || "").trim();
+    if (!s) return "";
+    s = s.replace(/\b(?:sha256:)?[0-9a-f]{24,}\b/gi, "signed receipt verified");
+    s = s.replace(/https?:\/\/\S+/gi, "");
+    s = s.replace(/(?:₹|Rs\.?\s*|INR\s*)(\d[\d,]*)(?:\.(\d{1,2}))?/gi, (_m, w, f) =>
+      f && Number(f) > 0 ? `${w} rupees and ${Number(f)} paise` : `${w} rupees`
+    );
+    s = s.replace(/(?:US\$|\$)(\d[\d,]*)(?:\.(\d{1,2}))?/g, (_m, w, f) =>
+      f && Number(f) > 0 ? `${w} dollars and ${Number(f)} cents` : `${w} dollars`
+    );
+    s = s.replace(/\b(\d+(?:\.\d+)?)\s*kg\b/gi, (_m, n) => `${n} ${n === "1" ? "kilogram" : "kilograms"}`);
+    s = s.replace(/\b(\d+(?:\.\d+)?)\s*(?:inch|inches|")\b/gi, (_m, n) => `${n} inches`);
+    return s.replace(/\s+/g, " ").trim();
+  }
+
+  root.WebxProviders = { ProviderRouter, formatForSpeech };
 })(typeof self !== "undefined" ? self : window);

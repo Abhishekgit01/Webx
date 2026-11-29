@@ -1,0 +1,85 @@
+{
+  "widths": [
+    {
+      "theme": "dark",
+      "width": 320,
+      "screenshot": "benchmarks/ui_shots/sidepanel_dark_320.png",
+      "overflow": false,
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "smallTargets": [],
+      "minButtonContrast": 13.42,
+      "passed": true
+    },
+    {
+      "theme": "dark",
+      "width": 400,
+      "screenshot": "benchmarks/ui_shots/sidepanel_dark_400.png",
+      "overflow": false,
+      "scrollWidth": 400,
+      "clientWidth": 400,
+      "smallTargets": [],
+      "minButtonContrast": 13.42,
+      "passed": true
+    },
+    {
+      "theme": "dark",
+      "width": 600,
+      "screenshot": "benchmarks/ui_shots/sidepanel_dark_600.png",
+      "overflow": false,
+      "scrollWidth": 600,
+      "clientWidth": 600,
+      "smallTargets": [],
+      "minButtonContrast": 13.42,
+      "passed": true
+    },
+    {
+      "theme": "light",
+      "width": 320,
+      "screenshot": "benchmarks/ui_shots/sidepanel_light_320.png",
+      "overflow": false,
+      "scrollWidth": 320,
+      "clientWidth": 320,
+      "smallTargets": [],
+      "minButtonContrast": 15.89,
+      "passed": true
+    },
+    {
+      "theme": "light",
+      "width": 400,
+      "screenshot": "benchmarks/ui_shots/sidepanel_light_400.png",
+      "overflow": false,
+      "scrollWidth": 400,
+      "clientWidth": 400,
+      "smallTargets": [],
+      "minButtonContrast": 15.89,
+      "passed": true
+    },
+    {
+      "theme": "light",
+      "width": 600,
+      "screenshot": "benchmarks/ui_shots/sidepanel_light_600.png",
+      "overflow": false,
+      "scrollWidth": 600,
+      "clientWidth": 600,
+      "smallTargets": [],
+      "minButtonContrast": 15.89,
+      "passed": true
+    }
+  ],
+  "keyboard_and_live_region": {
+    "tab_focused_count": 8,
+    "aria_live": "polite",
+    "states_announced": [
+      "Working\u2026",
+      "Needs your approval",
+      "Done, verified"
+    ],
+    "passed": true
+  },
+  "tts_receipt": {
+    "has_tts_provider_event": true,
+    "receipt_verified": true,
+    "passed": true
+  }
+}

@@ -1,0 +1,98 @@
+/* Shared Webx Design Tokens — Dark-first, high-contrast, zero-build */
+:root {
+  --bg: #11151B;
+  --bg-elev: #171C24;
+  --bg-subtle: #1D232D;
+  --text: #E9EDF2;
+  --text-2: #A7B1BD;
+  --line: rgba(255, 255, 255, 0.10);
+  --ok: #52CC8F;
+  --warn: #F3B94D;
+  --stop: #F1736D;
+  --focus: #8FC2FF;
+  --primary-bg: #EDF1F5;
+  --primary-fg: #11151B;
+  --glass-bg: rgba(23, 28, 36, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-blur: blur(14px);
+  --r-pill: 999px;
+  --r-sheet: 20px;
+  --r-row: 12px;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #F6F8FA;
+    --bg-elev: #FFFFFF;
+    --bg-subtle: #ECEFF4;
+    --text: #11151B;
+    --text-2: #4B5563;
+    --line: rgba(17, 21, 27, 0.12);
+    --ok: #15803D;
+    --warn: #9A5B00;
+    --stop: #B91C1C;
+    --focus: #1D4ED8;
+    --primary-bg: #11151B;
+    --primary-fg: #FFFFFF;
+    --glass-bg: rgba(255, 255, 255, 0.84);
+    --glass-border: rgba(17, 21, 27, 0.12);
+  }
+}
+
+.theme-light {
+  --bg: #F6F8FA;
+  --bg-elev: #FFFFFF;
+  --bg-subtle: #ECEFF4;
+  --text: #11151B;
+  --text-2: #4B5563;
+  --line: rgba(17, 21, 27, 0.12);
+  --ok: #15803D;
+  --warn: #9A5B00;
+  --stop: #B91C1C;
+  --focus: #1D4ED8;
+  --primary-bg: #11151B;
+  --primary-fg: #FFFFFF;
+  --glass-bg: rgba(255, 255, 255, 0.84);
+  --glass-border: rgba(17, 21, 27, 0.12);
+}
+
+.theme-dark {
+  --bg: #11151B;
+  --bg-elev: #171C24;
+  --bg-subtle: #1D232D;
+  --text: #E9EDF2;
+  --text-2: #A7B1BD;
+  --line: rgba(255, 255, 255, 0.10);
+  --ok: #52CC8F;
+  --warn: #F3B94D;
+  --stop: #F1736D;
+  --focus: #8FC2FF;
+  --primary-bg: #EDF1F5;
+  --primary-fg: #11151B;
+  --glass-bg: rgba(23, 28, 36, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.12);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root,
+  .theme-light,
+  .theme-dark {
+    --glass-bg: var(--bg-elev);
+    --glass-blur: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --bg: Canvas;
+    --bg-elev: Canvas;
+    --text: CanvasText;
+    --text-2: CanvasText;
+    --line: ButtonText;
+    --focus: Highlight;
+    --primary-bg: ButtonFace;
+    --primary-fg: ButtonText;
+  }
+}

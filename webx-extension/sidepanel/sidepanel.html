@@ -4,42 +4,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark light">
   <title>Webx</title>
-  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../tokens.css">
   <link rel="stylesheet" href="sidepanel.css">
 </head>
 
 <body>
   <div class="app">
-    <header class="topbar">
+    <header class="topbar glass">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 40 40">
-            <path d="M20 4 33 9v10c0 8-5.7 14.5-13 17C12.7 33.5 7 27 7 19V9l13-5Z" fill="none" stroke="currentColor"
-              stroke-width="2.2" />
-            <path d="M14 20.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
-              stroke-linejoin="round" />
+            <path d="M20 4 33 9v10c0 8-5.7 14.5-13 17C12.7 33.5 7 27 7 19V9l13-5Z" fill="none" stroke="currentColor" stroke-width="2.2" />
+            <path d="M14 20.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </span>
-        <span class="brand-copy">
-          <strong>Webx</strong>
-        </span>
+        <strong>Webx</strong>
       </div>
 
       <div class="topbar-actions">
-        <span class="state-pill state-idle" id="state-pill" role="status" aria-live="polite">
-          <span class="state-dot" aria-hidden="true"></span>
+        <span class="state-pill state-idle" id="state-pill" data-state="idle" role="status" aria-live="polite">
+          <span class="state-glyph" aria-hidden="true">●</span>
           <span id="state-label">Ready</span>
         </span>
-        <button class="btn-icon icon-button" id="settings-button" type="button" aria-label="Open settings"
-          title="Settings">
+        <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true" aria-label="Toggle spoken voice narration" title="Voice narration">
+          Voice on
+        </button>
+        <button class="btn-icon" id="settings-button" type="button" aria-label="Open settings" title="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2Z" fill="none" stroke="currentColor"
-              stroke-width="1.7" />
-            <path
-              d="M19.4 13.3a7.8 7.8 0 0 0 0-2.6l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.2-1.3L14.3 3h-4l-.4 2.5a8 8 0 0 0-2.2 1.3l-2.5-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.6l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 2.2 1.3l.4 2.5h4l.4-2.5a8 8 0 0 0 2.2-1.3l2.5 1 2-3.4-2-1.5Z"
-              fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2Z" fill="none" stroke="currentColor" stroke-width="1.7" />
+            <path d="M19.4 13.3a7.8 7.8 0 0 0 0-2.6l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.2-1.3L14.3 3h-4l-.4 2.5a8 8 0 0 0-2.2 1.3l-2.5-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.6l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 2.2 1.3l.4 2.5h4l.4-2.5a8 8 0 0 0 2.2-1.3l2.5 1 2-3.4-2-1.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
           </svg>
         </button>
       </div>
@@ -47,18 +42,12 @@
 
     <main class="content">
       <section class="empty-state" id="empty-state" aria-labelledby="empty-title">
-        <h1 id="empty-title">Start a browser task</h1>
-        <p class="empty-copy" id="status-copy">Choose an example below or enter a command in the dock.</p>
+        <h1 id="empty-title">What should I do on this page?</h1>
+        <p class="empty-copy" id="status-copy">Pick a task below or ask Webx in the bar.</p>
         <div class="example-list" role="group" aria-label="Example tasks">
-          <button class="example-btn" type="button" data-example="Get price and apply to target form">
-            <span>Get price and apply to target form</span>
-          </button>
-          <button class="example-btn" type="button" data-example="Reject all cookies">
-            <span>Reject all cookies</span>
-          </button>
-          <button class="example-btn" type="button" data-example="Compare prices">
-            <span>Compare prices across open tabs</span>
-          </button>
+          <button class="example-btn" type="button" data-example="Compare this search across tabs">Compare this search across tabs</button>
+          <button class="example-btn" type="button" data-example="Find best value and pre-fill form">Find best value &amp; pre-fill form</button>
+          <button class="example-btn" type="button" data-example="Fix page accessibility">Fix page accessibility</button>
         </div>
       </section>
 
@@ -79,13 +68,14 @@
           <h2 id="search-compare-title">Search Compare</h2>
           <button class="text-button" id="detect-search-btn" type="button">Detect</button>
         </div>
-        <div class="field-row" style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
-          <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)" style="flex:1;" />
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+          <label class="sr-only" for="search-query-input">Search query</label>
+          <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)" style="flex:1 1 160px;" />
           <button class="btn-primary" id="compare-search-btn" type="button">Compare Search</button>
         </div>
         <details id="search-tabs-toggle" style="margin-bottom:8px;">
-          <summary style="cursor:pointer;font-size:12px;">+ Search on another open tab</summary>
-          <div id="search-tabs-list" style="margin-top:6px;font-size:12px;"></div>
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-2);">+ Search on another open tab</summary>
+          <div id="search-tabs-list" style="margin-top:6px;"></div>
         </details>
         <div id="search-compare-results" hidden></div>
       </section>
@@ -96,15 +86,14 @@
           <span class="tag" id="plan-source">template</span>
         </div>
         <ol class="timeline" id="plan-steps"></ol>
-        <div class="approval-actions" style="margin-top:10px;display:flex;gap:8px;">
+        <div class="approval-actions">
           <button class="btn-primary" id="approve-run-btn" type="button">Approve &amp; Run</button>
-          <button class="btn-secondary" id="export-receipt-btn" type="button" hidden>Export receipt.json</button>
         </div>
       </section>
 
       <section class="card runbook" aria-labelledby="runbook-title">
         <div class="card-head">
-          <h2 id="runbook-title">Task &amp; plan</h2>
+          <h2 id="runbook-title">Task &amp; steps</h2>
           <span class="mono" id="run-time">—</span>
         </div>
         <p class="task-text" id="transcript" aria-live="polite">No active task yet.</p>
@@ -142,218 +131,125 @@
           <h2 id="capture-title">Results</h2>
           <span class="tag" id="capture-method">No data</span>
         </div>
-        <p class="empty" id="capture-empty">No price captured yet. Run a task or capture a price from the active tab.
-        </p>
+        <p class="empty" id="capture-empty">No price captured yet.</p>
         <div class="capture-body" id="capture-body" hidden>
           <p class="capture-price" id="capture-price">$0.00</p>
-          <p class="capture-product" id="capture-product">—</p>
-          <a class="capture-source" id="capture-source" href="#" target="_blank" rel="noreferrer">—</a>
-          <p class="capture-meta" id="capture-meta">—</p>
+          <p id="capture-product" class="task-text"></p>
+          <p id="capture-source" class="field-note"></p>
+          <p id="capture-note" class="field-note"></p>
         </div>
-        <div class="compare-list" id="compare-list" hidden aria-live="polite">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <p class="capture-meta" id="compare-reason"></p>
-            <button class="text-button" id="show-overlay" type="button">Show overlay</button>
-          </div>
-          <div style="overflow-x:auto">
-            <table id="compare-table" style="width:100%;border-collapse:collapse;font-size:11px;margin-top:6px">
+        <div id="compare-list" hidden>
+          <p id="compare-summary" class="field-note"></p>
+          <button class="text-button" id="show-overlay" type="button">Show overlay</button>
+          <div class="table-wrap">
+            <table id="compare-table">
               <thead>
                 <tr>
-                  <th data-sort="host" style="text-align:left;cursor:pointer;padding:4px 2px">Retailer</th>
-                  <th data-sort="priceValue" style="text-align:left;cursor:pointer;padding:4px 2px">Price</th>
-                  <th data-sort="availability" style="text-align:left;cursor:pointer;padding:4px 2px">Avail.</th>
-                  <th data-sort="shipping" style="text-align:left;cursor:pointer;padding:4px 2px">Ship</th>
-                  <th data-sort="confidence" style="text-align:left;cursor:pointer;padding:4px 2px">Conf.</th>
-                  <th style="text-align:right;padding:4px 2px">Tab</th>
+                  <th data-sort="host">Site</th>
+                  <th data-sort="priceValue">Price</th>
+                  <th data-sort="availability">Stock</th>
+                  <th data-sort="confidence">Conf</th>
+                  <th>Action</th>
                 </tr>
               </thead>
-              <tbody id="compare-tbody"></tbody>
+              <tbody id="compare-body"></tbody>
             </table>
           </div>
         </div>
       </section>
 
-      <details class="receipt-ticket" id="receipt-ticket" hidden>
-        <summary class="receipt-summary">
-          <span class="receipt-summary-title">
-            <span class="receipt-check" aria-hidden="true">✓</span>
-            <span>Receipt</span>
-          </span>
-          <span class="receipt-summary-meta" id="receipt-summary-meta">Verified</span>
-        </summary>
-        <div class="receipt-body">
-          <div class="receipt-rows">
-            <div class="receipt-row"><span>Status</span><strong id="receipt-status">Done, verified</strong></div>
-            <div class="receipt-row"><span>Cookies</span><strong id="receipt-cookies">—</strong></div>
-            <div class="receipt-row"><span>Trackers blocked</span><strong id="receipt-trackers">0</strong></div>
-            <div class="receipt-row"><span>Captured price</span><strong id="receipt-price">—</strong></div>
-            <div class="receipt-row"><span>Duration</span><strong id="receipt-duration">—</strong></div>
-          </div>
-          <div class="receipt-hash-line">
-            <span>Signed hash</span>
-            <code id="receipt-hash">sig:pending</code>
-          </div>
-          <div class="receipt-actions">
-            <button class="btn-secondary" id="play-receipt" type="button">Play audio receipt</button>
-          </div>
-        </div>
-      </details>
-
-      <section class="card activity" aria-labelledby="activity-title">
+      <section class="receipt-ticket" id="receipt-ticket-card" aria-labelledby="receipt-ticket-title">
         <div class="card-head">
-          <h2 id="activity-title">Activity</h2>
-          <button class="text-button" id="clear-log" type="button">Clear view</button>
+          <h2 id="receipt-ticket-title">Signed Receipt</h2>
+          <span class="receipt-sig-ok" id="receipt-sig-status">Ready to sign</span>
         </div>
-        <p class="empty" id="log-empty">Events appear here as the agent works.</p>
-        <ul class="log-list" id="log-list" aria-live="polite"></ul>
+        <p class="receipt-meta" id="receipt-digest">sha256:pending</p>
+        <p class="receipt-meta" id="receipt-provider-log">TTS: Underdog-Woof (Juno) · Local</p>
+        <div class="approval-actions">
+          <button class="btn-secondary" id="play-receipt" type="button">Speak receipt</button>
+          <button class="btn-secondary" id="export-receipt-btn" type="button" hidden>Export receipt.json</button>
+        </div>
       </section>
 
-      <section class="card cloud" aria-labelledby="cloud-title">
-        <div class="cloud-row">
-          <div class="cloud-copy">
-            <h2 id="cloud-title">Run memory</h2>
-            <p id="cloud-status">Local only</p>
-          </div>
-          <div class="cloud-actions">
-            <button class="btn-secondary compact-btn" id="refresh-history" type="button">History</button>
-            <button class="btn-secondary compact-btn" id="cloud-sync" type="button">Sync</button>
+      <section class="card" aria-labelledby="activity-title">
+        <div class="card-head">
+          <h2 id="activity-title">Activity</h2>
+          <div>
+            <button class="text-button" id="cloud-sync" type="button">Sync</button>
+            <button class="text-button" id="clear-log" type="button">Clear</button>
           </div>
         </div>
+        <ul class="log-list" id="log-list"></ul>
       </section>
 
       <section class="card" id="history-card" hidden aria-labelledby="history-title">
         <div class="card-head">
-          <h2 id="history-title">Cloud run history</h2>
-          <span class="tag" id="history-count">0</span>
+          <h2 id="history-title">Run history <span class="tag" id="history-count">0</span></h2>
+          <button class="text-button" id="refresh-history" type="button">Refresh</button>
         </div>
         <ul class="log-list" id="history-list"></ul>
       </section>
     </main>
 
-    <footer class="command-dock">
+    <footer class="command-dock glass">
       <form class="command-bar" id="command-form">
         <label class="sr-only" for="command-input">Command</label>
-        <input id="command-input" name="command" type="text" placeholder="Describe a browser task…" autocomplete="off"
-          spellcheck="false">
-        <button class="btn-icon mic-button" id="mic-button" type="button" aria-label="Start voice command"
-          aria-pressed="false" title="Voice command">
-          <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <input id="command-input" name="command" type="text" placeholder="Ask Webx…" autocomplete="off" spellcheck="false">
+        <button class="btn-icon btn--round mic-button" id="mic-button" type="button" aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
-            <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
-              stroke-width="1.8" stroke-linecap="round" />
+            <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
           </svg>
-          <span class="mic-stop" aria-hidden="true"></span>
         </button>
         <button class="btn-secondary" id="plan-btn" type="button" title="Generate plan for approval">Plan</button>
-        <button class="btn-primary send-button" type="submit" aria-label="Run command" title="Run command">
+        <button class="btn-primary btn--round send-button" id="send-btn" type="submit" aria-label="Run command" title="Run command">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-              stroke-linejoin="round" />
+            <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
       </form>
 
       <div class="quick-actions" role="group" aria-label="Quick actions">
-        <button class="chip" type="button" data-action="mission">Run mission</button>
-        <button class="chip" type="button" data-action="privacy">Reject cookies</button>
-        <button class="chip" type="button" data-action="capture">Capture price</button>
-        <button class="chip" type="button" data-action="compare">Compare prices</button>
-        <button class="chip" type="button" data-action="fill">Fill form</button>
-        <button class="chip" type="button" data-action="readSummary">Read summary</button>
+        <button class="chip" type="button" data-action="compare">Compare search</button>
         <button class="chip" type="button" data-action="healA11y">Heal a11y</button>
-        <button class="chip" type="button" data-action="reset">Reset</button>
         <button class="chip" id="open-demo" type="button">Open target form</button>
       </div>
+      <div class="woof-footer" id="woof-attribution">Voice by Underdog Woof</div>
     </footer>
   </div>
 
   <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
     <form class="settings-form" id="settings-form">
-      <header class="settings-head">
-        <div>
-          <h2 id="settings-title">Settings</h2>
-        </div>
-        <button class="btn-icon icon-button" id="settings-close" type="button" aria-label="Close settings">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.9"
-              stroke-linecap="round" />
-          </svg>
-        </button>
+      <header class="card-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="btn-icon" id="settings-close" type="button" aria-label="Close settings">✕</button>
       </header>
-
       <div class="settings-body">
-        <section class="settings-section">
-          <div class="settings-section-head">
-            <h3>Voice</h3>
-            <span class="tag" id="engine-pill">Browser voice</span>
-          </div>
-          <p class="field-note" id="voice-note">ElevenLabs is optional. Without a key, Webx uses browser speech APIs.
-          </p>
-          <label class="field">
-            <span>ElevenLabs API key</span>
-            <input id="settings-key" type="password" autocomplete="off" spellcheck="false" placeholder="xi-…">
-          </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Voice ID</span>
-              <input id="settings-voice" type="text" autocomplete="off" spellcheck="false"
-                placeholder="21m00Tcm4TlvDq8ikWAM">
-            </label>
-            <label class="field">
-              <span>TTS model</span>
-              <input id="settings-tts-model" type="text" autocomplete="off" spellcheck="false"
-                placeholder="eleven_turbo_v2_5">
-            </label>
-          </div>
-          <label class="field">
-            <span>STT model</span>
-            <input id="settings-stt-model" type="text" autocomplete="off" spellcheck="false" placeholder="scribe_v1">
-          </label>
-          <label class="check-row">
-            <input id="settings-speak" type="checkbox">
-            <span>Speak mission confirmations aloud</span>
-          </label>
+        <section>
+          <h3>Voice</h3>
+          <span class="tag" id="engine-pill">Underdog Woof (Juno)</span>
+          <p class="field-note" id="voice-note">Local Underdog Woof (Juno) with browser SpeechSynthesis fallback.</p>
+          <label class="field"><span>ElevenLabs API key</span><input id="settings-key" type="password" autocomplete="off" placeholder="xi-…"></label>
+          <label class="field"><span>Voice ID</span><input id="settings-voice" type="text" autocomplete="off" placeholder="Juno"></label>
+          <label class="field"><span>TTS model</span><input id="settings-tts-model" type="text" autocomplete="off" placeholder="eleven_turbo_v2_5"></label>
+          <label class="field"><span>STT model</span><input id="settings-stt-model" type="text" autocomplete="off" placeholder="scribe_v1"></label>
+          <label class="check-row"><input id="settings-speak" type="checkbox" checked><span>Speak mission confirmations aloud</span></label>
         </section>
-
-        <section class="settings-section">
+        <section>
           <h3>Orchestration</h3>
-          <label class="field">
-            <span>Target form URL</span>
-            <input id="settings-target" type="url" autocomplete="off" spellcheck="false"
-              placeholder="https://docs.google.com/forms/…">
-          </label>
-          <label class="check-row">
-            <input id="settings-auto-consent" type="checkbox">
-            <span>Reject consent banners automatically</span>
-          </label>
-          <p class="field-note">Switch to a matching Google Forms tab and Webx injects the last captured price
-            automatically.</p>
+          <label class="field"><span>Target form URL</span><input id="settings-target" type="url" autocomplete="off" placeholder="https://docs.google.com/forms/…"></label>
+          <label class="check-row"><input id="settings-auto-consent" type="checkbox"><span>Reject consent banners automatically</span></label>
         </section>
-
-        <section class="settings-section">
+        <section>
           <h3>Run memory (AWS)</h3>
-          <p class="field-note">Optional API Gateway endpoint for verified run summaries. Failures never block a
-            mission.</p>
-          <label class="field">
-            <span>API Gateway endpoint</span>
-            <input id="settings-cloud" type="url" autocomplete="off" spellcheck="false"
-              placeholder="https://…/prod/runs">
-          </label>
-          <label class="field">
-            <span>Bearer token</span>
-            <input id="settings-token" type="password" autocomplete="off" spellcheck="false"
-              placeholder="Optional shared secret">
-          </label>
-          <label class="check-row">
-            <input id="settings-sync" type="checkbox">
-            <span>Sync verified run summaries</span>
-          </label>
+          <label class="field"><span>API Gateway endpoint</span><input id="settings-cloud" type="url" autocomplete="off" placeholder="https://…/prod/runs"></label>
+          <label class="field"><span>Bearer token</span><input id="settings-token" type="password" autocomplete="off" placeholder="Optional"></label>
+          <label class="check-row"><input id="settings-sync" type="checkbox"><span>Sync verified run summaries</span></label>
         </section>
       </div>
-
       <footer class="settings-actions">
         <button class="text-button danger" id="settings-clear" type="button">Clear keys</button>
-        <div class="settings-buttons">
+        <div>
           <button class="btn-secondary" id="settings-cancel" type="button">Cancel</button>
           <button class="btn-primary" type="submit">Save settings</button>
         </div>

@@ -26,9 +26,13 @@ Webx bundles and converts the following third-party rule sets. Commit SHAs are p
 
 ---
 
-## 3. Optional Local TTS (`piper_local` / `espeak-ng`)
-- **Source:** https://github.com/rhasspy/piper (optional CLI fallback in `webx/providers/tts_adapters.py`)
-- **License Note:** Piper bundles/invokes **`espeak-ng`** (`GPL-3.0`). Piper is **not** bundled in this repository and is invoked only as an optional external CLI if installed by the user. `kokoro-onnx` (Apache-2.0 / MIT weights) is the preferred local CPU TTS default.
+## 3. Local CPU TTS (`woof_local` & `piper_local`)
+- **Underdog Woof (`woof_local`):** https://huggingface.co/ConwayResearch/Underdog-Woof
+  - **License:** **`Underdog Non-Commercial License 1.0`** (non-commercial with attribution).
+  - **Attribution:** Side panel displays `"Voice by Underdog Woof"` whenever `woof_local` is active.
+  - **Commercial Alternative:** For commercial deployments, disable `woof_local` in `providers.yaml` and switch to `kokoro_local` (Apache-2.0) or `elevenlabs` (cloud opt-in).
+- **Piper (`piper_local` / `espeak-ng`):** https://github.com/rhasspy/piper (optional CLI fallback in `webx/providers/tts_adapters.py`)
+  - **License Note:** Piper bundles/invokes **`espeak-ng`** (`GPL-3.0`). Piper is **not** bundled in this repository and is invoked only as an optional external CLI if installed by the user. `kokoro-onnx` (Apache-2.0 / MIT weights) is the preferred commercial-safe local CPU TTS fallback.
 
 ---
 

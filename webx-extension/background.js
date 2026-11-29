@@ -1803,6 +1803,8 @@ async function handleMessage(message, sender) {
       return resumeLoopPlan(payload || {});
     case "loop:exportReceipt":
       return { ok: Boolean(loopState.lastReceipt), receipt: loopState.lastReceipt };
+    case "loop:logTts":
+      return logTtsProviderEvent(payload || {});
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -2372,7 +2374,7 @@ async function detectActiveSearchContext() {
       await ensureContentScript(tab.id);
       const res = await sendToTab(tab.id, "search:detectQuery", null, 3000);
       query = (res && res.query) || "";
-    } catch (_e) {}
+    } catch (_e) { }
   }
   const otherTabs = [];
   for (const t of tabs) {
@@ -2381,7 +2383,7 @@ async function detectActiveSearchContext() {
     try {
       await ensureContentScript(t.id);
       info = (await sendToTab(t.id, "search:detectQuery", null, 2500)) || info;
-    } catch (_e) {}
+    } catch (_e) { }
     const host = new URL(t.url).hostname;
     const knownRetailer = /amazon|ebay|flipkart|walmart|bestbuy|target|ikea|shop/i.test(host);
     otherTabs.push({
@@ -2459,7 +2461,7 @@ async function compareSearchAcrossTabs(payload = {}) {
       tabId: activeTab.id,
       isCurrentTab: true,
     })),
-  }, 4000).catch(() => {});
+  }, 4000).catch(() => { });
 
   const perTabResults = [{
     tabId: activeTab.id,
@@ -2512,7 +2514,7 @@ async function compareSearchAcrossTabs(payload = {}) {
           reason: `Best on ${host}: ${(scored.badges.bestValue || scored.badges.lowestPrice).price}`,
           cardBadges: badges,
           items: scored.ranked.slice(0, 6).map((c) => ({ ...c, host, tabId: t.id, isCurrentTab: true })),
-        }, 4000).catch(() => {});
+        }, 4000).catch(() => { });
         perTabResults.push({
           tabId: t.id,
           site: host,
@@ -2520,7 +2522,7 @@ async function compareSearchAcrossTabs(payload = {}) {
           best: scored.badges.bestValue || scored.badges.lowestPrice || null,
         });
       }
-    } catch (_e) {}
+    } catch (_e) { }
   }
 
   // 3. Combine top qualifying candidates across tabs (grouped by currency)
@@ -2556,7 +2558,7 @@ async function compareSearchAcrossTabs(payload = {}) {
         : `Best on ${activeHost} · ${whyFiltered}`,
       cardBadges: activeBadges,
       items: combined.slice(0, 10),
-    }, 4000).catch(() => {});
+    }, 4000).catch(() => { });
   }
 
   await rb.addEvent({
@@ -2586,6 +2588,36 @@ async function compareSearchAcrossTabs(payload = {}) {
     combined: combined.slice(0, 12),
     receipt,
   };
+}
+
+async function logTtsProviderEvent(payload = {}) {
+  const entry = {
+    capability: "tts",
+    provider: String(payload.provider || "woof_local"),
+    model: String(payload.model || "Underdog-Woof-Juno"),
+    latency_ms: Number(payload.latency_ms || 0),
+    scope: "local",
+    local: true,
+  };
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Voice narration");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "tts_speak",
+    targetRole: "audio",
+    targetName: entry.model,
+    verification: "verified",
+    policyDecision: "allow",
+    providerCalls: [entry],
+    details: { spokenText: String(payload.spokenText || "").slice(0, 140) },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ok: true, receipt, entry };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

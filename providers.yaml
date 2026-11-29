@@ -39,6 +39,11 @@ llm:
 tts:
   timeout_s: 20
   chain:
+    - name: woof_local
+      type: woof_local
+      scope: local
+      enabled: true
+      voice: Juno
     - name: kokoro_local
       type: kokoro_local
       scope: local
