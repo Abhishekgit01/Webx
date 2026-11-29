@@ -678,27 +678,31 @@ td {
 /* Printed-Ticket Receipt Card */
 .receipt-ticket {
   position: relative;
-  background: var(--bg-elev);
+  background: #FFFEFB;
+  color: #0F172A;
   border: 1px solid var(--line);
-  border-radius: var(--r-sheet);
-  padding: 14px;
-  background-image: radial-gradient(circle at 10px 100%, transparent 5px, var(--bg-elev) 5.5px);
-  animation: ticketIn 240ms ease-out;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  padding: 14px 14px 24px;
+}
+
+.theme-dark .receipt-ticket,
+:root[data-theme="dark"] .receipt-ticket {
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .receipt-ticket::after {
   content: "";
-  display: block;
-  margin-top: 12px;
-  height: 6px;
-  background-image: radial-gradient(circle, var(--line) 2px, transparent 2.5px);
-  background-size: 12px 6px;
-  background-repeat: repeat-x;
-}
-
-@keyframes ticketIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 8px;
+  pointer-events: none;
+  background: inherit;
+  -webkit-mask: conic-gradient(from 135deg at 50% 0, #000 90deg, transparent 0) 0 0 / 12px 8px repeat-x;
+  mask: conic-gradient(from 135deg at 50% 0, #000 90deg, transparent 0) 0 0 / 12px 8px repeat-x;
 }
 
 .receipt-meta {
@@ -707,6 +711,40 @@ td {
   color: var(--text-2);
   word-break: break-all;
   margin: 4px 0;
+}
+
+.receipt-ticket.is-signed .receipt-meta {
+  animation: ticketPrint 900ms steps(16, end);
+}
+
+@keyframes ticketPrint {
+  0% { clip-path: inset(0 0 100% 0); }
+  100% { clip-path: inset(0 0 0 0); }
+}
+
+.app[data-busy="true"]::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  z-index: 60;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, var(--em, #0D9462) 50%, transparent 100%);
+  background-size: 100% 200%;
+  animation: seamBeam 1.5s linear infinite;
+}
+
+@keyframes seamBeam {
+  0% { background-position: 0 200%; }
+  100% { background-position: 0 -200%; }
+}
+
+.state-pill[data-state="working"] .state-glyph {
+  display: inline-block;
+  animation: pulseRing 1.3s ease-out infinite;
+  border-radius: 99px;
 }
 
 .receipt-sig-ok {
@@ -837,14 +875,7 @@ td {
   100% { height: 14px; }
 }
 
-.receipt-ticket.is-signed {
-  animation: ticketPrint 320ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes ticketPrint {
-  0% { transform: translateY(8px); opacity: 0.4; }
-  100% { transform: translateY(0); opacity: 1; }
-}
+/* Toast */
 
 .toast {
   position: fixed;

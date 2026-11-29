@@ -1241,6 +1241,8 @@ function bindEvents() {
     if (pill) pill.setAttribute("data-state", state);
     if (lbl) lbl.textContent = label;
     if (gl) gl.textContent = glyph;
+    const appEl = document.querySelector(".app");
+    if (appEl) appEl.dataset.busy = state === "working" ? "true" : "false";
   }
 
   function updateReceiptTicket(receipt) {
