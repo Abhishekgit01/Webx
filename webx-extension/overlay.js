@@ -273,8 +273,11 @@
       rootEl.appendChild(box);
     }
 
-    // 2. Surface A: Per-card badges on listing pages
+    // 2. Surface A: Per-card badges on listing pages (only for Tier 1-2 at medium+ confidence)
     for (const card of currentData.cardBadges || []) {
+      const tier = card && (card.tier || "structured");
+      const conf = card && (card.confidence || "high");
+      if (!["structured", "listing"].includes(tier) || !["high", "medium"].includes(conf)) continue;
       const el = card && card.element;
       if (!el || !el.isConnected) continue;
       const rect = el.getBoundingClientRect();
@@ -470,5 +473,19 @@
     currentData = null;
   }
 
-  window.__webxOverlay = { render, destroy, isMounted: () => Boolean(host && host.isConnected) };
+  window.__webxOverlay = {
+    render,
+    destroy,
+    isMounted: () => Boolean(host && host.isConnected),
+    isHidden: () => hiddenByUser,
+    getLastAnnouncement: () => (liveEl ? liveEl.textContent || "" : ""),
+    getBadgeBoxes: () =>
+      rootEl
+        ? Array.from(rootEl.querySelectorAll(".card-badge-wrap")).map((el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+          })
+        : [],
+    getFocusableCount: () => (rootEl ? rootEl.querySelectorAll("button, input, [tabindex]").length : 0),
+  };
 })();
