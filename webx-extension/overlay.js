@@ -145,53 +145,53 @@
       position: fixed;
       max-width: 280px;
       padding: 10px 12px;
-      border-radius: 10px;
+      border-radius: 12px;
       font-size: 12px;
       line-height: 1.4;
       background: rgba(255, 255, 255, 0.96);
-      color: #111113;
-      border: 1px solid rgba(17, 17, 19, 0.18);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+      color: #0F172A;
+      border: 1px solid #DBE4DF;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
       pointer-events: auto;
       z-index: 4;
     }
     .explain-card {
       position: fixed;
       max-width: min(340px, calc(100vw - 16px));
-      padding: 10px 12px;
-      border-radius: 14px;
+      padding: 12px 14px;
+      border-radius: 16px;
       font-size: 12px;
       line-height: 1.4;
-      background: rgba(255, 255, 255, 0.92);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      color: #111113;
-      border: 1.5px solid rgba(17, 17, 19, 0.16);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+      background: rgba(255, 255, 255, 0.90);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: #0F172A;
+      border: 1.5px solid #DBE4DF;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
       pointer-events: auto;
       z-index: 6;
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
-    .explain-card-caution { border-color: #d97706; }
-    .explain-card-danger { border-color: #dc2626; }
+    .explain-card-caution { border-color: #B45309; }
+    .explain-card-danger { border-color: #DC2626; }
     .explain-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .explain-badge {
       display: inline-flex; align-items: center; padding: 2px 8px;
       border-radius: 999px; font-size: 11px; font-weight: 700;
-      background: rgba(17, 17, 19, 0.08); color: inherit;
+      background: #E2F4EB; color: #09744D;
     }
-    .explain-badge-caution { background: #d97706; color: #ffffff; }
-    .explain-badge-danger { background: #dc2626; color: #ffffff; }
+    .explain-badge-caution { background: #B45309; color: #ffffff; }
+    .explain-badge-danger { background: #DC2626; color: #ffffff; }
     .explain-line { margin: 0; font-size: 12px; line-height: 1.35; word-break: break-word; }
     .explain-line1 { font-weight: 600; }
-    .explain-line2 { opacity: 0.88; }
+    .explain-line2 { color: #566574; }
     .explain-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .explain-btn {
       min-height: 32px; padding: 0 10px; border-radius: 999px;
-      border: 1px solid rgba(17, 17, 19, 0.18); background: transparent;
-      color: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+      border: 1px solid #DBE4DF; background: #FFFFFF;
+      color: #0F172A; font-size: 11px; font-weight: 600; cursor: pointer;
     }
     .tray {
       position: fixed;
@@ -201,18 +201,20 @@
       max-height: min(62vh, 460px);
       display: flex;
       flex-direction: column;
-      border-radius: 14px;
+      border-radius: 16px;
       background: rgba(255, 255, 255, 0.88);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid rgba(17, 17, 19, 0.14);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid #DBE4DF;
+      box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
       pointer-events: auto;
       overflow: hidden;
     }
     @media (prefers-color-scheme: dark) {
-      .pill { background: rgba(18, 19, 22, 0.86); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
-      .tray, .why-pop, .explain-card { background: rgba(18, 19, 22, 0.92); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
+      .pill { background: rgba(15, 23, 42, 0.88); color: #F1F5F9; border-color: rgba(255, 255, 255, 0.12); }
+      .tray, .why-pop, .explain-card { background: rgba(11, 17, 23, 0.92); color: #F1F5F9; border-color: rgba(255, 255, 255, 0.12); }
+      .explain-line2 { color: #94A3B8; }
+      .explain-btn { background: #161F2C; border-color: rgba(255, 255, 255, 0.14); color: #F1F5F9; }
       .explain-card-caution { border-color: #f59e0b; }
       .explain-card-danger { border-color: #ef4444; }
       .explain-badge { background: rgba(244, 244, 246, 0.12); }
