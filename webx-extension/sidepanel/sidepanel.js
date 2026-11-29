@@ -12,6 +12,7 @@ const QUICK_COMMANDS = {
   compare: "Compare prices",
   fill: "Fill the target form",
   readSummary: "Read page summary",
+  healA11y: "Heal accessibility",
   reset: "Reset the session",
 };
 const PHASE_COPY = {
@@ -908,6 +909,8 @@ async function submitCommand(text, options = {}) {
     } else if (intent === "readSummary" && response.summary) {
       showToast("Reading page summary.");
       speak(response.summary, `summary-${Date.now()}`);
+    } else if (intent === "healA11y") {
+      showToast(`Healed ${response.fixedCount || 0} accessibility control(s).`);
     } else if (intent === "fill" || intent === "mission") {
       showToast("Mission complete. Receipt verified.");
     } else if (intent === "reset") {

@@ -1672,12 +1672,94 @@
     return out;
   }
 
+  const a11yFixes = [];
+
+  function inferAccessibleName(el) {
+    const candidates = [
+      el.getAttribute("title"),
+      el.getAttribute("placeholder"),
+      el.getAttribute("name"),
+      el.querySelector("svg title") && el.querySelector("svg title").textContent,
+      el.querySelector("img[alt]") && el.querySelector("img[alt]").getAttribute("alt"),
+      el.previousElementSibling && el.previousElementSibling.innerText,
+    ];
+    for (const c of candidates) {
+      const cleaned = clampText(c || "", 80);
+      if (cleaned) return cleaned;
+    }
+    return "";
+  }
+
+  function healAccessibility() {
+    const before = getAccessibilitySnapshot(50);
+    const added = [];
+    const controls = document.querySelectorAll('button, a[href], input, select, textarea, [role="button"]');
+    for (const el of controls) {
+      if (!isVisible(el)) continue;
+      const existing = clampText(
+        el.getAttribute("aria-label") || el.innerText || el.value || el.getAttribute("placeholder") || "",
+        80
+      );
+      if (existing) continue;
+      const inferred = inferAccessibleName(el);
+      if (!inferred) continue;
+      const prev = el.getAttribute("aria-label");
+      el.setAttribute("aria-label", inferred);
+      el.setAttribute("data-webx-a11y-healed", "aria-label");
+      el.style.outline = "1px dashed #22c55e";
+      a11yFixes.push({ el, attr: "aria-label", prevValue: prev, prevOutline: el.style.outline });
+      added.push({ tag: el.tagName.toLowerCase(), attr: "aria-label", value: inferred });
+    }
+
+    if (!document.querySelector('main, [role="main"]')) {
+      const candidate = document.querySelector("#main, .main, article, section");
+      if (candidate && isVisible(candidate)) {
+        const prevRole = candidate.getAttribute("role");
+        candidate.setAttribute("role", "main");
+        candidate.setAttribute("data-webx-a11y-healed", "role");
+        a11yFixes.push({ el: candidate, attr: "role", prevValue: prevRole });
+        added.push({ tag: candidate.tagName.toLowerCase(), attr: "role", value: "main" });
+      }
+    }
+
+    const after = getAccessibilitySnapshot(50);
+    if (added.length) {
+      notifyBackground({ kind: "a11y", fixed: added.length, fixes: added });
+      log("info", `Accessibility healer applied ${added.length} reversible fix(es)`);
+    }
+    return {
+      ok: true,
+      fixedCount: added.length,
+      fixes: added,
+      beforeCount: before.length,
+      afterCount: after.length,
+    };
+  }
+
+  function revertAccessibilityFixes() {
+    let reverted = 0;
+    while (a11yFixes.length) {
+      const fix = a11yFixes.pop();
+      if (!fix || !fix.el || !fix.el.isConnected) continue;
+      if (fix.prevValue === null || fix.prevValue === undefined) fix.el.removeAttribute(fix.attr);
+      else fix.el.setAttribute(fix.attr, fix.prevValue);
+      fix.el.removeAttribute("data-webx-a11y-healed");
+      fix.el.style.outline = "";
+      reverted += 1;
+    }
+    return { ok: true, reverted };
+  }
+
   async function handleMessage(type, payload) {
     switch (type) {
       case "ping":
         return { ok: true, pong: true, url: location.href, top: TOP };
       case "a11y:snapshot":
         return { ok: true, snapshot: getAccessibilitySnapshot((payload && payload.limit) || 50) };
+      case "a11y:heal":
+        return healAccessibility();
+      case "a11y:revert":
+        return revertAccessibilityFixes();
       case "page:scan":
         return scanPage();
       case "consent:reject": {

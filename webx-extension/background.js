@@ -181,7 +181,7 @@ async function getState() {
 function persistState() {
   const snapshot = JSON.parse(JSON.stringify(stateCache || defaultState()));
   persistChain = persistChain
-    .catch(() => {})
+    .catch(() => { })
     .then(() => chrome.storage.session.set({ [STATE_KEY]: snapshot }))
     .catch((error) => log("warn", "Could not persist session state", error));
   return persistChain;
@@ -917,11 +917,11 @@ async function finalizeRun({ runId, started, capture, sourceUrl, delivery }) {
   state.aws = settings.syncCloud
     ? { status: "syncing", detail: "Sending run summary", runId, syncedAt: null }
     : {
-        status: settings.cloudUrl ? "skipped" : "disabled",
-        detail: settings.cloudUrl ? "Cloud sync is off" : "No endpoint configured",
-        runId: null,
-        syncedAt: null,
-      };
+      status: settings.cloudUrl ? "skipped" : "disabled",
+      detail: settings.cloudUrl ? "Cloud sync is off" : "No endpoint configured",
+      runId: null,
+      syncedAt: null,
+    };
   await persistState();
 
   await emit("Mission", `Mission complete — ${capture.price} verified in the target form`, {
@@ -1444,8 +1444,8 @@ async function readPageSummary() {
   const consentText = consent.rejected
     ? "Cookie banner rejected."
     : consent.currentlyVisible
-    ? "Cookie banner is visible."
-    : "No blocking cookie banner detected.";
+      ? "Cookie banner is visible."
+      : "No blocking cookie banner detected.";
   const trackerText = trackerReport.summary || `${trackerReport.count} trackers blocked.`;
   const productText = capture
     ? `Product ${capture.name}, price ${capture.price}, extracted via ${capture.method}.`
@@ -1468,6 +1468,7 @@ function parseIntent(raw) {
     return "privacy";
   }
   if (/\b(compare|comparison|cheapest|lowest|best price)\b/.test(text)) return "compare";
+  if (/\b(heal|fix)\b/.test(text) && /\b(a11y|accessibility|labels|aria)\b/.test(text)) return "healA11y";
   if (/\b(read|speak|summary|aloud|accessibility)\b/.test(text)) return "readSummary";
   if (/\b(fill|populate|apply|put)\b/.test(text) && /\b(form|sheet|document|target|price watch)\b/.test(text)) {
     return "fill";
@@ -1528,6 +1529,13 @@ async function runCommand(text) {
       case "readSummary":
         result = await readPageSummary();
         break;
+      case "healA11y": {
+        const tab = await resolveSourceTab();
+        await ensureContentScript(tab.id);
+        result = await sendToTab(tab.id, "a11y:heal", null, 10000);
+        await emit("Accessibility", `Healed ${(result && result.fixedCount) || 0} control(s)`, { data: result });
+        break;
+      }
       case "fill":
         result = await applyStoredCapture();
         break;
@@ -1643,7 +1651,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener(() => {
   getSettings().catch((error) => log("warn", "Settings initialization failed", error));
   if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => { });
   }
 });
 
@@ -1684,12 +1692,12 @@ if (chrome.tabs && chrome.tabs.onRemoved) {
         delete records[String(tabId)];
         return writeSessionValue(AUTOFILL_KEY, records);
       })
-      .catch(() => {});
+      .catch(() => { });
   });
 }
 
 if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => { });
 }
 
 log("info", "Service worker ready");
