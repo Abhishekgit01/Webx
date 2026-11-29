@@ -163,11 +163,30 @@
   let mutTimer = null;
   let mutObs = null;
   let resizeObs = null;
+  const HOST_ATTR = `data-wxh-${Math.random().toString(36).slice(2, 10)}`;
 
   function isSensitiveField(el) {
     if (!el || !(el instanceof Element)) return false;
-    if (el.matches('input[type="password"], input[autocomplete*="cc-"], input[name*="card" i], input[name*="cvv" i], input[name*="password" i]')) {
+    if (
+      el.matches(
+        'input[type="password"], input[autocomplete*="cc-number"], input[autocomplete*="cc-csc"], input[autocomplete*="current-password"], input[autocomplete*="cc-"], input[name*="card" i], input[name*="cvv" i], input[name*="password" i]'
+      )
+    ) {
       return true;
+    }
+    if (el.tagName && el.tagName.toLowerCase() === "iframe") {
+      const meta = [
+        el.getAttribute("src"),
+        el.getAttribute("name"),
+        el.getAttribute("id"),
+        el.getAttribute("title"),
+        el.getAttribute("allow"),
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (/stripe|paypal|braintree|adyen|checkout|square|razorpay|payment|card/i.test(meta)) {
+        return true;
+      }
     }
     return false;
   }
@@ -175,7 +194,7 @@
   function ensureHost() {
     if (host && host.isConnected) return;
     host = document.createElement("div");
-    host.setAttribute("data-webx-overlay-host", "1");
+    host.setAttribute(HOST_ATTR, "1");
     // Top-layer Popover API with fixed-layer fallback
     try {
       host.setAttribute("popover", "manual");
@@ -213,27 +232,42 @@
     });
   }
 
+  function toggle() {
+    hiddenByUser = !hiddenByUser;
+    if (rootEl) rootEl.style.display = hiddenByUser ? "none" : "block";
+    announce(hiddenByUser ? "Webx overlay hidden" : "Webx overlay shown");
+    return hiddenByUser;
+  }
+
   function onKeyDown(e) {
     if (e.key === "Escape" && host) {
       destroy();
-    } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "w") {
-      hiddenByUser = !hiddenByUser;
-      if (rootEl) rootEl.style.display = hiddenByUser ? "none" : "block";
-      announce(hiddenByUser ? "Webx overlay hidden" : "Webx overlay shown");
     }
   }
 
   function onFocusIn(e) {
-    if (isSensitiveField(e.target)) {
+    if (isSensitiveField(e.target) || isSensitiveField(document.activeElement)) {
       hiddenByUser = true;
       if (rootEl) rootEl.style.display = "none";
       announce("Webx overlay auto-hidden on sensitive input");
     }
   }
 
+  function onWindowBlur() {
+    // Cross-origin iframe focus triggers window blur with activeElement === iframe
+    setTimeout(() => {
+      if (isSensitiveField(document.activeElement)) {
+        hiddenByUser = true;
+        if (rootEl) rootEl.style.display = "none";
+        announce("Webx overlay auto-hidden on payment/login frame");
+      }
+    }, 0);
+  }
+
   function attachObservers() {
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("focusin", onFocusIn, true);
+    window.addEventListener("blur", onWindowBlur, true);
     window.addEventListener("scroll", scheduleGeometrySync, { passive: true, capture: true });
     window.addEventListener("resize", scheduleGeometrySync, { passive: true });
     window.addEventListener("pagehide", destroy, { once: true });
@@ -460,6 +494,7 @@
     if (resizeObs) { resizeObs.disconnect(); resizeObs = null; }
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("focusin", onFocusIn, true);
+    window.removeEventListener("blur", onWindowBlur, true);
     window.removeEventListener("scroll", scheduleGeometrySync, true);
     window.removeEventListener("resize", scheduleGeometrySync);
     if (host) {
@@ -475,7 +510,9 @@
 
   window.__webxOverlay = {
     render,
+    toggle,
     destroy,
+    getHostAttr: () => HOST_ATTR,
     isMounted: () => Boolean(host && host.isConnected),
     isHidden: () => hiddenByUser,
     getLastAnnouncement: () => (liveEl ? liveEl.textContent || "" : ""),

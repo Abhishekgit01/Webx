@@ -288,7 +288,7 @@ Example tool call: `extract_price(url="https://www.ikea.com/us/en/p/fado-table-l
 ### Extension permissions & overlay DOM footprint
 
 - **Permissions:** The Chrome extension adds `declarativeNetRequestFeedback` (alongside `declarativeNetRequest`, `sidePanel`, `storage`, `tabs`, `scripting`, `activeTab`, `<all_urls>`) solely to read per-tab matched DNR tracker rules and attribute them to owners in the side panel (fails soft outside unpacked/feedback mode).
-- **On-screen overlay DOM footprint:** `overlay.js` appends **one** closed Shadow DOM host element (`<div data-webx-overlay-host="1">`) in the top layer (`popover="manual"` with fixed fallback) and modifies **zero** host page DOM nodes or attributes. Pressing `Esc` removes the host element completely; `Alt+Shift+W` hides/shows the overlay (chosen to avoid Chrome/Brave `Ctrl+W`/`Ctrl+Shift+W` window/tab shortcuts and `Ctrl+Shift+Y` side-panel toggle).
+- **On-screen overlay DOM footprint:** `overlay.js` appends **one** closed Shadow DOM host element with a per-session random attribute (`data-wxh-<random>`) in the top layer (`popover="manual"` with fixed fallback) and modifies **zero** host page DOM nodes or attributes. Pressing `Esc` removes the host element completely; the `toggle-overlay` command (`Alt+Shift+W` default, user-rebindable at `chrome://extensions/shortcuts` or `brave://extensions/shortcuts`) hides/shows the overlay without conflicting with Chrome/Brave `Ctrl+W`/`Ctrl+Shift+W`/`Ctrl+Shift+Y`.
 
 ## Docs
 

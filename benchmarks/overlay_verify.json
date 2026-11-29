@@ -1,126 +1,89 @@
-[
-  {
-    "site": "books_listing",
-    "url": "https://books.toscrape.com/catalogue/page-1.html",
-    "mounted": true,
-    "dom_untouched": true,
-    "overlap_ok_after_scroll": true,
-    "cls_off": 4e-05,
-    "cls_on": 4e-05,
-    "no_focus_stolen": true,
-    "hotkey_toggles": true,
-    "aria_live_fired": true,
-    "auto_hide_password": true,
-    "auto_hide_payment": true,
-    "tier_gate_ok": true,
-    "clean_after_esc": true,
-    "widths_ok": [
-      390,
-      768,
-      1440
-    ],
-    "page_errors": 0
+{
+  "cross_origin_iframe": {
+    "url": "http://127.0.0.1:56131/",
+    "cc_number": true,
+    "cc_csc": true,
+    "current_password": true,
+    "cross_origin_iframe": true
   },
-  {
-    "site": "webscraper_laptops",
-    "url": "https://webscraper.io/test-sites/e-commerce/allinone/computers/laptops",
-    "mounted": true,
-    "dom_untouched": true,
-    "overlap_ok_after_scroll": true,
-    "cls_off": 0.08841,
-    "cls_on": 0.08841,
-    "no_focus_stolen": true,
-    "hotkey_toggles": true,
-    "aria_live_fired": true,
-    "auto_hide_password": true,
-    "auto_hide_payment": true,
-    "tier_gate_ok": true,
-    "clean_after_esc": true,
-    "widths_ok": [
-      390,
-      768,
-      1440
-    ],
-    "page_errors": 0
-  },
-  {
-    "site": "demoblaze_spa",
-    "url": "https://www.demoblaze.com/",
-    "mounted": true,
-    "dom_untouched": true,
-    "overlap_ok_after_scroll": true,
-    "cls_off": 0.13718,
-    "cls_on": 0.13718,
-    "no_focus_stolen": true,
-    "hotkey_toggles": true,
-    "aria_live_fired": true,
-    "auto_hide_password": true,
-    "auto_hide_payment": true,
-    "tier_gate_ok": true,
-    "clean_after_esc": true,
-    "widths_ok": [
-      390,
-      768,
-      1440
-    ],
-    "page_errors": 0
-  },
-  {
-    "site": "scrapeme_shop",
-    "url": "https://scrapeme.live/shop/",
-    "mounted": true,
-    "dom_untouched": true,
-    "overlap_ok_after_scroll": false,
-    "cls_off": 0.00036,
-    "cls_on": 0.00036,
-    "no_focus_stolen": true,
-    "hotkey_toggles": true,
-    "aria_live_fired": true,
-    "auto_hide_password": true,
-    "auto_hide_payment": true,
-    "tier_gate_ok": true,
-    "clean_after_esc": true,
-    "widths_ok": [
-      390,
-      768,
-      1440
-    ],
-    "page_errors": 0
-  },
-  {
-    "site": "ikea_fado",
-    "url": "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/",
-    "mounted": true,
-    "dom_untouched": true,
-    "overlap_ok_after_scroll": true,
-    "cls_off": 0.00093,
-    "cls_on": 0.00093,
-    "no_focus_stolen": true,
-    "hotkey_toggles": true,
-    "aria_live_fired": true,
-    "auto_hide_password": true,
-    "auto_hide_payment": true,
-    "tier_gate_ok": true,
-    "clean_after_esc": true,
-    "widths_ok": [],
-    "page_errors": 1
-  },
-  {
-    "site": "example",
-    "url": "https://example.com/",
-    "mounted": true,
-    "dom_untouched": true,
-    "overlap_ok_after_scroll": false,
-    "cls_off": 0.0,
-    "cls_on": 0.0,
-    "no_focus_stolen": true,
-    "hotkey_toggles": true,
-    "aria_live_fired": true,
-    "auto_hide_password": true,
-    "auto_hide_payment": true,
-    "tier_gate_ok": false,
-    "clean_after_esc": true,
-    "widths_ok": [],
-    "page_errors": 0
-  }
-]
+  "sites": [
+    {
+      "site": "books_listing",
+      "url": "https://books.toscrape.com/catalogue/page-1.html",
+      "cls_off": 0.0012,
+      "cls_on": 0.00179,
+      "page_errors_without_overlay": 0,
+      "page_errors_with_overlay": 0,
+      "random_host_attr": "data-wxh-tojiwrx5",
+      "dom_untouched": true,
+      "overlap_ok_after_scroll": true,
+      "toggle_works": true,
+      "clean_after_esc": true
+    },
+    {
+      "site": "webscraper_laptops",
+      "url": "https://webscraper.io/test-sites/e-commerce/allinone/computers/laptops",
+      "cls_off": 0.08732,
+      "cls_on": 0.00025,
+      "page_errors_without_overlay": 0,
+      "page_errors_with_overlay": 0,
+      "random_host_attr": "data-wxh-rojgjoi3",
+      "dom_untouched": true,
+      "overlap_ok_after_scroll": true,
+      "toggle_works": true,
+      "clean_after_esc": true
+    },
+    {
+      "site": "demoblaze_spa",
+      "url": "https://www.demoblaze.com/",
+      "cls_off": 0.16623,
+      "cls_on": 0.00012,
+      "page_errors_without_overlay": 0,
+      "page_errors_with_overlay": 0,
+      "random_host_attr": "data-wxh-h7a4z5ac",
+      "dom_untouched": true,
+      "overlap_ok_after_scroll": true,
+      "toggle_works": true,
+      "clean_after_esc": true
+    },
+    {
+      "site": "scrapeme_shop",
+      "url": "https://scrapeme.live/shop/",
+      "cls_off": 0.00036,
+      "cls_on": 0.00049,
+      "page_errors_without_overlay": 0,
+      "page_errors_with_overlay": 0,
+      "random_host_attr": "data-wxh-0hnnofh4",
+      "dom_untouched": true,
+      "overlap_ok_after_scroll": true,
+      "toggle_works": true,
+      "clean_after_esc": true
+    },
+    {
+      "site": "ikea_fado",
+      "url": "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/",
+      "cls_off": 0.00093,
+      "cls_on": 0.00093,
+      "page_errors_without_overlay": 0,
+      "page_errors_with_overlay": 0,
+      "random_host_attr": "data-wxh-16rc40mo",
+      "dom_untouched": true,
+      "overlap_ok_after_scroll": true,
+      "toggle_works": true,
+      "clean_after_esc": true
+    },
+    {
+      "site": "example",
+      "url": "https://example.com/",
+      "cls_off": 0.0,
+      "cls_on": 0.0,
+      "page_errors_without_overlay": 0,
+      "page_errors_with_overlay": 0,
+      "random_host_attr": "data-wxh-xu6jkbfl",
+      "dom_untouched": true,
+      "overlap_ok_after_scroll": true,
+      "toggle_works": true,
+      "clean_after_esc": true
+    }
+  ]
+}

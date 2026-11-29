@@ -1451,7 +1451,7 @@ async function comparePrices(payload = {}) {
         confidence: r.confidence,
         tabId: r.tabId,
       })),
-    }, 5000).catch(() => {});
+    }, 5000).catch(() => { });
   });
 
   await emit("Compare", ranked.reason, {
@@ -1808,6 +1808,20 @@ async function handleMessage(message, sender) {
     default:
       return { ok: false, error: `Unknown message type: ${type}` };
   }
+}
+
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener(async (command) => {
+    if (command !== "toggle-overlay") return;
+    const tab = await getActiveTab();
+    if (!tab || !tab.id || !isHttpUrl(tab.url)) return;
+    try {
+      await ensureContentScript(tab.id);
+      await sendToTab(tab.id, "overlay:toggle", null, 3000);
+    } catch (_error) {
+      // Page may not accept content scripts.
+    }
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
