@@ -154,6 +154,7 @@
   let rootEl = null;
   let liveEl = null;
   let currentData = null;
+  let lastRenderedData = null;
   let hiddenByUser = false;
   let sortState = { key: "priceValue", asc: true };
   let filterInStock = false;
@@ -232,7 +233,24 @@
     });
   }
 
+  function restore() {
+    if (host && host.isConnected) {
+      hiddenByUser = false;
+      if (rootEl) rootEl.style.display = "block";
+      announce("Webx overlay restored");
+      return true;
+    }
+    if (lastRenderedData) {
+      render(lastRenderedData);
+      return Boolean(host && host.isConnected);
+    }
+    return false;
+  }
+
   function toggle() {
+    if (!host || !host.isConnected) {
+      return !restore();
+    }
     hiddenByUser = !hiddenByUser;
     if (rootEl) rootEl.style.display = hiddenByUser ? "none" : "block";
     announce(hiddenByUser ? "Webx overlay hidden" : "Webx overlay shown");
@@ -307,48 +325,50 @@
       rootEl.appendChild(box);
     }
 
-    // 2. Surface A: Per-card badges on listing pages (only for Tier 1-2 at medium+ confidence)
-    for (const card of currentData.cardBadges || []) {
-      const tier = card && (card.tier || "structured");
-      const conf = card && (card.confidence || "high");
-      if (!["structured", "listing"].includes(tier) || !["high", "medium"].includes(conf)) continue;
-      const el = card && card.element;
-      if (!el || !el.isConnected) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.width < 20) continue;
-      const wrap = document.createElement("div");
-      wrap.className = "card-badge-wrap";
-      wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 220, rect.left + 6))}px`;
-      wrap.style.top = `${Math.max(4, rect.top + 6)}px`;
+    // 2. Surface A: Per-card badges on listing pages (only for Tier 1-2 at medium+ confidence, never when trayOnly)
+    if (!currentData.trayOnly) {
+      for (const card of currentData.cardBadges || []) {
+        const tier = card && (card.tier || "structured");
+        const conf = card && (card.confidence || "high");
+        if (!["structured", "listing"].includes(tier) || !["high", "medium"].includes(conf)) continue;
+        const el = card && card.element;
+        if (!el || !el.isConnected) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > window.innerHeight || rect.width < 20) continue;
+        const wrap = document.createElement("div");
+        wrap.className = "card-badge-wrap";
+        wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 220, rect.left + 6))}px`;
+        wrap.style.top = `${Math.max(4, rect.top + 6)}px`;
 
-      if (card.badge) {
-        const pill = document.createElement("span");
-        pill.className = `pill ${card.badge === "Best Value" ? "pill-best" : "pill-low"}`;
-        pill.textContent = card.badge;
-        wrap.appendChild(pill);
+        if (card.badge) {
+          const pill = document.createElement("span");
+          pill.className = `pill ${card.badge === "Best Value" ? "pill-best" : "pill-low"}`;
+          pill.textContent = card.badge;
+          wrap.appendChild(pill);
+        }
+        if (card.ratingText) {
+          const rpill = document.createElement("span");
+          rpill.className = "pill";
+          rpill.textContent = card.ratingText;
+          wrap.appendChild(rpill);
+        }
+        if (card.why) {
+          const whyBtn = document.createElement("button");
+          whyBtn.type = "button";
+          whyBtn.className = "pill";
+          whyBtn.textContent = "Why?";
+          whyBtn.addEventListener("click", () => {
+            const pop = document.createElement("div");
+            pop.className = "why-pop";
+            pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 290, rect.left + 6))}px`;
+            pop.style.top = `${Math.min(window.innerHeight - 120, rect.top + 54)}px`;
+            pop.textContent = card.why;
+            rootEl.appendChild(pop);
+          });
+          wrap.appendChild(whyBtn);
+        }
+        rootEl.appendChild(wrap);
       }
-      if (card.ratingText) {
-        const rpill = document.createElement("span");
-        rpill.className = "pill";
-        rpill.textContent = card.ratingText;
-        wrap.appendChild(rpill);
-      }
-      if (card.why) {
-        const whyBtn = document.createElement("button");
-        whyBtn.type = "button";
-        whyBtn.className = "pill";
-        whyBtn.textContent = "Why?";
-        whyBtn.addEventListener("click", () => {
-          const pop = document.createElement("div");
-          pop.className = "why-pop";
-          pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 290, rect.left + 6))}px`;
-          pop.style.top = `${Math.min(window.innerHeight - 120, rect.top + 54)}px`;
-          pop.textContent = card.why;
-          rootEl.appendChild(pop);
-        });
-        wrap.appendChild(whyBtn);
-      }
-      rootEl.appendChild(wrap);
     }
 
     // 3. Surface B: "#N of M" pill on product tab
@@ -368,7 +388,10 @@
       const head = document.createElement("div");
       head.className = "tray-head";
       const title = document.createElement("span");
-      title.textContent = currentData.reason || `Webx Compare (${currentData.items.length})`;
+      const baseTitle = currentData.reason || `Webx Compare (${currentData.items.length})`;
+      title.textContent = currentData.trayOnly
+        ? `${baseTitle} · ${currentData.anchorState || "can't anchor badges on this page"}`
+        : baseTitle;
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "btn";
@@ -480,8 +503,10 @@
     }
     hiddenByUser = false;
     currentData = data || {};
+    lastRenderedData = currentData;
     const firstTime = !host || !host.isConnected;
     ensureHost();
+    if (rootEl) rootEl.style.display = "block";
     if (firstTime) attachObservers();
     renderContent();
     announce(currentData.reason || currentData.rankLabel || "Webx comparison overlay ready");
@@ -510,6 +535,7 @@
 
   window.__webxOverlay = {
     render,
+    restore,
     toggle,
     destroy,
     getHostAttr: () => HOST_ATTR,

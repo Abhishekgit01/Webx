@@ -332,6 +332,7 @@ def _make_option(base: dict[str, Any], *, tier: str, confidence: str, quoted_sou
             "method": base.get("method") or tier,
             "matched_snippet": base.get("matched_snippet") or "",
             "quoted_source": quoted_source or base.get("matched_snippet") or "",
+            "card_sig": base.get("card_sig") or {},
             "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         },
     }
@@ -388,6 +389,7 @@ def extract_listing_cards(html: str, url: str = "", max_cards: int = MAX_LISTING
                 img_el = card.css_first("img")
                 img_url = (img_el.attributes.get("src") or img_el.attributes.get("data-src") or "") if img_el else ""
                 sym = disp[0] if disp and disp[0] in "$£€₹¥" else "$"
+                first_cls = (card.attributes.get("class") or "").split()[0] if (card.attributes.get("class") or "").split() else ""
                 parsed_cards.append(
                     _make_option(
                         {
@@ -402,6 +404,7 @@ def extract_listing_cards(html: str, url: str = "", max_cards: int = MAX_LISTING
                             "url": url,
                             "method": f"listing-card+{norm_by}",
                             "matched_snippet": pm.group(0),
+                            "card_sig": {"tag": card.tag, "cls": first_cls, "title": title[:40], "snippet": pm.group(0)},
                         },
                         tier="listing",
                         confidence="medium",
@@ -470,8 +473,9 @@ def extract_estimated_with_model(page, router, url: str = "") -> dict[str, Any] 
 def classify_page_type(html: str, url: str = "") -> str:
     """Classify page BEFORE extraction as 'product', 'listing', or 'other'.
 
-    A page with many price/product elements (e.g. ItemList JSON-LD, >=3 microdata
-    Product nodes, or >=2 repeating price-bearing cards) is never read as a single 'product'.
+    Checks for a dominant primary product hero first (JSON-LD Product matching
+    h1/canonical, og:type=product, or single-product hero with price + buy/cart),
+    so product pages with a small related-products footer stay 'product'.
     """
     try:
         from selectolax.lexbor import LexborHTMLParser as HTMLParser
@@ -479,8 +483,14 @@ def classify_page_type(html: str, url: str = "") -> str:
         return "other"
 
     tree = HTMLParser(html or "")
-    # 1. Check JSON-LD ItemList / CollectionPage vs single Product
-    has_single_product_ld = False
+    h1_el = tree.css_first("h1")
+    h1_text = h1_el.text(strip=True).lower() if h1_el else ""
+    canon_el = tree.css_first('link[rel="canonical"]')
+    canon_url = (canon_el.attributes.get("href") or "") if canon_el else ""
+
+    # 1. Check JSON-LD ItemList / CollectionPage vs dominant single Product
+    has_item_list = False
+    dominant_product_ld = False
     for script in tree.css('script[type="application/ld+json"]'):
         try:
             data = json.loads(script.text(strip=True) or "null")
@@ -492,69 +502,129 @@ def classify_page_type(html: str, url: str = "") -> str:
                 continue
             kind = str(obj.get("@type") or "").lower()
             if kind in {"itemlist", "collectionpage", "searchresultspage"}:
-                return "listing"
-            if kind == "product":
-                has_single_product_ld = True
+                has_item_list = True
+            elif kind == "product":
+                ld_name = str(obj.get("name") or "").lower()
+                ld_url = str(obj.get("url") or "")
+                h1_words = {w for w in re.findall(r"[a-z0-9]+", h1_text) if len(w) > 2}
+                ld_words = {w for w in re.findall(r"[a-z0-9]+", ld_name) if len(w) > 2}
+                url_match = bool(ld_url and (ld_url in (url or "") or ld_url in canon_url))
+                name_match = bool(h1_words and ld_words and (h1_words & ld_words))
+                if url_match or name_match or not has_item_list:
+                    dominant_product_ld = True
 
-    # 2. Multiple microdata Product nodes or repeating price cards -> listing
-    if len(tree.css("[itemtype*='Product']")) >= 2:
-        return "listing"
-    if len(extract_listing_cards(html, url, max_cards=4)) >= 2:
-        return "listing"
+    og_type = tree.css_first('meta[property="og:type"]')
+    if og_type and "product" in (og_type.attributes.get("content") or "").lower():
+        dominant_product_ld = True
 
-    # 3. Single product signals
-    if has_single_product_ld or tree.css_first("[data-webx-first-product], [itemprop='price'], .product-information"):
-        return "product"
+    # Single-product hero check (handles product pages with 2-4 related-product cards below)
+    hero_markers = tree.css_first(
+        "[data-webx-first-product], .product_main, .product-information, #tbodyid .price-container"
+    )
     body = tree.body.text(separator=" ", strip=True) if tree.body else ""
-    if re.search(r"\b(add to cart|add to basket|buy now|add to bag)\b", body, re.I) and re.search(
-        r"(?:US\$|Rs\.?\s?|INR\s?|\$|£|€|₹|¥)\s?\d", body, re.I
-    ):
+    has_cart_btn = bool(re.search(r"\b(add to cart|add to basket|buy now|add to bag)\b", body, re.I))
+    has_price_tok = bool(re.search(r"(?:US\$|Rs\.?\s?|INR\s?|\$|£|€|₹|¥)\s?\d", body, re.I))
+    is_detail_url = bool(re.search(r"(/product_details/|/prod\.html\?idp_=|/p/[^/]+-\d+|/shop/[^/]+/[^/]*$)", url or "", re.I))
+
+    if dominant_product_ld or hero_markers or (is_detail_url and has_price_tok) or (h1_text and has_cart_btn and has_price_tok and not has_item_list):
+        # Only override to listing if there is an explicit ItemList/category signal with >=6 peer cards
+        peer_cards = extract_listing_cards(html, url, max_cards=10)
+        if not (has_item_list and len(peer_cards) >= 6):
+            return "product"
+
+    # 2. Listing classification: ItemList, >=6 repeating peer cards, or category/collection URL + >=4 peer cards
+    peer_cards = extract_listing_cards(html, url, max_cards=10)
+    has_listing_url = bool(re.search(r"(/cat/|/category/|/products/?$|/shop/?$|/laptops|/tablets|page-\d+|search)", url or "", re.I))
+    if has_item_list or len(peer_cards) >= 6 or (has_listing_url and len(peer_cards) >= 4) or len(tree.css("[itemtype*='Product']")) >= 4:
+        return "listing"
+
+    # 3. Secondary product fallback
+    if tree.css_first("[itemprop='price']") or (has_cart_btn and has_price_tok):
         return "product"
     return "other"
 
 
 def anchor_listing_cards_on_page(page, cards: list[dict[str, Any]]) -> tuple[int, bool, str]:
-    """Map listing items to on-page anchors by URL (piercing open shadow roots)."""
+    """Anchor DOM-extracted listing cards directly to their containers (or URL+title for JSON-LD ItemList).
+
+    If anchored_count < 50% of detected cards, sets tray_only=True with an explicit notice.
+    """
     if page is None or not cards:
         return len(cards), False, ""
-    urls = [str((c.get("source_evidence") or {}).get("url") or c.get("url") or "") for c in cards]
-    script = r"""
-    (urls) => {
-      const collectAnchors = (root, out = []) => {
-        for (const a of root.querySelectorAll('a[href]')) out.push(a);
-        for (const el of root.querySelectorAll('*')) {
-          if (el.shadowRoot) collectAnchors(el.shadowRoot, out);
+
+    payload = [
+        {
+            "url": str((c.get("source_evidence") or {}).get("url") or c.get("url") or ""),
+            "title": str(c.get("title") or ""),
+            "sig": (c.get("source_evidence") or {}).get("card_sig") or {},
         }
+        for c in cards
+    ]
+    script = r"""
+    (items) => {
+      const collectAll = (selector, root = document, out = []) => {
+        try {
+          for (const el of root.querySelectorAll(selector)) out.push(el);
+          for (const el of root.querySelectorAll('*')) {
+            if (el.shadowRoot) collectAll(selector, el.shadowRoot, out);
+          }
+        } catch {}
         return out;
       };
-      const anchors = collectAnchors(document);
-      let anchored = 0;
-      for (const a of anchors) {
-        const r = a.getBoundingClientRect();
-        if (r.width > 10 && r.height > 10) {
-          if (urls.some(u => u && (a.href === u || a.href.includes(u.split('/').pop() || '__')))) {
-            anchored += 1;
+      const isVis = (el) => {
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 12 && r.height > 12;
+      };
+
+      const matched = new Set();
+      // 1. Direct DOM container matching using card_sig (tag + class + title/snippet)
+      for (let i = 0; i < items.length; i++) {
+        const sig = items[i].sig || {};
+        if (!sig.tag) continue;
+        const sel = sig.cls ? `${sig.tag}.${CSS.escape(sig.cls)}` : sig.tag;
+        const candidates = collectAll(sel);
+        const titleNeedle = (sig.title || '').toLowerCase().slice(0, 24);
+        const snipNeedle = (sig.snippet || '').toLowerCase();
+        for (const el of candidates) {
+          if (!isVis(el) || matched.has(el)) continue;
+          const txt = (el.innerText || el.textContent || '').toLowerCase();
+          if ((titleNeedle && txt.includes(titleNeedle)) || (snipNeedle && txt.includes(snipNeedle))) {
+            matched.add(el);
+            break;
           }
         }
       }
-      if (anchored === 0) {
-        // Check visible card nodes inside open shadow roots too
-        const cards = document.querySelectorAll('article.product_pod, .card, .thumbnail, li.product, .product-image-wrapper');
-        for (const c of cards) {
-          const r = c.getBoundingClientRect();
-          if (r.width > 20 && r.height > 20) anchored += 1;
+
+      // 2. Fallback: URL + normalized title matching on open-shadow-pierced anchors (e.g. JSON-LD ItemList)
+      if (matched.size === 0) {
+        const anchors = collectAll('a[href]');
+        for (const item of items) {
+          const t = (item.title || '').toLowerCase().slice(0, 24);
+          for (const a of anchors) {
+            if (!isVis(a) || matched.has(a)) continue;
+            const atxt = (a.innerText || a.getAttribute('title') || '').toLowerCase();
+            if ((t && atxt.includes(t)) || (item.url && a.href === item.url)) {
+              matched.add(a);
+              break;
+            }
+          }
         }
       }
-      return anchored;
+      return matched.size;
     }
     """
     try:
-        anchored = int(page.evaluate(script, urls))
+        anchored = int(page.evaluate(script, payload))
     except Exception:
         anchored = 0
-    if len(cards) > 0 and anchored == 0:
+
+    total = len(cards)
+    if total > 0 and anchored == 0:
         return 0, True, "can't anchor badges on this page"
-    return min(anchored, len(cards)), False, ""
+    if total > 0 and anchored < (0.5 * total):
+        return anchored, True, f"partial anchor coverage (<50%: {anchored}/{total})"
+    return min(anchored, total), False, ""
 
 
 def extract_options(

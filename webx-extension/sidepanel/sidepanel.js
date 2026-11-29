@@ -400,14 +400,14 @@ function renderComparison(comparison) {
     openBtn.className = "text-button";
     openBtn.textContent = "Open";
     openBtn.addEventListener("click", () => {
-      if (item.tabId) send("tab:focus", { tabId: item.tabId }).catch(() => {});
+      if (item.tabId) send("tab:focus", { tabId: item.tabId }).catch(() => { });
     });
     actionTd.appendChild(openBtn);
     if (item.status === "ok") {
       tr.style.cursor = "pointer";
       tr.addEventListener("click", (e) => {
         if (e.target === openBtn) return;
-        send("comparison:select", { capture: item }).catch(() => {});
+        send("comparison:select", { capture: item }).catch(() => { });
       });
     }
     tr.appendChild(actionTd);
@@ -488,10 +488,10 @@ function renderState(raw) {
     pill.className = `state-pill state-${status}`;
     label.textContent =
       status === "running" ? "Working"
-      : status === "approval" ? "Needs your approval"
-      : status === "complete" ? "Done, verified"
-      : status === "error" ? "Stopped"
-      : "Ready";
+        : status === "approval" ? "Needs your approval"
+          : status === "complete" ? "Done, verified"
+            : status === "error" ? "Stopped"
+              : "Ready";
   }
 
   const emptyState = $("empty-state");
@@ -1131,6 +1131,11 @@ function bindEvents() {
   });
   $("cloud-sync").addEventListener("click", syncCloud);
   $("open-demo").addEventListener("click", openDemo);
+  if ($("show-overlay")) {
+    $("show-overlay").addEventListener("click", () => {
+      send("overlay:restore").catch(() => {});
+    });
+  }
   document.querySelectorAll("#compare-table th[data-sort]").forEach((th) => {
     th.addEventListener("click", () => {
       const key = th.getAttribute("data-sort");

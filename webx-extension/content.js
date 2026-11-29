@@ -1898,7 +1898,12 @@
         return { ok: false, error: "Overlay script not loaded" };
       case "overlay:toggle":
         if (window.__webxOverlay && typeof window.__webxOverlay.toggle === "function") {
-          return { ok: true, hidden: window.__webxOverlay.toggle() };
+          return { ok: true, hidden: window.__webxOverlay.toggle(), mounted: window.__webxOverlay.isMounted() };
+        }
+        return { ok: false, error: "Overlay script not loaded" };
+      case "overlay:restore":
+        if (window.__webxOverlay && typeof window.__webxOverlay.restore === "function") {
+          return { ok: true, restored: window.__webxOverlay.restore(), mounted: window.__webxOverlay.isMounted() };
         }
         return { ok: false, error: "Overlay script not loaded" };
       case "overlay:destroy":

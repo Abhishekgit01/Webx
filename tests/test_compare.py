@@ -57,9 +57,15 @@ def test_page_type_classifier_prevents_listing_as_single_product() -> None:
     <html><body>
       <div itemtype="https://schema.org/Product"><span itemprop="price">$10.00</span></div>
       <div itemtype="https://schema.org/Product"><span itemprop="price">$20.00</span></div>
+      <div itemtype="https://schema.org/Product"><span itemprop="price">$30.00</span></div>
+      <div itemtype="https://schema.org/Product"><span itemprop="price">$40.00</span></div>
       <ul class="grid">
         <li class="card"><h3>Item A</h3><span>$10.00</span></li>
         <li class="card"><h3>Item B</h3><span>$20.00</span></li>
+        <li class="card"><h3>Item C</h3><span>$30.00</span></li>
+        <li class="card"><h3>Item D</h3><span>$40.00</span></li>
+        <li class="card"><h3>Item E</h3><span>$50.00</span></li>
+        <li class="card"><h3>Item F</h3><span>$60.00</span></li>
       </ul>
     </body></html>
     """
@@ -67,7 +73,24 @@ def test_page_type_classifier_prevents_listing_as_single_product() -> None:
     out = extract_options(listing_html, "https://shop.example/list")
     assert out["page_type"] == "listing"
     assert out["tier"] == "listing"
-    assert len(out["options"]) == 2
+    assert len(out["options"]) == 6
+
+    # Product page with a 2-card "related products" footer must stay "product"
+    product_with_related = """
+    <html><head>
+      <script type="application/ld+json">
+        {"@type": "Product", "name": "Trail Jacket", "offers": {"price": "59.00", "priceCurrency": "USD"}}
+      </script>
+    </head><body>
+      <h1>Trail Jacket</h1>
+      <button>Add to cart</button>
+      <ul class="related">
+        <li class="card"><h3>Socks</h3><span>$9.00</span></li>
+        <li class="card"><h3>Cap</h3><span>$15.00</span></li>
+      </ul>
+    </body></html>
+    """
+    assert classify_page_type(product_with_related, "https://shop.example/trail-jacket") == "product"
 
 
 def test_strikethrough_skipped_and_sale_flagged() -> None:

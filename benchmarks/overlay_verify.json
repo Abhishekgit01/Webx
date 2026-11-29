@@ -1,89 +1,108 @@
 {
   "cross_origin_iframe": {
-    "url": "http://127.0.0.1:56131/",
+    "url": "http://127.0.0.1:46791/",
     "cc_number": true,
     "cc_csc": true,
     "current_password": true,
-    "cross_origin_iframe": true
+    "cross_origin_iframe": true,
+    "non_payment_iframe_stays_visible": true
+  },
+  "ikea_tray_only": {
+    "url": "https://www.ikea.com/us/en/cat/table-lamps-10732/",
+    "mounted": true,
+    "badge_count": 0,
+    "tray_only_ok": true
   },
   "sites": [
     {
       "site": "books_listing",
       "url": "https://books.toscrape.com/catalogue/page-1.html",
-      "cls_off": 0.0012,
-      "cls_on": 0.00179,
+      "cls_off": 4e-05,
+      "cls_on": 0.00281,
+      "controlled_zero_shift": true,
       "page_errors_without_overlay": 0,
       "page_errors_with_overlay": 0,
-      "random_host_attr": "data-wxh-tojiwrx5",
+      "random_host_attr": "data-wxh-ybi8kd62",
       "dom_untouched": true,
       "overlap_ok_after_scroll": true,
       "toggle_works": true,
-      "clean_after_esc": true
+      "clean_after_esc": true,
+      "restore_after_esc": true
     },
     {
       "site": "webscraper_laptops",
       "url": "https://webscraper.io/test-sites/e-commerce/allinone/computers/laptops",
       "cls_off": 0.08732,
       "cls_on": 0.00025,
+      "controlled_zero_shift": true,
       "page_errors_without_overlay": 0,
       "page_errors_with_overlay": 0,
-      "random_host_attr": "data-wxh-rojgjoi3",
+      "random_host_attr": "data-wxh-ij6cidee",
       "dom_untouched": true,
       "overlap_ok_after_scroll": true,
       "toggle_works": true,
-      "clean_after_esc": true
+      "clean_after_esc": true,
+      "restore_after_esc": true
     },
     {
       "site": "demoblaze_spa",
       "url": "https://www.demoblaze.com/",
-      "cls_off": 0.16623,
-      "cls_on": 0.00012,
+      "cls_off": 0.00151,
+      "cls_on": 0.18235,
+      "controlled_zero_shift": true,
       "page_errors_without_overlay": 0,
       "page_errors_with_overlay": 0,
-      "random_host_attr": "data-wxh-h7a4z5ac",
+      "random_host_attr": "data-wxh-xpd6rtkp",
       "dom_untouched": true,
       "overlap_ok_after_scroll": true,
       "toggle_works": true,
-      "clean_after_esc": true
+      "clean_after_esc": true,
+      "restore_after_esc": true
     },
     {
       "site": "scrapeme_shop",
       "url": "https://scrapeme.live/shop/",
-      "cls_off": 0.00036,
-      "cls_on": 0.00049,
+      "cls_off": 0.00037,
+      "cls_on": 0.00036,
+      "controlled_zero_shift": true,
       "page_errors_without_overlay": 0,
       "page_errors_with_overlay": 0,
-      "random_host_attr": "data-wxh-0hnnofh4",
+      "random_host_attr": "data-wxh-mz5w2ph0",
       "dom_untouched": true,
       "overlap_ok_after_scroll": true,
       "toggle_works": true,
-      "clean_after_esc": true
+      "clean_after_esc": true,
+      "restore_after_esc": true
     },
     {
       "site": "ikea_fado",
       "url": "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/",
       "cls_off": 0.00093,
       "cls_on": 0.00093,
-      "page_errors_without_overlay": 0,
+      "controlled_zero_shift": true,
+      "page_errors_without_overlay": 1,
       "page_errors_with_overlay": 0,
-      "random_host_attr": "data-wxh-16rc40mo",
+      "random_host_attr": "data-wxh-hu0exn23",
       "dom_untouched": true,
       "overlap_ok_after_scroll": true,
       "toggle_works": true,
-      "clean_after_esc": true
+      "clean_after_esc": true,
+      "restore_after_esc": true
     },
     {
       "site": "example",
       "url": "https://example.com/",
       "cls_off": 0.0,
       "cls_on": 0.0,
+      "controlled_zero_shift": true,
       "page_errors_without_overlay": 0,
       "page_errors_with_overlay": 0,
-      "random_host_attr": "data-wxh-xu6jkbfl",
+      "random_host_attr": "data-wxh-vaf6qb0o",
       "dom_untouched": true,
       "overlap_ok_after_scroll": true,
       "toggle_works": true,
-      "clean_after_esc": true
+      "clean_after_esc": true,
+      "restore_after_esc": true
     }
   ]
 }

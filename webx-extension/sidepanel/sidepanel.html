@@ -32,7 +32,8 @@
           <span class="state-dot" aria-hidden="true"></span>
           <span id="state-label">Ready</span>
         </span>
-        <button class="btn-icon icon-button" id="settings-button" type="button" aria-label="Open settings" title="Settings">
+        <button class="btn-icon icon-button" id="settings-button" type="button" aria-label="Open settings"
+          title="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2Z" fill="none" stroke="currentColor"
               stroke-width="1.7" />
@@ -113,7 +114,8 @@
           <h2 id="capture-title">Results</h2>
           <span class="tag" id="capture-method">No data</span>
         </div>
-        <p class="empty" id="capture-empty">No price captured yet. Run a task or capture a price from the active tab.</p>
+        <p class="empty" id="capture-empty">No price captured yet. Run a task or capture a price from the active tab.
+        </p>
         <div class="capture-body" id="capture-body" hidden>
           <p class="capture-price" id="capture-price">$0.00</p>
           <p class="capture-product" id="capture-product">—</p>
@@ -121,7 +123,10 @@
           <p class="capture-meta" id="capture-meta">—</p>
         </div>
         <div class="compare-list" id="compare-list" hidden aria-live="polite">
-          <p class="capture-meta" id="compare-reason"></p>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <p class="capture-meta" id="compare-reason"></p>
+            <button class="text-button" id="show-overlay" type="button">Show overlay</button>
+          </div>
           <div style="overflow-x:auto">
             <table id="compare-table" style="width:100%;border-collapse:collapse;font-size:11px;margin-top:6px">
               <thead>
@@ -200,13 +205,12 @@
     <footer class="command-dock">
       <form class="command-bar" id="command-form">
         <label class="sr-only" for="command-input">Command</label>
-        <input id="command-input" name="command" type="text" placeholder="Describe a browser task…"
-          autocomplete="off" spellcheck="false">
+        <input id="command-input" name="command" type="text" placeholder="Describe a browser task…" autocomplete="off"
+          spellcheck="false">
         <button class="btn-icon mic-button" id="mic-button" type="button" aria-label="Start voice command"
           aria-pressed="false" title="Voice command">
           <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor"
-              stroke-width="1.8" />
+            <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
               stroke-width="1.8" stroke-linecap="round" />
           </svg>
@@ -254,7 +258,8 @@
             <h3>Voice</h3>
             <span class="tag" id="engine-pill">Browser voice</span>
           </div>
-          <p class="field-note" id="voice-note">ElevenLabs is optional. Without a key, Webx uses browser speech APIs.</p>
+          <p class="field-note" id="voice-note">ElevenLabs is optional. Without a key, Webx uses browser speech APIs.
+          </p>
           <label class="field">
             <span>ElevenLabs API key</span>
             <input id="settings-key" type="password" autocomplete="off" spellcheck="false" placeholder="xi-…">
@@ -292,12 +297,14 @@
             <input id="settings-auto-consent" type="checkbox">
             <span>Reject consent banners automatically</span>
           </label>
-          <p class="field-note">Switch to a matching Google Forms tab and Webx injects the last captured price automatically.</p>
+          <p class="field-note">Switch to a matching Google Forms tab and Webx injects the last captured price
+            automatically.</p>
         </section>
 
         <section class="settings-section">
           <h3>Run memory (AWS)</h3>
-          <p class="field-note">Optional API Gateway endpoint for verified run summaries. Failures never block a mission.</p>
+          <p class="field-note">Optional API Gateway endpoint for verified run summaries. Failures never block a
+            mission.</p>
           <label class="field">
             <span>API Gateway endpoint</span>
             <input id="settings-cloud" type="url" autocomplete="off" spellcheck="false"

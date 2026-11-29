@@ -1777,6 +1777,12 @@ async function handleMessage(message, sender) {
       await chrome.tabs.update(payload.tabId, { active: true });
       return { ok: true };
     }
+    case "overlay:restore": {
+      const tab = await getActiveTab();
+      if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+      await ensureContentScript(tab.id);
+      return sendToTab(tab.id, "overlay:restore", null, 3000);
+    }
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {

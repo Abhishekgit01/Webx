@@ -56,6 +56,7 @@ def _start_fixture_servers():
                 f"<input id='cc' autocomplete='cc-number' placeholder='Card Number'/>"
                 f"<input id='cvc' autocomplete='cc-csc' placeholder='CVC'/>"
                 f"<iframe id='pay-frame' title='Stripe Card' src='http://127.0.0.1:{srv_b.server_address[1]}/card.html'></iframe>"
+                f"<iframe id='yt-frame' title='YouTube video player' src='http://127.0.0.1:{srv_b.server_address[1]}/yt.html'></iframe>"
                 f"</body></html>"
             ).encode("utf-8")
             self.send_response(200)
@@ -66,7 +67,10 @@ def _start_fixture_servers():
 
     class _HandlerB(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            body = b"<html><body><input id='card-in-frame' autocomplete='cc-number' placeholder='4242'/></body></html>"
+            if self.path.startswith("/yt"):
+                body = b"<html><body><input id='yt-btn' type='text' placeholder='Search video'/></body></html>"
+            else:
+                body = b"<html><body><input id='card-in-frame' autocomplete='cc-number' placeholder='4242'/></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -85,7 +89,14 @@ def test_cross_origin_iframe_fixture(browser) -> dict:
     url_a = f"http://127.0.0.1:{srv_a.server_address[1]}/"
     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
     page = ctx.new_page()
-    res = {"url": url_a, "cc_number": False, "cc_csc": False, "current_password": False, "cross_origin_iframe": False}
+    res = {
+        "url": url_a,
+        "cc_number": False,
+        "cc_csc": False,
+        "current_password": False,
+        "cross_origin_iframe": False,
+        "non_payment_iframe_stays_visible": False,
+    }
     try:
         page.goto(url_a, wait_until="domcontentloaded", timeout=8000)
         page.evaluate(OVERLAY_JS)
@@ -95,7 +106,15 @@ def test_cross_origin_iframe_fixture(browser) -> dict:
             page.wait_for_timeout(80)
             res[key] = bool(page.evaluate("() => window.__webxOverlay.isHidden()"))
 
-        # Focus inside cross-origin iframe
+        # Focus inside non-payment cross-origin iframe (YouTube) -> must NOT hide
+        page.locator("h1").click()
+        page.evaluate("() => window.__webxOverlay.render({ rankLabel: '#1 of 2', items: [{ host: 'shop', price: '$10.00', priceValue: 10 }] })")
+        page.frame_locator("#yt-frame").locator("#yt-btn").click()
+        page.wait_for_timeout(120)
+        res["non_payment_iframe_stays_visible"] = not bool(page.evaluate("() => window.__webxOverlay.isHidden()"))
+
+        # Focus inside cross-origin payment iframe (Stripe) -> MUST hide
+        page.locator("h1").click()
         page.evaluate("() => window.__webxOverlay.render({ rankLabel: '#1 of 2', items: [{ host: 'shop', price: '$10.00', priceValue: 10 }] })")
         page.frame_locator("#pay-frame").locator("#card-in-frame").click()
         page.wait_for_timeout(120)
@@ -106,6 +125,31 @@ def test_cross_origin_iframe_fixture(browser) -> dict:
         srv_b.shutdown()
         srv_a.server_close()
         srv_b.server_close()
+    return res
+
+
+def test_ikea_tray_only(browser) -> dict:
+    url = "https://www.ikea.com/us/en/cat/table-lamps-10732/"
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    res = {"url": url, "mounted": False, "badge_count": -1, "tray_only_ok": False}
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        page.wait_for_timeout(1500)
+        page.evaluate(OVERLAY_JS)
+        page.evaluate("""() => {
+          window.__webxOverlay.render({
+            rankLabel: '#1 of 1',
+            trayOnly: true,
+            anchorState: "can't anchor badges on this page",
+            items: [{ host: 'www.ikea.com', price: '$14.99', priceValue: 14.99, availability: 'InStock', confidence: 'medium' }]
+          });
+        }""")
+        res["mounted"] = bool(page.evaluate("() => window.__webxOverlay.isMounted()"))
+        res["badge_count"] = int(page.evaluate("() => window.__webxOverlay.getBadgeBoxes().length"))
+        res["tray_only_ok"] = res["mounted"] and res["badge_count"] == 0
+    finally:
+        ctx.close()
     return res
 
 
@@ -127,6 +171,7 @@ def main() -> int:
                 "url": url,
                 "cls_off": 0.0,
                 "cls_on": 0.0,
+                "controlled_zero_shift": False,
                 "page_errors_without_overlay": 0,
                 "page_errors_with_overlay": 0,
                 "random_host_attr": "",
@@ -134,6 +179,7 @@ def main() -> int:
                 "overlap_ok_after_scroll": False,
                 "toggle_works": False,
                 "clean_after_esc": False,
+                "restore_after_esc": False,
             }
 
             # Load 1: Overlay DISABLED (clean baseline for CLS + page errors)
@@ -160,11 +206,19 @@ def main() -> int:
                 p2.goto(url, wait_until="domcontentloaded", timeout=15000)
                 p2.wait_for_timeout(1500)
                 p2.evaluate(OVERLAY_JS)
-                host_attr = p2.evaluate("""() => {
+                host_and_shift = p2.evaluate("""() => {
                   const isVisInView = (el) => {
                     const r = el.getBoundingClientRect();
                     return r.width > 20 && r.height > 10 && r.bottom > 80 && r.top < window.innerHeight - 40;
                   };
+                  const sampleEls = Array.from(document.querySelectorAll('h1, h2, p, a, article.product_pod, .card, div')).filter(isVisInView).slice(0, 5);
+                  const beforeRects = sampleEls.map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { left: r.left, top: r.top, width: r.width, height: r.height };
+                  });
+                  const beforeScrollW = document.documentElement.scrollWidth;
+                  const beforeScrollH = document.documentElement.scrollHeight;
+
                   let targets = Array.from(document.querySelectorAll('article.product_pod, .card, .thumbnail, li.product, h1, p')).filter(isVisInView).slice(0, 3);
                   if (!targets.length && document.body) targets = [document.body];
                   window.__webxOverlay.render({
@@ -181,8 +235,25 @@ def main() -> int:
                     })),
                     items: [{ host: 'site-a', price: '$29.99', priceValue: 29.99, availability: 'InStock', confidence: 'high' }]
                   });
-                  return window.__webxOverlay.getHostAttr();
+
+                  const afterScrollW = document.documentElement.scrollWidth;
+                  const afterScrollH = document.documentElement.scrollHeight;
+                  const afterRects = sampleEls.map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { left: r.left, top: r.top, width: r.width, height: r.height };
+                  });
+                  let zeroShift = (beforeScrollW === afterScrollW) && (beforeScrollH === afterScrollH);
+                  for (let i = 0; i < beforeRects.length; i++) {
+                    const b = beforeRects[i], a = afterRects[i];
+                    if (Math.abs(b.left - a.left) > 0.01 || Math.abs(b.top - a.top) > 0.01 ||
+                        Math.abs(b.width - a.width) > 0.01 || Math.abs(b.height - a.height) > 0.01) {
+                      zeroShift = false;
+                    }
+                  }
+                  return { hostAttr: window.__webxOverlay.getHostAttr(), zeroShift };
                 }""")
+                host_attr = host_and_shift["hostAttr"]
+                entry["controlled_zero_shift"] = bool(host_and_shift["zeroShift"])
                 entry["random_host_attr"] = host_attr
                 entry["dom_untouched"] = bool(p2.evaluate("""(attr) => {
                   const tagged = document.querySelectorAll('[data-webx-a11y-healed], [data-webx-price-highlight]');
@@ -226,16 +297,22 @@ def main() -> int:
                 entry["clean_after_esc"] = bool(
                     p2.evaluate("(attr) => document.querySelectorAll(`[${attr}]`).length === 0 && !window.__webxOverlay.isMounted()", host_attr)
                 )
+                p2.evaluate("() => window.__webxOverlay.toggle()")
+                p2.wait_for_timeout(80)
+                entry["restore_after_esc"] = bool(p2.evaluate("() => window.__webxOverlay.isMounted()"))
             finally:
                 entry["page_errors_with_overlay"] = len(errs2)
                 ctx2.close()
             report.append(entry)
             print(json.dumps(entry))
 
+        ikea_tray_res = test_ikea_tray_only(browser)
+        print("IKEA_TRAY_ONLY:", json.dumps(ikea_tray_res))
+
         browser.close()
 
     (ROOT / "benchmarks" / "overlay_verify.json").write_text(
-        json.dumps({"cross_origin_iframe": iframe_res, "sites": report}, indent=2) + "\n", encoding="utf-8"
+        json.dumps({"cross_origin_iframe": iframe_res, "ikea_tray_only": ikea_tray_res, "sites": report}, indent=2) + "\n", encoding="utf-8"
     )
     return 0
 
