@@ -1,17 +1,17 @@
 {
-  "run_at": "2026-11-28T19:26:16+00:00",
+  "run_at": "2026-11-29T05:57:55+00:00",
   "total_sites": 20,
   "loaded_ok": 19,
   "product_pass": 7,
   "product_total": 8,
-  "consent_detected": 1,
-  "consent_rejected": 1,
+  "consent_detected": 0,
+  "consent_rejected": 0,
   "consent_total": 7,
   "control_pass": 5,
   "control_total": 5,
   "failures": {
     "blocked by robots.txt": 1,
-    "no banner": 5
+    "no banner": 6
   },
   "results": [
     {
@@ -38,7 +38,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 6.24,
+      "duration_s": 8.06,
       "failure_category": null,
       "error": null
     },
@@ -51,12 +51,12 @@
       "loaded_ok": true,
       "http_status": 200,
       "consent": {
-        "found": true,
-        "rejected": true,
-        "tier": "local-hide",
+        "found": false,
+        "rejected": false,
+        "tier": "none",
         "cmp": null,
-        "method": "dom-intervention",
-        "verified": true
+        "method": "none",
+        "verified": false
       },
       "price": {
         "name": "Featured product",
@@ -66,7 +66,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 5.74,
+      "duration_s": 8.02,
       "failure_category": null,
       "error": null
     },
@@ -94,7 +94,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 4.73,
+      "duration_s": 7.21,
       "failure_category": null,
       "error": null
     },
@@ -122,7 +122,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 4.59,
+      "duration_s": 7.14,
       "failure_category": null,
       "error": null
     },
@@ -150,7 +150,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 4.58,
+      "duration_s": 6.18,
       "failure_category": null,
       "error": null
     },
@@ -200,7 +200,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 7.55,
+      "duration_s": 7.4,
       "failure_category": null,
       "error": null
     },
@@ -231,7 +231,7 @@
         "termly.io": 1,
         "www.googletagmanager.com": 1
       },
-      "duration_s": 3.09,
+      "duration_s": 4.47,
       "failure_category": null,
       "error": null
     },
@@ -257,7 +257,7 @@
         "Magnite": 1,
         "cdn.amplitude.com": 1
       },
-      "duration_s": 2.94,
+      "duration_s": 3.48,
       "failure_category": "no banner",
       "error": null
     },
@@ -270,18 +270,18 @@
       "loaded_ok": true,
       "http_status": 200,
       "consent": {
-        "found": true,
-        "rejected": true,
-        "tier": "generic-scoring",
+        "found": false,
+        "rejected": false,
+        "tier": "none",
         "cmp": null,
-        "method": "dom:#onetrust-reject-all-handler",
-        "verified": true
+        "method": "none",
+        "verified": false
       },
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 5.17,
-      "failure_category": null,
+      "duration_s": 6.6,
+      "failure_category": "no banner",
       "error": null
     },
     {
@@ -303,7 +303,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.43,
+      "duration_s": 3.6,
       "failure_category": "no banner",
       "error": null
     },
@@ -326,7 +326,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.38,
+      "duration_s": 8.66,
       "failure_category": null,
       "error": null
     },
@@ -351,7 +351,7 @@
       "tracker_owners": {
         "Akamai": 1
       },
-      "duration_s": 3.53,
+      "duration_s": 6.39,
       "failure_category": "no banner",
       "error": null
     },
@@ -376,7 +376,7 @@
       "tracker_owners": {
         "Chartbeat": 1
       },
-      "duration_s": 3.32,
+      "duration_s": 4.06,
       "failure_category": "no banner",
       "error": null
     },
@@ -405,7 +405,7 @@
         "DoubleVerify": 1,
         "securepubads.g.doubleclick.net": 1
       },
-      "duration_s": 3.64,
+      "duration_s": 7.86,
       "failure_category": "no banner",
       "error": null
     },
@@ -428,7 +428,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 2.82,
+      "duration_s": 3.06,
       "failure_category": null,
       "error": null
     },
@@ -451,7 +451,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.23,
+      "duration_s": 5.6,
       "failure_category": null,
       "error": null
     },
@@ -474,7 +474,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.09,
+      "duration_s": 3.38,
       "failure_category": null,
       "error": null
     },
@@ -497,7 +497,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.03,
+      "duration_s": 7.15,
       "failure_category": null,
       "error": null
     },
@@ -520,7 +520,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.11,
+      "duration_s": 7.24,
       "failure_category": null,
       "error": null
     }

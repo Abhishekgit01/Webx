@@ -29,3 +29,17 @@ Webx bundles and converts the following third-party rule sets. Commit SHAs are p
 ## 3. Optional Local TTS (`piper_local` / `espeak-ng`)
 - **Source:** https://github.com/rhasspy/piper (optional CLI fallback in `webx/providers/tts_adapters.py`)
 - **License Note:** Piper bundles/invokes **`espeak-ng`** (`GPL-3.0`). Piper is **not** bundled in this repository and is invoked only as an optional external CLI if installed by the user. `kokoro-onnx` (Apache-2.0 / MIT weights) is the preferred local CPU TTS default.
+
+---
+
+## 4. Tier E Extraction & Parsing Libraries
+| Library | Version | License | What It Does and Why |
+| :--- | :---: | :---: | :--- |
+| `selectolax` | `1.0.2` | **MIT** | Fast C-backed (Modest/Lexbor) HTML parser for `extract_product_with_selectolax()` and fallback main-content extraction without full DOM overhead. |
+| `price-parser` | `0.5.1` | **BSD-3-Clause** | Normalizes messy multi-currency strings (`£51.77`, `$1,249.50`, `USD 29.99`) into clean numeric values and currency symbols inside `webx/extraction.py`. |
+| `trafilatura` | `2.4.0` | **Apache-2.0** | Extracts clean main-article markdown for Task Mode (`extract_main_content()`), stripping nav/footer boilerplate. |
+
+### Honest Limitations (Tier E)
+- **No stealth / anti-bot:** Scrapling's `StealthyFetcher` and Crawl4AI stealth modes are intentionally excluded. Sites returning `403`/CAPTCHA or disallowing via `robots.txt` are reported as blocked.
+- **WCXB benchmark:** Not cloned locally in this 24-hour sprint; content extraction was verified on local article/HTML fixtures and live-site benchmarks (`benchmarks/results.md`).
+- **Accessibility healer:** Infers `aria-label` from `title`, `placeholder`, `name`, `<svg><title>`, `img[alt]`, and adjacent text; icon-only buttons with zero metadata remain unlabeled.
