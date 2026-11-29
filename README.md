@@ -238,6 +238,26 @@ The included flow is a guarded runbook tuned to the local storefront and form. I
 not attempt arbitrary purchases, authentication, or CAPTCHA solving. The optional
 vision model can click unfamiliar controls, but it is not part of the critical path.
 
+## Switch to ElevenLabs / AWS
+
+Webx is **local-only by default** (`providers.yaml` sets `policy.local_only: true`, `policy.allow_cloud: false`). No page content, audio, or run records leave your machine unless you opt in.
+
+### 1. Switch TTS to ElevenLabs
+- In `providers.yaml`:
+  - Set `policy.local_only: false` and `policy.allow_cloud: true` (or export `WEBX_ALLOW_CLOUD=true`).
+  - Under `tts.chain`, set `elevenlabs.enabled: true`.
+- Set `ELEVENLABS_API_KEY` in `.env` (or paste it in the extension's **Settings → Voice**).
+- **What leaves the machine:** Only the short spoken-receipt or summary text string sent to `https://api.elevenlabs.io/v1/text-to-speech/...`.
+
+### 2. Switch Store / LLM to AWS (SAM + Bedrock)
+- In `providers.yaml`:
+  - Set `policy.local_only: false` and `policy.allow_cloud: true`.
+  - Under `store.chain`, set `aws_sam.enabled: true` and set `WEBX_CLOUD_URL` in `.env` (or extension **Settings → Run memory**).
+  - Under `llm.chain` (optional), set `bedrock.enabled: true` and configure `AWS_PROFILE` / IAM credentials (no keys in the repo).
+- **What leaves the machine:**
+  - `aws_sam`: Compact run summary JSON (`runId`, `task`, `price`, `product`, `trackersBlocked`, `tabs`, `status`) via `POST /runs`.
+  - `bedrock`: Compact interactive element snapshots (`ref`, `role`, `name`) **only** when rule tiers fail, and **never** when `sensitive=True` unless `user_approved_cloud=True` for that run.
+
 ## MCP server
 
 Webx exposes its privacy-first browser skills over stdio using the official Python MCP SDK (`webx/mcp_server.py`):

@@ -23,3 +23,9 @@ Webx bundles and converts the following third-party rule sets. Commit SHAs are p
   - **ShareAlike (`SA`):** Adaptations or derivative blocklists generated from this data must be distributed under `CC BY-NC-SA 4.0`.
 - **Files:** `webx-extension/rules/trackers.json`, `webx-extension/rules/tracker_entities.json`
 - **Usage:** Converted into Chrome MV3 `declarativeNetRequest` static block rules (filtered to `default == "block"`, ordered by prevalence, capped within Chrome's static-rule limits) and domain-to-owner entity mapping for both the extension and Python Playwright route blocking (`webx/browser.py`).
+
+---
+
+## 3. Optional Local TTS (`piper_local` / `espeak-ng`)
+- **Source:** https://github.com/rhasspy/piper (optional CLI fallback in `webx/providers/tts_adapters.py`)
+- **License Note:** Piper bundles/invokes **`espeak-ng`** (`GPL-3.0`). Piper is **not** bundled in this repository and is invoked only as an optional external CLI if installed by the user. `kokoro-onnx` (Apache-2.0 / MIT weights) is the preferred local CPU TTS default.
