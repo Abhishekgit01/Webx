@@ -1713,9 +1713,10 @@
       const name = clampText(
         el.getAttribute("aria-label") ||
         el.innerText ||
-        el.value ||
         el.getAttribute("placeholder") ||
+        el.getAttribute("name") ||
         el.getAttribute("title") ||
+        el.value ||
         "",
         100
       );
@@ -1727,7 +1728,8 @@
       const ref = `e${++idx}`;
       el.setAttribute("data-webx-ref", ref);
       if (!name && role !== "main" && role !== "navigation") continue;
-      out.push({ ref, role, name, state: states.join(",") });
+      const value = typeof el.value === "string" ? el.value.slice(0, 120) : "";
+      out.push({ ref, role, name, state: states.join(","), value });
     }
     return out;
   }
@@ -1878,12 +1880,79 @@
     return best;
   }
 
+  function performAccessibilityAction(payload) {
+    const action = String((payload && payload.action) || "").toLowerCase();
+    const ref = String((payload && payload.ref) || "");
+    const targetRole = String((payload && payload.targetRole) || "").toLowerCase();
+    const targetName = String((payload && payload.targetName) || "").toLowerCase();
+    const value = payload && payload.value !== undefined && payload.value !== null ? String(payload.value) : "";
+
+    const beforeSnap = getAccessibilitySnapshot(50);
+    const urlBefore = location.href;
+
+    let el = ref ? document.querySelector(`[data-webx-ref="${CSS.escape(ref)}"]`) : null;
+    let healed = false;
+    if (!el || !isVisible(el)) {
+      // E3 similarity fallback by role + accessible name
+      let bestScore = 0;
+      for (const cand of document.querySelectorAll("button, a[href], input, select, textarea, [role='button'], [role='textbox'], [role='combobox']")) {
+        if (!isVisible(cand)) continue;
+        const cTag = cand.tagName.toLowerCase();
+        const cRole = (cand.getAttribute("role") || (cTag === "a" ? "link" : cTag)).toLowerCase();
+        const cName = (
+          cand.getAttribute("aria-label") ||
+          cand.innerText ||
+          cand.getAttribute("placeholder") ||
+          cand.getAttribute("name") ||
+          cand.value ||
+          ""
+        ).replace(/\s+/g, " ").trim().toLowerCase();
+        let score = 0;
+        if (targetRole && cRole === targetRole) score += 0.35;
+        if (targetName && cName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName))) score += 0.65;
+        if (score > bestScore) {
+          bestScore = score;
+          el = cand;
+        }
+      }
+      if (bestScore >= 0.45 && el) healed = true;
+      else el = null;
+    }
+
+    if (!el) {
+      return { ok: false, verified: false, error: `Target not found (${targetRole} '${targetName}')` };
+    }
+
+    let observedValue = "";
+    if (action === "fill" || action === "select") {
+      el.focus();
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      observedValue = String(el.value || "");
+    } else if (action === "click") {
+      el.click();
+    }
+
+    const afterSnap = getAccessibilitySnapshot(50);
+    const urlChanged = location.href !== urlBefore;
+    let verified = true;
+    if (action === "fill" || action === "select") {
+      verified = observedValue === value;
+    } else if (action === "click") {
+      verified = urlChanged || JSON.stringify(beforeSnap) !== JSON.stringify(afterSnap) || Boolean(document.querySelector("dialog[open], [role='dialog']"));
+    }
+    return { ok: true, verified, healed, observedValue, urlChanged, snapshot: afterSnap };
+  }
+
   async function handleMessage(type, payload) {
     switch (type) {
       case "ping":
         return { ok: true, pong: true, url: location.href, top: TOP };
       case "a11y:snapshot":
         return { ok: true, snapshot: getAccessibilitySnapshot((payload && payload.limit) || 50) };
+      case "a11y:act":
+        return performAccessibilityAction(payload || {});
       case "a11y:heal":
         return healAccessibility();
       case "a11y:revert":

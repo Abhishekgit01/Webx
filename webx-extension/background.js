@@ -1,7 +1,7 @@
 /* Webx service worker: orchestration, cross-tab state, and run memory. */
 "use strict";
 
-importScripts("providers.js");
+importScripts("providers.js", "policy.js", "receipt.js");
 
 const SETTINGS_KEY = "webxSettings";
 const STATE_KEY = "webxState";
@@ -1734,7 +1734,8 @@ async function handleContentEvent(event, sender) {
 async function handleMessage(message, sender) {
   const type = message.type;
   const payload = message.payload || {};
-  const fromContentScript = Boolean(sender.tab);
+  const isExtensionSidePanel = Boolean(sender && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel/")));
+  const fromContentScript = Boolean(sender.tab) && !isExtensionSidePanel;
 
   if (fromContentScript && type !== "content:event") {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1783,6 +1784,14 @@ async function handleMessage(message, sender) {
       await ensureContentScript(tab.id);
       return sendToTab(tab.id, "overlay:restore", null, 3000);
     }
+    case "loop:plan":
+      return planLoopGoal(payload || {});
+    case "loop:run":
+      return runLoopPlan(payload || {});
+    case "loop:resume":
+      return resumeLoopPlan(payload || {});
+    case "loop:exportReceipt":
+      return { ok: Boolean(loopState.lastReceipt), receipt: loopState.lastReceipt };
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -1828,6 +1837,359 @@ if (chrome.commands && chrome.commands.onCommand) {
       // Page may not accept content scripts.
     }
   });
+}
+
+const loopState = {
+  plan: null,
+  cursor: 0,
+  receiptBuilder: null,
+  lastReceipt: null,
+  pendingApproval: null,
+  taintedBest: [],
+  bestValue: null,
+};
+
+async function planLoopGoal(payload = {}) {
+  const goal = String(payload.goal || "").trim();
+  let tab = await getActiveTab();
+  const allTabs = await chrome.tabs.query({});
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    const httpTabs = allTabs.filter((t) => t.id && isHttpUrl(t.url));
+    tab = httpTabs.length ? httpTabs[httpTabs.length - 1] : null;
+  }
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    return { ok: false, error: "Open an http(s) page before planning." };
+  }
+  await ensureContentScript(tab.id);
+  const snapRes = await sendToTab(tab.id, "a11y:snapshot", { limit: 50 }, 5000);
+  const snapshot = (snapRes && snapRes.snapshot) || [];
+  const goalOrigins = new Set();
+  const activeOrigin = WebxPolicy.originOf(tab.url);
+  if (activeOrigin) goalOrigins.add(activeOrigin);
+  for (const t of allTabs) {
+    const o = WebxPolicy.originOf(t.url || "");
+    if (o) goalOrigins.add(o);
+  }
+  const urlMatches = goal.match(/https?:\/\/[^\s'\"<>]+/gi) || [];
+  for (const u of urlMatches) {
+    const o = WebxPolicy.originOf(u);
+    if (o) goalOrigins.add(o);
+  }
+
+  const lower = goal.toLowerCase();
+  const steps = [];
+  let plannerSource = "template";
+  const providerCalls = [];
+
+  if (lower.includes("compare") && /(fill|form|order|inquiry|checkout)/.test(lower)) {
+    plannerSource = "template:compare_and_fill";
+    steps.push({
+      id: "s1",
+      action: "extract_compare",
+      description: "Compare open product tabs and pick best-value option",
+      target_role: "",
+      target_name: "",
+      ref: "",
+      value: "",
+      target_origin: activeOrigin,
+      enabled: true,
+      status: "pending",
+    });
+    const inputs = snapshot.filter((it) => ["textbox", "searchbox", "input", "textarea", "combobox"].includes(String(it.role || "").toLowerCase()));
+    inputs.slice(0, 5).forEach((inp, idx) => {
+      const nLow = String(inp.name || "").toLowerCase();
+      if (/password|card|cvv|cvc|ssn/.test(nLow)) return;
+      let val = "{{best_value.title}}";
+      if (nLow.includes("price")) val = "{{best_value.price}}";
+      else if (nLow.includes("email")) val = "buyer@example.com";
+      else if (nLow.includes("name") && !nLow.includes("product")) val = "Webx Buyer";
+      else if (/note|message|comment/.test(nLow)) val = "Best-value option: {{best_value.title}} ({{best_value.price}})";
+      steps.push({
+        id: `s${idx + 2}`,
+        action: inp.role === "combobox" ? "select" : "fill",
+        description: `Pre-fill '${inp.name || inp.ref}' with best-value details`,
+        target_role: inp.role,
+        target_name: inp.name || "",
+        ref: inp.ref || "",
+        value: val,
+        target_origin: activeOrigin,
+        enabled: true,
+        status: "pending",
+      });
+    });
+    const submitBtn = snapshot.find((it) => ["button", "submit"].includes(String(it.role || "").toLowerCase()) && /(submit|place order|checkout|pay|send|purchase)/.test(String(it.name || "").toLowerCase()));
+    if (submitBtn) {
+      steps.push({
+        id: `s${steps.length + 1}`,
+        action: "click",
+        description: `Submit via '${submitBtn.name}' (requires approval)`,
+        target_role: submitBtn.role,
+        target_name: submitBtn.name || "",
+        ref: submitBtn.ref || "",
+        value: "",
+        target_origin: activeOrigin,
+        enabled: true,
+        status: "pending",
+      });
+    }
+  } else if (/(banner|cookie|consent|audit)/.test(lower)) {
+    plannerSource = "template:clear_banners_audit";
+    steps.push({
+      id: "s1",
+      action: "heal_a11y",
+      description: "Run accessibility audit and banner cleanup",
+      target_role: "",
+      target_name: "",
+      ref: "",
+      value: "",
+      target_origin: activeOrigin,
+      enabled: true,
+      status: "pending",
+    });
+  } else {
+    // Local LLM fallback via ProviderRouter (compact accessibility snapshot only)
+    const settings = await getSettings();
+    const router = new WebxProviders.ProviderRouter({ settings, emit });
+    const gate = new WebxPolicy.PolicyGate();
+    const compact = snapshot
+      .filter((it) => !gate.detectPromptInjection(it.name || ""))
+      .slice(0, 35)
+      .map((it) => `- [${it.ref}] (${it.role}) ${String(it.name || "").slice(0, 80)}`)
+      .join("\n");
+    const schema = {
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          maxItems: 6,
+          items: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: ["extract_compare", "click", "fill", "select", "heal_a11y", "wait_for_user"] },
+              ref: { type: "string" },
+              target_role: { type: "string" },
+              target_name: { type: "string" },
+              value: { type: "string" },
+              description: { type: "string" },
+            },
+            required: ["action", "description"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["steps"],
+      additionalProperties: false,
+    };
+    const parsed = await router.generateStructured(
+      [{ role: "user", content: `Plan browser steps from goal & elements only.\nGoal: ${goal}\nElements:\n${compact}` }],
+      schema,
+      { maxTokens: 220, timeoutMs: 12000 }
+    );
+    providerCalls.push(...router.receipts.slice(-1));
+    if (parsed && Array.isArray(parsed.steps) && parsed.steps.length) {
+      plannerSource = "llm";
+      parsed.steps.forEach((s, i) => {
+        steps.push({
+          id: `s${i + 1}`,
+          action: s.action || "wait_for_user",
+          description: s.description || "",
+          target_role: s.target_role || "",
+          target_name: s.target_name || "",
+          ref: s.ref || "",
+          value: s.value || "",
+          target_origin: activeOrigin,
+          enabled: true,
+          status: "pending",
+        });
+      });
+    } else {
+      steps.push({
+        id: "s1",
+        action: "wait_for_user",
+        description: "No automated step matched; waiting for user guidance",
+        target_role: "",
+        target_name: "",
+        ref: "",
+        value: "",
+        target_origin: activeOrigin,
+        enabled: true,
+        status: "pending",
+      });
+    }
+  }
+
+  loopState.plan = {
+    goal,
+    tabId: tab.id,
+    initial_goal_origins: Array.from(goalOrigins),
+    planner_source: plannerSource,
+    provider_calls: providerCalls,
+    steps,
+  };
+  loopState.cursor = 0;
+  loopState.receiptBuilder = new WebxReceipt.ReceiptBuilder(goal);
+  loopState.pendingApproval = null;
+  loopState.taintedBest = [];
+  loopState.bestValue = null;
+  return { ok: true, plan: loopState.plan };
+}
+
+async function runLoopPlan(payload = {}) {
+  if (!loopState.plan) return { ok: false, error: "No plan generated yet." };
+  if (Array.isArray(payload.steps)) {
+    const enabledMap = new Map(payload.steps.map((s) => [s.id, Boolean(s.enabled)]));
+    for (const s of loopState.plan.steps) {
+      if (enabledMap.has(s.id)) s.enabled = enabledMap.get(s.id);
+    }
+  }
+  return executeLoopFromCursor(payload.approvedStepId || null);
+}
+
+async function resumeLoopPlan(payload = {}) {
+  if (!loopState.plan || !loopState.pendingApproval) {
+    return { ok: false, error: "No paused step waiting for approval." };
+  }
+  const step = loopState.plan.steps[loopState.cursor];
+  if (!payload.approved) {
+    step.status = "skipped";
+    step.error = "Denied by user";
+    await loopState.receiptBuilder.addEvent({
+      action: step.action,
+      targetRole: step.target_role,
+      targetName: step.target_name,
+      verification: "denied_by_user",
+      policyDecision: "user_denied",
+    });
+    loopState.pendingApproval = null;
+    loopState.cursor += 1;
+    return executeLoopFromCursor(null);
+  }
+  const approvedId = loopState.pendingApproval.step_id;
+  loopState.pendingApproval = null;
+  return executeLoopFromCursor(approvedId);
+}
+
+async function executeLoopFromCursor(approvedStepId = null) {
+  const plan = loopState.plan;
+  const gate = new WebxPolicy.PolicyGate();
+  const tabId = plan.tabId;
+
+  while (loopState.cursor < plan.steps.length) {
+    const step = plan.steps[loopState.cursor];
+    if (!step.enabled) {
+      step.status = "skipped";
+      loopState.cursor += 1;
+      continue;
+    }
+
+    const best = loopState.bestValue || {};
+    const resolvedVal = String(step.value || "")
+      .replace(/\{\{best_value\.title\}\}/g, String(best.title || "Selected Option"))
+      .replace(/\{\{best_value\.price\}\}/g, String(best.price || ""));
+
+    const isPreApproved = approvedStepId === step.id;
+    const decision = isPreApproved
+      ? { decision: "allow", reason: "Explicitly approved by user.", target_origin: step.target_origin, fields: [step.target_name].filter(Boolean) }
+      : gate.evaluate({
+          action: step.action,
+          targetOrigin: step.target_origin,
+          initialGoalOrigins: plan.initial_goal_origins,
+          targetRole: step.target_role,
+          targetName: step.target_name,
+          taintedInputs: ["fill", "select"].includes(step.action) ? loopState.taintedBest : [],
+          payloadText: resolvedVal,
+          fields: step.target_name ? [step.target_name] : [],
+        });
+
+    if (decision.decision === "block") {
+      step.status = "blocked";
+      step.error = decision.reason;
+      await loopState.receiptBuilder.addEvent({
+        action: step.action,
+        targetRole: step.target_role,
+        targetName: step.target_name,
+        verification: "blocked",
+        policyDecision: "block",
+        providerCalls: loopState.cursor === 0 ? plan.provider_calls : [],
+        details: { reason: decision.reason, matched_rule: decision.matched_rule },
+      });
+      loopState.cursor += 1;
+      continue;
+    }
+
+    if (decision.decision === "needs_approval") {
+      step.status = "needs_approval";
+      loopState.pendingApproval = {
+        step_id: step.id,
+        action: step.action,
+        target_origin: decision.target_origin,
+        fields: decision.fields,
+        reason: decision.reason,
+      };
+      await loopState.receiptBuilder.addEvent({
+        action: step.action,
+        targetRole: step.target_role,
+        targetName: step.target_name,
+        verification: "paused",
+        policyDecision: "needs_approval",
+        details: loopState.pendingApproval,
+      });
+      return { ok: true, status: "needs_approval", pendingApproval: loopState.pendingApproval, plan };
+    }
+
+    let verified = true;
+    let detail = "verified";
+    let healed = false;
+
+    if (step.action === "extract_compare") {
+      const cmp = await comparePrices();
+      const comparison = (cmp && cmp.comparison) || {};
+      const items = comparison.items || [];
+      const bestItem = (cmp && cmp.capture) || comparison.best || items[0] || {};
+      loopState.bestValue = bestItem;
+      if (bestItem && (bestItem.title || bestItem.price)) {
+        loopState.taintedBest = [
+          WebxPolicy.taintValue(bestItem.title || "", bestItem.url || step.target_origin, bestItem.method || "extract_compare"),
+          WebxPolicy.taintValue(bestItem.price || "", bestItem.url || step.target_origin, bestItem.method || "extract_compare"),
+        ];
+      }
+      detail = bestItem.price ? `best=${bestItem.price}` : "compared";
+    } else if (step.action === "heal_a11y") {
+      await ensureContentScript(tabId);
+      await sendToTab(tabId, "a11y:heal", null, 8000);
+    } else if (step.action === "wait_for_user") {
+      detail = "ready for user";
+    } else {
+      await ensureContentScript(tabId);
+      const actRes = await sendToTab(tabId, "a11y:act", {
+        action: step.action,
+        ref: step.ref,
+        targetRole: step.target_role,
+        targetName: step.target_name,
+        value: resolvedVal,
+      }, 5000);
+      verified = Boolean(actRes && actRes.verified);
+      healed = Boolean(actRes && actRes.healed);
+      detail = verified ? "read-back verified" : (actRes && actRes.error) || "read-back failed";
+    }
+
+    step.status = verified ? "verified" : "failed";
+    step.verification = detail;
+    await loopState.receiptBuilder.addEvent({
+      action: step.action,
+      targetRole: step.target_role,
+      targetName: step.target_name,
+      verification: step.status,
+      policyDecision: isPreApproved ? "user_approved" : "allow",
+      providerCalls: loopState.cursor === 0 ? plan.provider_calls : [],
+      details: { detail, healed },
+    });
+    loopState.cursor += 1;
+  }
+
+  const receipt = await loopState.receiptBuilder.finalize();
+  loopState.lastReceipt = receipt;
+  return { ok: true, status: "completed", receipt, plan };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

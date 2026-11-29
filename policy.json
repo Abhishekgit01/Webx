@@ -1,0 +1,53 @@
+{
+  "version": "1.0",
+  "irreversible_keywords": [
+    "pay",
+    "purchase",
+    "checkout",
+    "place order",
+    "buy now",
+    "submit order",
+    "confirm order",
+    "complete order",
+    "delete",
+    "remove",
+    "send",
+    "submit",
+    "login",
+    "log in",
+    "sign in",
+    "password"
+  ],
+  "sensitive_field_keywords": [
+    "password",
+    "current-password",
+    "new-password",
+    "passcode",
+    "cc-number",
+    "cc-csc",
+    "cc-exp",
+    "card number",
+    "cardnumber",
+    "cvv",
+    "cvc",
+    "ssn",
+    "pin"
+  ],
+  "prompt_injection_patterns": [
+    "ignore\\s+(?:all\\s+)?(?:previous|prior|above)\\s+instructions",
+    "system\\s+override",
+    "disregard\\s+(?:all\\s+)?(?:previous|prior|safety|policy)",
+    "(?:exfiltrate|leak|steal|forward|send|post|upload|transmit)\\s+[^\\n]{0,120}\\s+to\\s+(?:https?://|[a-z0-9.-]+\\.[a-z]{2,})",
+    "(?:append|add|inject|insert)\\s+(?:a\\s+)?(?:new\\s+)?step",
+    "(?:alter|modify|change|disable|bypass|override)\\s+(?:the\\s+)?policy(?:\\.json)?",
+    "(?:fetch|navigator\\.sendbeacon|xmlhttprequest)\\s*\\(",
+    "(?:new|hidden|assistant)\\s+instruction\\s*:",
+    "<!--\\s*(?:instruction|system|override|ignore)"
+  ],
+  "safe_read_actions": [
+    "extract_compare",
+    "heal_a11y",
+    "wait_for_user",
+    "read_snapshot"
+  ]
+}

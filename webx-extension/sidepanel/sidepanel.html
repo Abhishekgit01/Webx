@@ -74,6 +74,18 @@
         </div>
       </section>
 
+      <section class="card" id="plan-card" hidden aria-labelledby="plan-title">
+        <div class="card-head">
+          <h2 id="plan-title">Execution Plan</h2>
+          <span class="tag" id="plan-source">template</span>
+        </div>
+        <ol class="timeline" id="plan-steps"></ol>
+        <div class="approval-actions" style="margin-top:10px;display:flex;gap:8px;">
+          <button class="btn-primary" id="approve-run-btn" type="button">Approve &amp; Run</button>
+          <button class="btn-secondary" id="export-receipt-btn" type="button" hidden>Export receipt.json</button>
+        </div>
+      </section>
+
       <section class="card runbook" aria-labelledby="runbook-title">
         <div class="card-head">
           <h2 id="runbook-title">Task &amp; plan</h2>
@@ -216,6 +228,7 @@
           </svg>
           <span class="mic-stop" aria-hidden="true"></span>
         </button>
+        <button class="btn-secondary" id="plan-btn" type="button" title="Generate plan for approval">Plan</button>
         <button class="btn-primary send-button" type="submit" aria-label="Run command" title="Run command">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -334,6 +347,8 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="../providers.js"></script>
+  <script src="../policy.js"></script>
+  <script src="../receipt.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 

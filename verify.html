@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Webx Receipt Offline Verifier</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+    body { max-width: 820px; margin: 32px auto; padding: 0 16px; line-height: 1.5; }
+    .dropzone {
+      border: 2px dashed #64748b; border-radius: 14px; padding: 24px;
+      text-align: center; margin-bottom: 16px; cursor: pointer;
+    }
+    textarea {
+      width: 100%; min-height: 180px; font-family: ui-monospace, monospace;
+      font-size: 12px; padding: 10px; border-radius: 10px; box-sizing: border-box;
+    }
+    .row { display: flex; gap: 10px; align-items: center; margin: 12px 0; }
+    button {
+      min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid #475569;
+      background: #2563eb; color: #fff; font-weight: 600; cursor: pointer;
+    }
+    .status {
+      padding: 12px 16px; border-radius: 12px; font-weight: 700; margin-top: 14px;
+      border: 1px solid transparent;
+    }
+    .status.ok { background: rgba(22, 163, 74, 0.14); border-color: #16a34a; color: #15803d; }
+    .status.err { background: rgba(220, 38, 38, 0.14); border-color: #dc2626; color: #b91c1c; }
+    @media (prefers-color-scheme: dark) {
+      .status.ok { color: #86efac; }
+      .status.err { color: #fca5a5; }
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(128,128,128,0.25); }
+  </style>
+</head>
+<body>
+  <h1>Webx Offline Receipt Verifier</h1>
+  <p>Zero-server SHA-256 hash-chain + Ed25519 signature verifier. Drop or paste <code>receipt.json</code> below.</p>
+
+  <div id="dropzone" class="dropzone" tabindex="0">
+    Drop <code>receipt.json</code> here or <input id="file-input" type="file" accept=".json,application/json" />
+  </div>
+
+  <textarea id="receipt-json" placeholder="Paste receipt.json contents here..."></textarea>
+  <div class="row">
+    <button id="verify-btn" type="button">Verify Receipt</button>
+  </div>
+
+  <div id="result" class="status" role="status" aria-live="polite" hidden></div>
+  <table id="events-table" hidden>
+    <thead>
+      <tr><th>#</th><th>Action</th><th>Target</th><th>Policy</th><th>Verification</th><th>Hash Prefix</th></tr>
+    </thead>
+    <tbody id="events-body"></tbody>
+  </table>
+
+  <script>
+    (function () {
+      const GENESIS_HASH = "0".repeat(64);
+      const dropzone = document.getElementById("dropzone");
+      const fileInput = document.getElementById("file-input");
+      const textarea = document.getElementById("receipt-json");
+      const verifyBtn = document.getElementById("verify-btn");
+      const resultEl = document.getElementById("result");
+      const tableEl = document.getElementById("events-table");
+      const tbodyEl = document.getElementById("events-body");
+
+      function canonicalJson(val) {
+        if (val === null || typeof val !== "object") return JSON.stringify(val);
+        if (Array.isArray(val)) return "[" + val.map((item) => canonicalJson(item)).join(",") + "]";
+        const keys = Object.keys(val).sort();
+        return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(val[k])).join(",") + "}";
+      }
+
+      function bytesToHex(buf) {
+        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+
+      function base64ToBytes(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      async function sha256Hex(str) {
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+        return bytesToHex(digest);
+      }
+
+      function showStatus(ok, text) {
+        resultEl.hidden = false;
+        resultEl.className = "status " + (ok ? "ok" : "err");
+        resultEl.textContent = text;
+      }
+
+      async function verifyReceiptObj(receipt) {
+        const events = receipt && Array.isArray(receipt.events) ? receipt.events : null;
+        if (!events || !events.length) {
+          return { valid: false, reason: "Receipt contains no events." };
+        }
+        let expectedPrev = GENESIS_HASH;
+        for (let i = 0; i < events.length; i++) {
+          const ev = events[i];
+          if (!ev || typeof ev !== "object" || ev.index !== i || ev.prev_hash !== expectedPrev) {
+            return { valid: false, tamperedIndex: i, reason: `Tampered at event #${i}: chain/index mismatch.` };
+          }
+          const body = {};
+          for (const k of Object.keys(ev)) {
+            if (k !== "event_hash") body[k] = ev[k];
+          }
+          const recomputed = await sha256Hex(canonicalJson(body));
+          if (ev.event_hash !== recomputed) {
+            return { valid: false, tamperedIndex: i, reason: `Tampered at event #${i}: event_hash mismatch.` };
+          }
+          expectedPrev = recomputed;
+        }
+        if (receipt.final_hash !== expectedPrev) {
+          return {
+            valid: false,
+            tamperedIndex: events.length - 1,
+            reason: `Tampered at event #${events.length - 1}: final_hash mismatch.`
+          };
+        }
+        try {
+          const pubBytes = base64ToBytes(String(receipt.public_key || ""));
+          const sigBytes = base64ToBytes(String(receipt.signature || ""));
+          const pubKey = await crypto.subtle.importKey("raw", pubBytes, { name: "Ed25519" }, false, ["verify"]);
+          const ok = await crypto.subtle.verify(
+            { name: "Ed25519" },
+            pubKey,
+            sigBytes,
+            new TextEncoder().encode(expectedPrev)
+          );
+          if (!ok) return { valid: false, reason: "Invalid Ed25519 signature." };
+        } catch (err) {
+          return { valid: false, reason: "Invalid Ed25519 signature (" + String(err && err.message || err) + ")." };
+        }
+        return { valid: true, reason: "Verified: hash chain intact & Ed25519 signature valid" };
+      }
+
+      async function runVerify() {
+        let receipt;
+        try {
+          receipt = JSON.parse(textarea.value);
+        } catch (err) {
+          showStatus(false, "Invalid JSON: " + String(err && err.message || err));
+          return;
+        }
+        const out = await verifyReceiptObj(receipt);
+        showStatus(out.valid, out.reason);
+        const events = Array.isArray(receipt.events) ? receipt.events : [];
+        tbodyEl.innerHTML = "";
+        for (const ev of events) {
+          const tr = document.createElement("tr");
+          for (const val of [
+            String(ev.index),
+            String(ev.action || ""),
+            `${ev.target_role || ""} ${ev.target_name || ""}`.trim(),
+            String(ev.policy_decision || ""),
+            String(ev.verification || ""),
+            String(ev.event_hash || "").slice(0, 12) + "…"
+          ]) {
+            const td = document.createElement("td");
+            td.textContent = val;
+            tr.appendChild(td);
+          }
+          tbodyEl.appendChild(tr);
+        }
+        tableEl.hidden = events.length === 0;
+      }
+
+      verifyBtn.addEventListener("click", runVerify);
+      fileInput.addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        textarea.value = await f.text();
+        await runVerify();
+      });
+      dropzone.addEventListener("dragover", (e) => e.preventDefault());
+      dropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        textarea.value = await f.text();
+        await runVerify();
+      });
+      window.__webxVerifyReceipt = verifyReceiptObj;
+    })();
+  </script>
+</body>
+</html>

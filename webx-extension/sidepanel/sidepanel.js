@@ -1133,7 +1133,7 @@ function bindEvents() {
   $("open-demo").addEventListener("click", openDemo);
   if ($("show-overlay")) {
     $("show-overlay").addEventListener("click", () => {
-      send("overlay:restore").catch(() => {});
+      send("overlay:restore").catch(() => { });
     });
   }
   document.querySelectorAll("#compare-table th[data-sort]").forEach((th) => {
@@ -1178,6 +1178,131 @@ function bindEvents() {
         }
       } catch (error) {
         showToast(messageOf(error), true);
+      }
+    });
+  }
+
+  let activeLoopPlan = null;
+  let loopPausedForApproval = false;
+
+  function renderLoopPlan(plan, receipt = null) {
+    activeLoopPlan = plan;
+    const card = $("plan-card");
+    const list = $("plan-steps");
+    const src = $("plan-source");
+    const exportBtn = $("export-receipt-btn");
+    if (!card || !list) return;
+    card.hidden = !plan;
+    if (!plan) return;
+    if (src) src.textContent = plan.planner_source || "template";
+    if (exportBtn) exportBtn.hidden = !receipt;
+    list.innerHTML = "";
+    (plan.steps || []).forEach((step, idx) => {
+      const li = document.createElement("li");
+      li.className = "step";
+      const badge = step.status === "verified" ? "✓" : step.status === "failed" || step.status === "needs_approval" || step.status === "blocked" ? "!" : String(idx + 1);
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = step.enabled !== false;
+      cb.dataset.stepId = step.id;
+      cb.addEventListener("change", () => { step.enabled = cb.checked; });
+      const copy = document.createElement("span");
+      copy.className = "step-copy";
+      const strong = document.createElement("strong");
+      strong.textContent = `${badge} ${step.action}${step.target_name ? `: ${step.target_name}` : ""}`;
+      const small = document.createElement("small");
+      small.textContent = step.error || step.verification || step.description || "";
+      copy.appendChild(strong);
+      copy.appendChild(small);
+      li.appendChild(cb);
+      li.appendChild(copy);
+      list.appendChild(li);
+    });
+  }
+
+  function handleLoopResponse(res) {
+    if (!res) return;
+    if (res.plan) renderLoopPlan(res.plan, res.receipt || null);
+    if (res.status === "needs_approval" && res.pendingApproval) {
+      loopPausedForApproval = true;
+      const sheet = $("approval-sheet");
+      const msg = $("approval-message");
+      if (msg) {
+        const p = res.pendingApproval;
+        msg.textContent = `${p.reason} | Target: ${p.target_origin || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
+      }
+      if (sheet) sheet.hidden = false;
+    } else {
+      loopPausedForApproval = false;
+      if ($("approval-sheet")) $("approval-sheet").hidden = true;
+      if (res.status === "completed") showToast("Loop completed and receipt signed.");
+    }
+  }
+
+  if ($("plan-btn")) {
+    $("plan-btn").addEventListener("click", async () => {
+      const goal = ($("command-input") && $("command-input").value || "").trim();
+      if (!goal) { showToast("Enter a goal first.", true); return; }
+      try {
+        const res = await send("loop:plan", { goal });
+        if (res && res.ok) renderLoopPlan(res.plan, null);
+        else showToast((res && res.error) || "Planning failed", true);
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  if ($("approve-run-btn")) {
+    $("approve-run-btn").addEventListener("click", async () => {
+      if (!activeLoopPlan) return;
+      try {
+        const res = await send("loop:run", { steps: activeLoopPlan.steps });
+        handleLoopResponse(res);
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  if ($("approval-approve")) {
+    $("approval-approve").addEventListener("click", async () => {
+      if (!loopPausedForApproval) return;
+      try {
+        const res = await send("loop:resume", { approved: true });
+        handleLoopResponse(res);
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  if ($("approval-cancel")) {
+    $("approval-cancel").addEventListener("click", async () => {
+      if (!loopPausedForApproval) return;
+      try {
+        const res = await send("loop:resume", { approved: false });
+        handleLoopResponse(res);
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  if ($("export-receipt-btn")) {
+    $("export-receipt-btn").addEventListener("click", async () => {
+      try {
+        const res = await send("loop:exportReceipt");
+        if (!res || !res.receipt) { showToast("No receipt available.", true); return; }
+        const blob = new Blob([JSON.stringify(res.receipt, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "receipt.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        showToast(messageOf(err), true);
       }
     });
   }
