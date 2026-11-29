@@ -488,37 +488,71 @@ textarea {
   color: var(--text);
 }
 
+#page-brief-type {
+  background: var(--emw);
+  color: var(--emi);
+  border-color: transparent;
+  font-weight: 700;
+}
+
 .brief-lines {
-  margin: 0 0 10px;
-  padding-left: 16px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-2);
+  gap: 6px;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 500;
+  max-width: 30ch;
+  letter-spacing: -0.01em;
+  color: var(--ink, var(--text));
 }
 
 .brief-pills {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 
 .brief-pill {
-  min-height: 44px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
+  min-height: 46px;
+  padding: 8px 16px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--ink, var(--text));
+  background: var(--paper, var(--bg-elev));
+  color: var(--ink, var(--text));
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.brief-pill:first-child {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  border-color: var(--primary-bg);
 }
 
 .brief-pill:hover {
-  border-color: var(--accent, #2563eb);
+  box-shadow: 0 0 0 3px var(--emw);
+}
+
+/* Slim Tool Rows on Live Tab */
+#search-compare-card,
+#task-mode-card,
+#trap-shield-card {
+  padding: 12px;
+}
+
+#search-compare-card .card-head,
+#task-mode-card .card-head,
+#trap-shield-card .card-head {
+  margin-bottom: 8px;
 }
 
 .firewall-box {
