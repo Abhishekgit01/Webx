@@ -58,9 +58,9 @@ def normalize_price(raw: str, currency_hint: str = "") -> tuple[str, float | Non
 
 
 def extract_product_with_selectolax(html: str, url: str = "") -> dict[str, Any] | None:
-    """Fast HTML product extraction via selectolax following the strict fallback ladder."""
+    """Fast HTML product extraction via selectolax (Lexbor) following the strict fallback ladder."""
     try:
-        from selectolax.parser import HTMLParser
+        from selectolax.lexbor import LexborHTMLParser as HTMLParser
     except ImportError:
         return None
 
@@ -164,7 +164,7 @@ def extract_main_content(html: str, url: str = "") -> dict[str, Any]:
         pass
 
     try:
-        from selectolax.parser import HTMLParser
+        from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
         tree = HTMLParser(html or "")
         for tag in tree.css("script, style, nav, footer, header"):

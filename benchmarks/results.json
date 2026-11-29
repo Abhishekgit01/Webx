@@ -1,5 +1,5 @@
 {
-  "run_at": "2026-11-29T05:57:55+00:00",
+  "run_at": "2026-11-29T05:59:21+00:00",
   "total_sites": 20,
   "loaded_ok": 19,
   "product_pass": 7,
@@ -23,12 +23,12 @@
       "loaded_ok": true,
       "http_status": 200,
       "consent": {
-        "found": true,
-        "rejected": true,
-        "tier": "local-hide",
+        "found": false,
+        "rejected": false,
+        "tier": "none",
         "cmp": null,
-        "method": "dom-intervention",
-        "verified": true
+        "method": "none",
+        "verified": false
       },
       "price": {
         "name": "FADO Table lamp - white 10 \"",
@@ -38,7 +38,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 8.06,
+      "duration_s": 10.64,
       "failure_category": null,
       "error": null
     },
@@ -51,12 +51,12 @@
       "loaded_ok": true,
       "http_status": 200,
       "consent": {
-        "found": false,
-        "rejected": false,
-        "tier": "none",
+        "found": true,
+        "rejected": true,
+        "tier": "local-hide",
         "cmp": null,
-        "method": "none",
-        "verified": false
+        "method": "dom-intervention",
+        "verified": true
       },
       "price": {
         "name": "Featured product",
@@ -66,7 +66,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 8.02,
+      "duration_s": 9.44,
       "failure_category": null,
       "error": null
     },
@@ -94,7 +94,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 7.21,
+      "duration_s": 8.02,
       "failure_category": null,
       "error": null
     },
@@ -122,7 +122,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 7.14,
+      "duration_s": 5.79,
       "failure_category": null,
       "error": null
     },
@@ -150,7 +150,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 6.18,
+      "duration_s": 6.8,
       "failure_category": null,
       "error": null
     },
@@ -200,7 +200,7 @@
       },
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 7.4,
+      "duration_s": 10.3,
       "failure_category": null,
       "error": null
     },
@@ -231,7 +231,7 @@
         "termly.io": 1,
         "www.googletagmanager.com": 1
       },
-      "duration_s": 4.47,
+      "duration_s": 3.12,
       "failure_category": null,
       "error": null
     },
@@ -257,7 +257,7 @@
         "Magnite": 1,
         "cdn.amplitude.com": 1
       },
-      "duration_s": 3.48,
+      "duration_s": 3.47,
       "failure_category": "no banner",
       "error": null
     },
@@ -280,7 +280,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 6.6,
+      "duration_s": 10.59,
       "failure_category": "no banner",
       "error": null
     },
@@ -303,7 +303,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.6,
+      "duration_s": 3.02,
       "failure_category": "no banner",
       "error": null
     },
@@ -324,9 +324,21 @@
         "verified": false
       },
       "price": null,
-      "trackers_blocked": 0,
-      "tracker_owners": {},
-      "duration_s": 8.66,
+      "trackers_blocked": 13,
+      "tracker_owners": {
+        "Optimizely": 2,
+        "Piano Software": 2,
+        "Amazon.com": 1,
+        "Chartbeat": 1,
+        "DoubleVerify": 1,
+        "Google Ads (Google)": 1,
+        "Permutive": 1,
+        "The Media Trust": 1,
+        "The Ozone Project": 1,
+        "comScore": 1,
+        "securepubads.g.doubleclick.net": 1
+      },
+      "duration_s": 6.42,
       "failure_category": null,
       "error": null
     },
@@ -351,7 +363,7 @@
       "tracker_owners": {
         "Akamai": 1
       },
-      "duration_s": 6.39,
+      "duration_s": 4.5,
       "failure_category": "no banner",
       "error": null
     },
@@ -376,7 +388,7 @@
       "tracker_owners": {
         "Chartbeat": 1
       },
-      "duration_s": 4.06,
+      "duration_s": 4.26,
       "failure_category": "no banner",
       "error": null
     },
@@ -405,7 +417,7 @@
         "DoubleVerify": 1,
         "securepubads.g.doubleclick.net": 1
       },
-      "duration_s": 7.86,
+      "duration_s": 5.75,
       "failure_category": "no banner",
       "error": null
     },
@@ -428,7 +440,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.06,
+      "duration_s": 3.64,
       "failure_category": null,
       "error": null
     },
@@ -451,7 +463,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 5.6,
+      "duration_s": 3.89,
       "failure_category": null,
       "error": null
     },
@@ -474,7 +486,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 3.38,
+      "duration_s": 4.77,
       "failure_category": null,
       "error": null
     },
@@ -497,7 +509,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 7.15,
+      "duration_s": 4.18,
       "failure_category": null,
       "error": null
     },
@@ -520,7 +532,7 @@
       "price": null,
       "trackers_blocked": 0,
       "tracker_owners": {},
-      "duration_s": 7.24,
+      "duration_s": 4.62,
       "failure_category": null,
       "error": null
     }
