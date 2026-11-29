@@ -29,7 +29,7 @@
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.6);
   --glass-blur: blur(18px);
   --bg-gradient: radial-gradient(120% 34% at 50% 0, var(--emw), transparent 70%);
-  --r-pill: 99px;
+  --r-pill: 999px;
   --r-sheet: 16px;
   --r-row: 12px;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
