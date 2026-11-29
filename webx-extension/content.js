@@ -1577,6 +1577,68 @@
     };
   }
 
+  function fingerprintElement(el) {
+    if (!el || !(el instanceof Element)) return null;
+    const attrs = {};
+    for (const a of el.attributes) {
+      if (["id", "name", "type", "placeholder", "aria-label", "role"].includes(a.name) || a.name.startsWith("data-")) {
+        attrs[a.name] = a.value.slice(0, 120);
+      }
+    }
+    const pathParts = [];
+    let cur = el;
+    for (let i = 0; i < 4 && cur && cur.tagName; i += 1) {
+      pathParts.unshift(cur.tagName.toLowerCase());
+      cur = cur.parentElement;
+    }
+    const prev = el.previousElementSibling ? clampText(el.previousElementSibling.innerText || "", 60) : "";
+    const next = el.nextElementSibling ? clampText(el.nextElementSibling.innerText || "", 60) : "";
+    return {
+      tag: el.tagName.toLowerCase(),
+      role: el.getAttribute("role") || el.tagName.toLowerCase(),
+      name: clampText(el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || "", 100),
+      text: clampText(el.innerText || el.value || "", 100),
+      attrs,
+      domPath: pathParts.join(">"),
+      neighbors: [prev, next].filter(Boolean),
+    };
+  }
+
+  function relocateByFingerprint(fp, minScore = 0.45) {
+    if (!fp) return null;
+    const nodes = document.querySelectorAll('button, a, input, select, textarea, [role="button"], [role="textbox"]');
+    let best = null;
+    let bestScore = 0;
+    for (const el of nodes) {
+      if (!isVisible(el)) continue;
+      let score = 0;
+      const role = el.getAttribute("role") || el.tagName.toLowerCase();
+      if (role === fp.role) score += 0.2;
+      if (el.tagName.toLowerCase() === fp.tag) score += 0.1;
+      const name = clampText(el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || "", 100).toLowerCase();
+      if (fp.name && name && (name === fp.name.toLowerCase() || name.includes(fp.name.toLowerCase()))) score += 0.3;
+      const text = clampText(el.innerText || el.value || "", 100).toLowerCase();
+      if (fp.text && text && (text === fp.text.toLowerCase() || text.includes(fp.text.toLowerCase()))) score += 0.25;
+      for (const [k, v] of Object.entries(fp.attrs || {})) {
+        if (v && el.getAttribute(k) === v) {
+          score += 0.15;
+          break;
+        }
+      }
+      const prev = el.previousElementSibling ? clampText(el.previousElementSibling.innerText || "", 60) : "";
+      if (fp.neighbors && fp.neighbors.length && prev && fp.neighbors.includes(prev)) score += 0.1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    if (best && bestScore >= minScore) {
+      notifyBackground({ kind: "healed", score: Number(bestScore.toFixed(2)), role: fp.role, name: fp.name || fp.text });
+      return best;
+    }
+    return null;
+  }
+
   function getAccessibilitySnapshot(limit = 50) {
     const out = [];
     const nodes = document.querySelectorAll(
