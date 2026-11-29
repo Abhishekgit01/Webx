@@ -26,12 +26,14 @@
       "autofill_form",
       "disarm_traps",
       "heal_a11y",
+      "circle_search",
       "toggle_explain"
     ],
     "disarm_pill_executed": true,
     "search_page_type": "Product Search",
     "search_pills": [
       "compare_search",
+      "circle_search",
       "toggle_explain"
     ]
   },

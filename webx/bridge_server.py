@@ -20,6 +20,7 @@ from webx.cursor_explain import CursorExplainEngine
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
+from webx.vision_explain import VisionExplainEngine
 
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
@@ -67,6 +68,7 @@ def create_bridge_server(
     llm_provider: Any | None = None,
     tts_provider: Any | None = None,
     stt_provider: Any | None = None,
+    vision_engine: Any | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
     llm = llm_provider or OpenAICompatibleLLMProvider(
@@ -78,6 +80,7 @@ def create_bridge_server(
     tts = tts_provider or WoofLocalTTSProvider(voice="Juno")
     stt = stt_provider or WhisperLocalSTTProvider()
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
+    vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
 
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_cors_headers(self) -> None:
@@ -148,6 +151,20 @@ def create_bridge_server(
                     input_type=str(data.get("inputType") or ""),
                 )
                 self._send_json(200, {"ok": True, "explanation": res})
+                return
+
+            if path == "/vision_explain":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = vision.explain(
+                    image_base64=str(data.get("image_base64") or ""),
+                    prompt=str(data.get("prompt") or ""),
+                    page_url=str(data.get("page_url") or data.get("pageUrl") or ""),
+                )
+                status = 200 if res.get("ok") else (503 if res.get("offline") else 400)
+                self._send_json(status, res)
                 return
 
             if path == "/tts":

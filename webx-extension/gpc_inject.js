@@ -43,6 +43,10 @@
         destroy: () => callBridge("destroy"),
         render: (data) => callBridge("render", data),
         setFocusMode: (enabled) => callBridge("setFocusMode", enabled),
+        startCircleSearch: (opts) => callBridge("startCircleSearch", opts),
+        getCircleSearchState: () => callBridge("getCircleSearchState") || null,
+        submitCircleFollowUp: (prompt) => Boolean(callBridge("submitCircleFollowUp", prompt)),
+        clickCircleAction: (name) => Boolean(callBridge("clickCircleAction", name)),
       };
     }
   } catch {

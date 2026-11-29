@@ -2230,6 +2230,12 @@ function bindEvents() {
       case "resume_site":
         toggleCurrentSitePause();
         break;
+      case "circle_search":
+        send("circle:start").then((r) => {
+          if (r && r.ok) showToast("Draw a circle on the page to search or explain.");
+          else if (r && r.error) showToast(r.error, true);
+        }).catch(() => { });
+        break;
       case "toggle_explain":
         toggleExplainModeUi();
         break;
@@ -2291,7 +2297,7 @@ function bindEvents() {
       let currentHost = "";
       try {
         if (brief.url) currentHost = new URL(brief.url).hostname.toLowerCase();
-      } catch (_e) {}
+      } catch (_e) { }
       const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
       const isPaused = Boolean(currentHost && storedPauses.webxPausedSites && storedPauses.webxPausedSites[currentHost]);
       const pauseBtn = $("site-pause-toggle-btn");
@@ -2329,7 +2335,7 @@ function bindEvents() {
     $("close-sidepanel-btn").addEventListener("click", async () => {
       try {
         await send("overlay:destroy");
-      } catch (_e) {}
+      } catch (_e) { }
       window.close();
     });
   }
@@ -2390,6 +2396,9 @@ function bindEvents() {
   });
   if ($("skills-explain-toggle")) {
     $("skills-explain-toggle").addEventListener("click", () => toggleExplainModeUi());
+  }
+  if ($("circle-search-btn")) {
+    $("circle-search-btn").addEventListener("click", () => handleBriefPillAction("circle_search"));
   }
 
   refreshPageBrief();

@@ -91,7 +91,175 @@
       100% { background-position: -200% 0; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .healed-target-lock, .webx-scan-bar { animation: none !important; }
+      .healed-target-lock, .webx-scan-bar,
+      .circle-scrim, .circle-hint-pill, .circle-crop-frame,
+      .circle-bracket, .circle-scan-sweep, .circle-answer-box,
+      .circle-skeleton-line, .circle-eq-bar {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+    /* --- Freehand Circle-to-Search --- */
+    .circle-scrim {
+      position: fixed; inset: 0;
+      background: rgba(15, 23, 42, 0.22);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+      pointer-events: auto;
+      z-index: 20;
+      animation: circleScrimIn 200ms ease-out forwards;
+    }
+    .circle-hint-pill {
+      position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+      padding: 10px 18px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.90);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid #DBE4DF; color: #0F172A;
+      font-size: 13px; font-weight: 600;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+      pointer-events: none; z-index: 22;
+      animation: circleHintSlide 250ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .circle-canvas {
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      cursor: crosshair; pointer-events: auto; touch-action: none;
+      z-index: 21;
+    }
+    .circle-spotlight-dim {
+      position: fixed;
+      background: rgba(15, 23, 42, 0.36);
+      pointer-events: auto;
+      z-index: 20;
+    }
+    .circle-crop-frame {
+      position: fixed;
+      border-radius: 10px;
+      border: 2px solid transparent;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 21;
+      transition: border-color 220ms ease;
+    }
+    .circle-crop-frame.is-locked {
+      border-color: #0D9462;
+      box-shadow: 0 0 0 1px rgba(13, 148, 98, 0.28), 0 8px 28px rgba(13, 148, 98, 0.18);
+    }
+    .circle-bracket {
+      position: absolute; width: 14px; height: 14px;
+      border-color: #0D9462; border-style: solid; border-width: 0;
+      animation: circleBracketSnap 400ms cubic-bezier(0.3, 1.5, 0.5, 1) forwards;
+    }
+    .circle-bracket-tl { top: 0; left: 0; border-top-width: 3px; border-left-width: 3px; border-top-left-radius: 6px; }
+    .circle-bracket-tr { top: 0; right: 0; border-top-width: 3px; border-right-width: 3px; border-top-right-radius: 6px; }
+    .circle-bracket-bl { bottom: 0; left: 0; border-bottom-width: 3px; border-left-width: 3px; border-bottom-left-radius: 6px; }
+    .circle-bracket-br { bottom: 0; right: 0; border-bottom-width: 3px; border-right-width: 3px; border-bottom-right-radius: 6px; }
+    .circle-scan-sweep {
+      position: absolute; inset: 0;
+      background: linear-gradient(180deg, transparent 0%, rgba(13, 148, 98, 0.28) 50%, rgba(52, 211, 153, 0.55) 54%, transparent 60%);
+      background-size: 100% 220%;
+      animation: circleScanSweep 1.2s linear infinite;
+      pointer-events: none;
+    }
+    .circle-answer-box {
+      position: fixed;
+      width: min(400px, calc(100vw - 24px));
+      padding: 12px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid #DBE4DF;
+      box-shadow: 0 18px 44px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      color: #0F172A;
+      pointer-events: auto;
+      z-index: 23;
+      display: flex; flex-direction: column; gap: 10px;
+      animation: circleBoxPop 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .circle-bar {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .circle-thumb {
+      width: 36px; height: 36px; min-width: 36px;
+      border-radius: 8px; object-fit: cover;
+      border: 1px solid #DBE4DF; background: #E2F4EB;
+    }
+    .circle-input {
+      flex: 1 1 auto; min-width: 0; min-height: 44px;
+      padding: 0 14px; border-radius: 999px;
+      border: 1px solid #DBE4DF; background: #FFFFFF; color: #0F172A;
+      font-size: 13px; font-family: inherit;
+    }
+    .circle-input:focus { outline: 2px solid #0D9462; outline-offset: 1px; }
+    .circle-send-btn {
+      width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+      border-radius: 999px; border: 0;
+      background: #0F172A; color: #FFFFFF;
+      font-size: 14px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .circle-close-btn {
+      width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+      border-radius: 999px; border: 1px solid #DBE4DF;
+      background: #FFFFFF; color: #0F172A;
+      font-size: 16px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .circle-body { display: flex; flex-direction: column; gap: 6px; }
+    .circle-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .circle-kind-pill {
+      display: inline-flex; align-items: center; padding: 2px 9px;
+      border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: #E2F4EB; color: #09744D;
+    }
+    .circle-title { font-size: 14px; font-weight: 700; color: #0F172A; margin: 0; }
+    .circle-summary {
+      margin: 0; font-size: 14px; line-height: 1.42; color: #0F172A;
+      font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    }
+    .circle-skeleton-line {
+      height: 14px; border-radius: 999px;
+      background: linear-gradient(90deg, #E2F4EB 0%, #BCE8D4 50%, #E2F4EB 100%);
+      background-size: 200% 100%;
+      animation: circleSkeleton 1.1s linear infinite;
+    }
+    .circle-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .circle-action-btn {
+      min-height: 44px; padding: 0 12px; border-radius: 999px;
+      border: 1px solid #DBE4DF; background: #FFFFFF; color: #0F172A;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .circle-action-btn-primary {
+      background: #09744D; border-color: #09744D; color: #FFFFFF;
+    }
+    .circle-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+    .circle-eq-bar {
+      width: 3px; height: 6px; border-radius: 2px; background: #0D9462;
+      animation: circleEqPulse 600ms ease-in-out infinite alternate;
+    }
+    .circle-eq-bar:nth-child(2) { animation-delay: 150ms; }
+    .circle-eq-bar:nth-child(3) { animation-delay: 300ms; }
+    @keyframes circleScrimIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes circleHintSlide { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+    @keyframes circleBracketSnap {
+      0% { transform: scale(1.25); opacity: 0.3; }
+      70% { transform: scale(0.96); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    @keyframes circleScanSweep { 0% { background-position: 0 -120%; } 100% { background-position: 0 220%; } }
+    @keyframes circleBoxPop { from { opacity: 0; transform: translateY(14px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes circleSkeleton { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+    @keyframes circleEqPulse { from { height: 4px; } to { height: 12px; } }
+    @media (prefers-color-scheme: dark) {
+      .circle-hint-pill, .circle-answer-box {
+        background: rgba(11, 17, 23, 0.92); color: #F1F5F9; border-color: rgba(255, 255, 255, 0.14);
+      }
+      .circle-title, .circle-summary { color: #F1F5F9; }
+      .circle-input, .circle-close-btn, .circle-action-btn {
+        background: #161F2C; color: #F1F5F9; border-color: rgba(255, 255, 255, 0.16);
+      }
+      .circle-send-btn { background: #0D9462; color: #FFFFFF; }
     }
     .trap-box {
       position: fixed;
@@ -1155,10 +1323,458 @@
       updateTable();
       rootEl.appendChild(tray);
     }
+
+    // 7. Freehand Circle-to-Search (Scrim, Lasso Canvas, Spotlight, Target-Lock & Floating Answer Box)
+    if (currentData.circleSearch && circleState.active) {
+      renderCircleSearchLayer();
+    }
+  }
+
+  let circleState = {
+    active: false,
+    phase: "idle", // "lasso" | "scanning" | "result"
+    points: [],
+    cropRect: null,
+    cropDataUrl: "",
+    imageBase64: "",
+    vision: null,
+    loading: false,
+    speaking: false,
+    callbacks: {},
+  };
+
+  function computeLassoRect(points) {
+    if (!Array.isArray(points) || points.length < 2) return null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const pt of points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    if ((maxX - minX) < 20 || (maxY - minY) < 20) return null;
+    const pad = 8;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const x = Math.max(0, Math.round(minX - pad));
+    const y = Math.max(0, Math.round(minY - pad));
+    const x2 = Math.min(vw, Math.round(maxX + pad));
+    const y2 = Math.min(vh, Math.round(maxY + pad));
+    return {
+      x,
+      y,
+      width: Math.max(1, x2 - x),
+      height: Math.max(1, y2 - y),
+      viewportWidth: vw,
+      viewportHeight: vh,
+    };
+  }
+
+  function formatKindBadge(kind) {
+    const k = String(kind || "image").toLowerCase();
+    if (k === "product") return "Product";
+    if (k === "chart") return "Chart";
+    if (k === "text") return "Text";
+    if (k === "ui") return "UI";
+    return "Visual";
+  }
+
+  async function triggerCircleAnalysis(rect) {
+    circleState.cropRect = rect;
+    circleState.phase = "scanning";
+    circleState.loading = true;
+    circleState.vision = null;
+    circleState.cropDataUrl = "";
+    circleState.imageBase64 = "";
+
+    // Hide scrim/canvas for 1 frame so captureVisibleTab gets a clean PNG
+    if (rootEl) rootEl.style.display = "none";
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    const onCapture = circleState.callbacks && circleState.callbacks.onCapture;
+    let capturePromise = null;
+    if (typeof onCapture === "function") {
+      capturePromise = Promise.resolve(onCapture(rect));
+    } else {
+      capturePromise = new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({
+            __webx: true,
+            type: "circle:captureAndExplain",
+            payload: { rect, dpr: window.devicePixelRatio || 1, pageUrl: location.href },
+          }, (reply) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              console.warn("[Webx :: Overlay] circle:captureAndExplain err:", chrome.runtime.lastError.message);
+            }
+            resolve(reply || null);
+          });
+        } catch (_e) {
+          resolve(null);
+        }
+      });
+    }
+
+    // Immediately show spotlight + target-lock brackets + shimmer scan + skeleton box while analyzing
+    if (rootEl) rootEl.style.display = "block";
+    renderContent();
+
+    const res = await capturePromise;
+    if (!circleState.active) return;
+
+    circleState.loading = false;
+    circleState.phase = "result";
+    if (res && res.cropDataUrl) circleState.cropDataUrl = res.cropDataUrl;
+    if (res && res.imageBase64) circleState.imageBase64 = res.imageBase64;
+    circleState.vision = (res && res.vision) || {
+      ok: false,
+      title: "Local Vision Offline",
+      summary: "Start local bridge & Ollama gemma3:4b for Circle to Search",
+      extracted_text: "",
+      search_query: "",
+      kind: "ui",
+    };
+    renderContent();
+    announce(`${circleState.vision.title || "Circle to Search"}. ${circleState.vision.summary || ""}`);
+  }
+
+  async function runCircleFollowUp(promptText) {
+    const prompt = String(promptText || "").trim();
+    if (!prompt || !circleState.active) return false;
+    circleState.loading = true;
+    circleState.phase = "scanning";
+    renderContent();
+
+    const onFollowUp = circleState.callbacks && circleState.callbacks.onFollowUp;
+    let res = null;
+    if (typeof onFollowUp === "function") {
+      res = await onFollowUp({
+        prompt,
+        imageBase64: circleState.imageBase64,
+        cropRect: circleState.cropRect,
+        pageUrl: location.href,
+      });
+    } else {
+      res = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({
+            __webx: true,
+            type: "circle:followUp",
+            payload: { prompt, imageBase64: circleState.imageBase64, pageUrl: location.href },
+          }, resolve);
+        } catch (_e) {
+          resolve(null);
+        }
+      });
+    }
+    if (!circleState.active) return false;
+    circleState.loading = false;
+    circleState.phase = "result";
+    if (res && res.vision) {
+      circleState.vision = res.vision;
+    }
+    renderContent();
+    announce(circleState.vision && circleState.vision.summary ? circleState.vision.summary : "Updated answer");
+    return true;
+  }
+
+  function renderCircleSearchLayer() {
+    if (!rootEl || !circleState.active) return;
+
+    if (circleState.phase === "lasso") {
+      const scrim = document.createElement("div");
+      scrim.className = "circle-scrim";
+      rootEl.appendChild(scrim);
+
+      const hint = document.createElement("div");
+      hint.className = "circle-hint-pill";
+      hint.textContent = "Circle anything on screen · Esc to cancel";
+      rootEl.appendChild(hint);
+
+      const canvas = document.createElement("canvas");
+      canvas.className = "circle-canvas";
+      const dpr = window.devicePixelRatio || 1;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      canvas.width = Math.round(vw * dpr);
+      canvas.height = Math.round(vh * dpr);
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.scale(dpr, dpr);
+
+      let drawing = false;
+      function drawLasso() {
+        if (!ctx) return;
+        ctx.clearRect(0, 0, vw, vh);
+        const pts = circleState.points;
+        if (pts.length < 2) return;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 3.5;
+        ctx.shadowColor = "rgba(13, 148, 98, 0.72)";
+        ctx.shadowBlur = 12;
+        const n = pts.length;
+        for (let i = 1; i < n; i++) {
+          const p0 = pts[i - 1];
+          const p1 = pts[i];
+          const midX = (p0.x + p1.x) / 2;
+          const midY = (p0.y + p1.y) / 2;
+          const alpha = 0.25 + 0.75 * (i / n);
+          ctx.strokeStyle = `rgba(13, 148, 98, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.quadraticCurveTo(p0.x, p0.y, midX, midY);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
+        drawing = true;
+        circleState.points = [{ x: e.clientX, y: e.clientY }];
+        try { canvas.setPointerCapture(e.pointerId); } catch (_e) { }
+        drawLasso();
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!drawing) return;
+        circleState.points.push({ x: e.clientX, y: e.clientY });
+        drawLasso();
+      });
+      const finishLasso = () => {
+        if (!drawing) return;
+        drawing = false;
+        const rect = computeLassoRect(circleState.points);
+        if (!rect) {
+          circleState.points = [];
+          if (ctx) ctx.clearRect(0, 0, vw, vh);
+          return;
+        }
+        triggerCircleAnalysis(rect);
+      };
+      canvas.addEventListener("pointerup", finishLasso);
+      canvas.addEventListener("pointercancel", finishLasso);
+      rootEl.appendChild(canvas);
+      return;
+    }
+
+    // "scanning" or "result": render spotlight cutout + target-lock frame + floating glass Search & Answer box
+    const rect = circleState.cropRect;
+    if (!rect) return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+
+    // 4 spotlight dimmers keeping the circled area bright
+    const dims = [
+      { left: 0, top: 0, width: vw, height: rect.y }, // top
+      { left: 0, top: rect.y + rect.height, width: vw, height: Math.max(0, vh - (rect.y + rect.height)) }, // bottom
+      { left: 0, top: rect.y, width: rect.x, height: rect.height }, // left
+      { left: rect.x + rect.width, top: rect.y, width: Math.max(0, vw - (rect.x + rect.width)), height: rect.height }, // right
+    ];
+    for (const d of dims) {
+      if (d.width <= 0 || d.height <= 0) continue;
+      const dimEl = document.createElement("div");
+      dimEl.className = "circle-spotlight-dim";
+      dimEl.style.left = `${d.left}px`;
+      dimEl.style.top = `${d.top}px`;
+      dimEl.style.width = `${d.width}px`;
+      dimEl.style.height = `${d.height}px`;
+      rootEl.appendChild(dimEl);
+    }
+
+    // Target-lock crop frame + 4 corner brackets + shimmer scan sweep
+    const frame = document.createElement("div");
+    frame.className = `circle-crop-frame${circleState.loading ? "" : " is-locked"}`;
+    frame.style.left = `${rect.x}px`;
+    frame.style.top = `${rect.y}px`;
+    frame.style.width = `${rect.width}px`;
+    frame.style.height = `${rect.height}px`;
+
+    for (const cls of ["circle-bracket-tl", "circle-bracket-tr", "circle-bracket-bl", "circle-bracket-br"]) {
+      const br = document.createElement("span");
+      br.className = `circle-bracket ${cls}`;
+      frame.appendChild(br);
+    }
+    if (circleState.loading) {
+      const sweep = document.createElement("div");
+      sweep.className = "circle-scan-sweep";
+      frame.appendChild(sweep);
+    }
+    rootEl.appendChild(frame);
+
+    // Floating Glass Search & Answer Box (clamped inside viewport & away from right-edge side panel)
+    const box = document.createElement("aside");
+    box.className = "circle-answer-box";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", "Webx Circle to Search");
+    const boxW = Math.min(400, vw - 24);
+    const estBoxH = 230;
+    const left = Math.max(12, Math.min(vw - boxW - 12, rect.x));
+    const belowTop = rect.y + rect.height + 12;
+    const aboveTop = rect.y - estBoxH - 12;
+    const top = (belowTop + estBoxH <= vh - 12)
+      ? belowTop
+      : (aboveTop >= 12 ? aboveTop : Math.max(12, vh - estBoxH - 12));
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+
+    // Top search / follow-up bar
+    const bar = document.createElement("div");
+    bar.className = "circle-bar";
+
+    const thumb = document.createElement("img");
+    thumb.className = "circle-thumb";
+    thumb.alt = "Circled selection thumbnail";
+    if (circleState.cropDataUrl) {
+      thumb.src = circleState.cropDataUrl;
+    }
+    bar.appendChild(thumb);
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "circle-input";
+    input.placeholder = "Ask a follow-up or search this…";
+    input.setAttribute("aria-label", "Ask a follow-up or search this");
+    bar.appendChild(input);
+
+    const sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "circle-send-btn";
+    sendBtn.setAttribute("aria-label", "Ask follow-up");
+    sendBtn.textContent = "→";
+    const submitFollowUp = () => {
+      const val = input.value.trim();
+      if (val) runCircleFollowUp(val);
+    };
+    sendBtn.addEventListener("click", submitFollowUp);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitFollowUp();
+      }
+    });
+    bar.appendChild(sendBtn);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "circle-close-btn";
+    closeBtn.setAttribute("aria-label", "Close Circle to Search");
+    closeBtn.textContent = "✕";
+    closeBtn.addEventListener("click", destroy);
+    bar.appendChild(closeBtn);
+    box.appendChild(bar);
+
+    // Answer body
+    const body = document.createElement("div");
+    body.className = "circle-body";
+
+    if (circleState.loading) {
+      const sk1 = document.createElement("div");
+      sk1.className = "circle-skeleton-line";
+      sk1.style.width = "88%";
+      const sk2 = document.createElement("div");
+      sk2.className = "circle-skeleton-line";
+      sk2.style.width = "64%";
+      body.appendChild(sk1);
+      body.appendChild(sk2);
+    } else if (circleState.vision) {
+      const v = circleState.vision;
+      const meta = document.createElement("div");
+      meta.className = "circle-meta";
+      const kindPill = document.createElement("span");
+      kindPill.className = "circle-kind-pill";
+      kindPill.textContent = formatKindBadge(v.kind);
+      const titleEl = document.createElement("h3");
+      titleEl.className = "circle-title";
+      titleEl.textContent = v.title || "Selection";
+      meta.appendChild(kindPill);
+      meta.appendChild(titleEl);
+      body.appendChild(meta);
+
+      const summaryEl = document.createElement("p");
+      summaryEl.className = "circle-summary";
+      summaryEl.textContent = v.summary || "";
+      body.appendChild(summaryEl);
+
+      // Action pills row (all >= 44px height)
+      const actions = document.createElement("div");
+      actions.className = "circle-actions";
+
+      const speakBtn = document.createElement("button");
+      speakBtn.type = "button";
+      speakBtn.className = "circle-action-btn circle-act-speak";
+      speakBtn.textContent = "🔊 Read aloud";
+      if (circleState.speaking) {
+        const eq = document.createElement("span");
+        eq.className = "circle-eq";
+        for (let i = 0; i < 3; i++) {
+          const b = document.createElement("span");
+          b.className = "circle-eq-bar";
+          eq.appendChild(b);
+        }
+        speakBtn.appendChild(eq);
+      }
+      speakBtn.addEventListener("click", () => {
+        const spoken = [v.title, v.summary].filter(Boolean).join(". ");
+        circleState.speaking = true;
+        renderContent();
+        try {
+          chrome.runtime.sendMessage({ __webx: true, type: "explain:speak", payload: { text: spoken } }, () => {
+            setTimeout(() => {
+              if (circleState.active) {
+                circleState.speaking = false;
+                renderContent();
+              }
+            }, 2200);
+          });
+        } catch (_e) { }
+      });
+      actions.appendChild(speakBtn);
+
+      if (v.search_query) {
+        const cmpBtn = document.createElement("button");
+        cmpBtn.type = "button";
+        cmpBtn.className = "circle-action-btn circle-action-btn-primary circle-act-compare";
+        cmpBtn.textContent = "Search & compare";
+        cmpBtn.addEventListener("click", () => {
+          try {
+            chrome.runtime.sendMessage({ __webx: true, type: "circle:searchCompare", payload: { query: v.search_query } });
+          } catch (_e) { }
+        });
+        actions.appendChild(cmpBtn);
+      }
+
+      if (v.extracted_text) {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "circle-action-btn circle-act-copy";
+        copyBtn.textContent = "Copy text";
+        copyBtn.addEventListener("click", () => {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            navigator.clipboard.writeText(v.extracted_text).catch(() => { });
+          }
+          copyBtn.textContent = "Copied ✓";
+        });
+        actions.appendChild(copyBtn);
+      }
+
+      const againBtn = document.createElement("button");
+      againBtn.type = "button";
+      againBtn.className = "circle-action-btn circle-act-again";
+      againBtn.textContent = "Circle again";
+      againBtn.addEventListener("click", () => {
+        window.__webxOverlay.startCircleSearch(circleState.callbacks || {});
+      });
+      actions.appendChild(againBtn);
+
+      body.appendChild(actions);
+    }
+
+    box.appendChild(body);
+    rootEl.appendChild(box);
   }
 
   function render(data) {
-    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.healedHighlights || data.evidenceHighlights || data.explainTooltip));
+    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.healedHighlights || data.evidenceHighlights || data.explainTooltip || data.circleSearch));
     if (isSensitiveField(document.activeElement) || (!isSuperpower && /login|signin|checkout|payment/i.test(location.href))) {
       return;
     }
@@ -1174,6 +1790,10 @@
   }
 
   function destroy() {
+    circleState.active = false;
+    circleState.phase = "idle";
+    circleState.loading = false;
+    circleState.speaking = false;
     if (rafId) cancelAnimationFrame(rafId);
     if (mutTimer) clearTimeout(mutTimer);
     if (mutObs) { mutObs.disconnect(); mutObs = null; }
@@ -1317,6 +1937,66 @@
         headers: Array.from(tv.querySelectorAll("thead th")).map((th) => th.textContent || ""),
         rowCount: tv.querySelectorAll("tbody tr").length,
       };
+    },
+    startCircleSearch: (opts = {}) => {
+      circleState = {
+        active: true,
+        phase: "lasso",
+        points: [],
+        cropRect: null,
+        cropDataUrl: "",
+        imageBase64: "",
+        vision: null,
+        loading: false,
+        speaking: false,
+        callbacks: opts || {},
+      };
+      render({ circleSearch: true, reason: "Circle anything on screen · Esc to cancel" });
+      return true;
+    },
+    getCircleSearchState: () => {
+      const hasCanvas = Boolean(rootEl && rootEl.querySelector(".circle-canvas"));
+      const hasSpotlight = Boolean(rootEl && rootEl.querySelector(".circle-spotlight-dim"));
+      const hasBrackets = rootEl ? rootEl.querySelectorAll(".circle-bracket").length : 0;
+      const box = rootEl ? rootEl.querySelector(".circle-answer-box") : null;
+      const thumb = box ? box.querySelector(".circle-thumb") : null;
+      return {
+        active: circleState.active,
+        phase: circleState.phase,
+        cropRect: circleState.cropRect,
+        hasCanvas,
+        hasSpotlight,
+        bracketCount: hasBrackets,
+        hasAnswerBox: Boolean(box),
+        hasThumbnail: Boolean(thumb && thumb.getAttribute("src")),
+        loading: circleState.loading,
+        title: circleState.vision ? circleState.vision.title : "",
+        summary: circleState.vision ? circleState.vision.summary : "",
+        kind: circleState.vision ? circleState.vision.kind : "",
+        searchQuery: circleState.vision ? circleState.vision.search_query : "",
+        extractedText: circleState.vision ? circleState.vision.extracted_text : "",
+      };
+    },
+    submitCircleFollowUp: (prompt) => {
+      if (!circleState.active) return false;
+      const input = rootEl ? rootEl.querySelector(".circle-input") : null;
+      if (input) input.value = String(prompt || "");
+      runCircleFollowUp(prompt);
+      return true;
+    },
+    clickCircleAction: (name) => {
+      if (!rootEl) return false;
+      const map = {
+        speak: ".circle-act-speak",
+        compare: ".circle-act-compare",
+        copy: ".circle-act-copy",
+        again: ".circle-act-again",
+        close: ".circle-close-btn",
+      };
+      const btn = rootEl.querySelector(map[name] || "");
+      if (!btn) return false;
+      btn.click();
+      return true;
     },
   };
 

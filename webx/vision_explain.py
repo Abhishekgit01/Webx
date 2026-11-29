@@ -1,0 +1,248 @@
+"""Local Vision Explain Engine for Freehand Circle-to-Search (Ollama gemma3:4b)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any, Callable
+
+import httpx
+
+DEFAULT_OLLAMA_BASE_URL = os.getenv("WEBX_OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+DEFAULT_VISION_MODEL = os.getenv("WEBX_VISION_MODEL", "gemma3:4b")
+
+VALID_KINDS = frozenset({"product", "chart", "text", "ui", "image"})
+OFFLINE_MESSAGE = "Start local bridge & Ollama gemma3:4b for Circle to Search"
+
+
+def clamp_crop_rect(
+    rect: dict[str, Any] | None,
+    viewport_width: float,
+    viewport_height: float,
+    *,
+    padding: float = 8.0,
+    min_size: float = 20.0,
+) -> dict[str, int] | None:
+    """Pad and clamp a lasso bounding box to the viewport.
+
+    Returns None if the raw (unpadded) selection is smaller than min_size x min_size
+    to ignore accidental taps.
+    """
+    if not isinstance(rect, dict):
+        return None
+    try:
+        raw_x = float(rect.get("x", 0))
+        raw_y = float(rect.get("y", 0))
+        raw_w = float(rect.get("width", 0))
+        raw_h = float(rect.get("height", 0))
+        vw = max(1.0, float(viewport_width))
+        vh = max(1.0, float(viewport_height))
+    except (TypeError, ValueError):
+        return None
+
+    if raw_w < min_size or raw_h < min_size:
+        return None
+
+    x1 = max(0.0, raw_x - padding)
+    y1 = max(0.0, raw_y - padding)
+    x2 = min(vw, raw_x + raw_w + padding)
+    y2 = min(vh, raw_y + raw_h + padding)
+
+    w = max(1, int(round(x2 - x1)))
+    h = max(1, int(round(y2 - y1)))
+    return {
+        "x": int(round(x1)),
+        "y": int(round(y1)),
+        "width": w,
+        "height": h,
+    }
+
+
+def _extract_json_dict(raw_text: str) -> dict[str, Any]:
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
+    m = re.search(r"\{.*\}", text, re.S)
+    if m:
+        try:
+            parsed = json.loads(m.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    return {}
+
+
+def _normalize_vision_payload(parsed: dict[str, Any], raw_fallback: str = "") -> dict[str, Any]:
+    kind = str(parsed.get("kind") or "image").strip().lower()
+    if kind not in VALID_KINDS:
+        kind = "image"
+
+    title = re.sub(r"\s+", " ", str(parsed.get("title") or "")).strip()[:80]
+    summary = re.sub(r"\s+", " ", str(parsed.get("summary") or "")).strip()[:420]
+    extracted_text = str(parsed.get("extracted_text") or "").strip()[:800]
+    search_query = re.sub(r"\s+", " ", str(parsed.get("search_query") or "")).strip()[:120]
+
+    if not summary and raw_fallback:
+        summary = re.sub(r"\s+", " ", raw_fallback).strip()[:420]
+    if not title:
+        title = {
+            "product": "Product Highlight",
+            "chart": "Chart & Data",
+            "text": "Text Selection",
+            "ui": "Interface Element",
+            "image": "Visual Selection",
+        }.get(kind, "Visual Selection")
+
+    return {
+        "title": title,
+        "summary": summary or "Analyzed the selected region.",
+        "extracted_text": extracted_text,
+        "search_query": search_query,
+        "kind": kind,
+    }
+
+
+class VisionExplainEngine:
+    """Calls local Ollama /api/chat with gemma3:4b vision and fails soft when offline."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str = DEFAULT_OLLAMA_BASE_URL,
+        model: str = DEFAULT_VISION_MODEL,
+        chat_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self._chat_fn = chat_fn
+
+    def _build_ollama_request(
+        self,
+        *,
+        image_base64: str,
+        prompt: str = "",
+        page_url: str = "",
+    ) -> dict[str, Any]:
+        clean_b64 = re.sub(r"^data:image/[^;]+;base64,", "", (image_base64 or "").strip())
+        user_prompt = (prompt or "").strip()
+        context_hint = f" Page URL: {page_url}." if page_url else ""
+
+        if user_prompt:
+            instruction = (
+                f"Answer this specific question about the cropped screenshot region: \"{user_prompt}\".{context_hint} "
+                "Respond ONLY with valid JSON matching: "
+                '{"title": "...", "summary": "direct 2-3 sentence answer", '
+                '"extracted_text": "relevant text if any", "search_query": "short search query if useful else empty", '
+                '"kind": "product|chart|text|ui|image"}.'
+            )
+        else:
+            instruction = (
+                f"Analyze this cropped screenshot region.{context_hint} "
+                "Give a crisp 2-3 sentence plain-English explanation in summary, extract readable text or equations into "
+                "extracted_text, and suggest a clean search_query if it is a searchable product or topic. "
+                "Respond ONLY with valid JSON matching: "
+                '{"title": "...", "summary": "...", "extracted_text": "...", '
+                '"search_query": "...", "kind": "product|chart|text|ui|image"}.'
+            )
+
+        return {
+            "model": self.model,
+            "stream": False,
+            "format": "json",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": instruction,
+                    "images": [clean_b64],
+                }
+            ],
+            "options": {
+                "num_predict": 160,
+                "temperature": 0.1,
+            },
+        }
+
+    def explain(
+        self,
+        *,
+        image_base64: str,
+        prompt: str = "",
+        page_url: str = "",
+        timeout: float = 25.0,
+    ) -> dict[str, Any]:
+        clean_b64 = re.sub(r"^data:image/[^;]+;base64,", "", (image_base64 or "").strip())
+        if not clean_b64:
+            return {
+                "ok": False,
+                "offline": False,
+                "error": "No cropped image provided.",
+                "title": "No Selection",
+                "summary": "Draw a circle around a region on the page to analyze it.",
+                "extracted_text": "",
+                "search_query": "",
+                "kind": "image",
+            }
+
+        req_payload = self._build_ollama_request(
+            image_base64=clean_b64,
+            prompt=prompt,
+            page_url=page_url,
+        )
+
+        try:
+            if self._chat_fn is not None:
+                data = self._chat_fn(req_payload)
+            else:
+                r = httpx.post(
+                    f"{self.base_url}/api/chat",
+                    json=req_payload,
+                    timeout=timeout,
+                )
+                r.raise_for_status()
+                data = r.json()
+        except Exception as exc:
+            return {
+                "ok": False,
+                "offline": True,
+                "error": str(exc)[:180],
+                "title": "Local Vision Offline",
+                "summary": OFFLINE_MESSAGE,
+                "extracted_text": "",
+                "search_query": "",
+                "kind": "ui",
+                "provider": "ollama",
+                "model": self.model,
+                "local": True,
+            }
+
+        raw_content = ""
+        if isinstance(data, dict):
+            msg = data.get("message")
+            if isinstance(msg, dict):
+                raw_content = str(msg.get("content") or "")
+            elif "response" in data:
+                raw_content = str(data.get("response") or "")
+            elif "summary" in data:
+                # Direct dict returned by a test stub
+                normalized = _normalize_vision_payload(data)
+                return {
+                    "ok": True,
+                    "offline": False,
+                    "provider": "ollama",
+                    "model": self.model,
+                    "local": True,
+                    **normalized,
+                }
+
+        parsed = _extract_json_dict(raw_content)
+        normalized = _normalize_vision_payload(parsed, raw_fallback=raw_content)
+        return {
+            "ok": True,
+            "offline": False,
+            "provider": "ollama",
+            "model": self.model,
+            "local": True,
+            **normalized,
+        }

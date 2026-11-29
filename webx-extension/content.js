@@ -2637,6 +2637,12 @@
           window.__webxOverlay.destroy();
         }
         return { ok: true };
+      case "circle:start":
+        if (window.__webxOverlay && typeof window.__webxOverlay.startCircleSearch === "function") {
+          window.__webxOverlay.startCircleSearch({});
+          return { ok: true };
+        }
+        return { ok: false, error: "Overlay not ready." };
       case "skill:startRecord":
         skillRecordingActive = true;
         return { ok: true, recording: true };
@@ -2807,9 +2813,9 @@
     if (!url) return false;
     const host = (location && location.hostname ? location.hostname : "").toLowerCase();
     return /amazon\.(in|com|co\.uk|de|fr|it|es|ca|co\.jp)$/i.test(host) ||
-           /flipkart\.com$/i.test(host) ||
-           /myntra\.com$/i.test(host) ||
-           /croma\.com$/i.test(host);
+      /flipkart\.com$/i.test(host) ||
+      /myntra\.com$/i.test(host) ||
+      /croma\.com$/i.test(host);
   }
 
   function extractPageTables(minRows = 3, minCols = 2) {

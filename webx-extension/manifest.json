@@ -8,6 +8,7 @@
     "sidePanel",
     "storage",
     "tabs",
+    "tabGroups",
     "scripting",
     "activeTab",
     "declarativeNetRequest",
@@ -112,6 +113,13 @@
         "mac": "Alt+Shift+E"
       },
       "description": "Toggle Webx Cursor Explain mode"
+    },
+    "circle-search": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Open Webx Freehand Circle-to-Search"
     }
   }
 }

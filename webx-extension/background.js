@@ -1737,7 +1737,16 @@ async function handleMessage(message, sender) {
   const isExtensionSidePanel = Boolean(sender && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel/")));
   const fromContentScript = Boolean(sender.tab) && !isExtensionSidePanel;
 
-  const ALLOWED_CONTENT_TYPES = new Set(["content:event", "explain:element", "explain:speak", "skill:recordEvent"]);
+  const ALLOWED_CONTENT_TYPES = new Set([
+    "content:event",
+    "explain:element",
+    "explain:speak",
+    "skill:recordEvent",
+    "circle:captureAndExplain",
+    "circle:followUp",
+    "circle:searchCompare",
+    "table:openSheets",
+  ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
   }
@@ -1828,6 +1837,14 @@ async function handleMessage(message, sender) {
       return speakExplainText(payload || {});
     case "brief:get":
       return getSmartPageBrief(payload || {});
+    case "circle:start":
+      return startCircleSearch(payload || {});
+    case "circle:captureAndExplain":
+      return captureAndExplainCircle(payload || {}, sender);
+    case "circle:followUp":
+      return followUpCircleExplain(payload || {});
+    case "circle:searchCompare":
+      return circleSearchCompare(payload || {});
     case "price:checkHistory":
       return executePriceHistoryLookup(payload || {});
     case "price:record": {
@@ -1855,7 +1872,7 @@ async function handleMessage(message, sender) {
     }
     case "overlay:destroy": {
       const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
-      if (tab && tab.id) sendToTab(tab.id, "overlay:destroy", null).catch(() => {});
+      if (tab && tab.id) sendToTab(tab.id, "overlay:destroy", null).catch(() => { });
       return { ok: true };
     }
     case "tab:getActive": {
@@ -2658,6 +2675,9 @@ async function compareSearchAcrossTabs(payload = {}) {
 
   const currencies = Array.from(new Set(combined.map((c) => String(c.currency || "USD").toUpperCase())));
   const crossRetailer = perTabResults.length > 1;
+  if (perTabResults.length >= 2) {
+    await groupWebxTabs(perTabResults.map((r) => r.tabId), "Webx");
+  }
   if (currencies.length === 1 && combined.length) {
     combined.sort((a, b) => (b.valueIndex || 0) - (a.valueIndex || 0) || a.priceValue - b.priceValue);
     await sendToTab(activeTab.id, "search:renderBadges", {
@@ -2863,12 +2883,14 @@ async function askTaskMode(payload = {}) {
   const signals = classifyQuestionSignals(question);
   const candidates = [];
   let scannedTabsCount = 0;
+  const scannedTabIds = [];
   const totalTabsCount = targetTabs.length;
 
   for (const tab of targetTabs) {
     const res = await sendToTab(tab.id, "task:extractBlocks", null, 5000).catch(() => null);
     if (!res || !res.ok || !Array.isArray(res.blocks)) continue;
     scannedTabsCount += 1;
+    scannedTabIds.push(tab.id);
     for (const block of res.blocks) {
       const scored = scoreTaskBlock(question, block, signals);
       if (scored.score > 0) {
@@ -2890,6 +2912,9 @@ async function askTaskMode(payload = {}) {
 
   candidates.sort((a, b) => b.score - a.score);
   const distinctTabs = new Set(candidates.map((c) => c.tabId));
+  if (scannedTabIds.length >= 2) {
+    await groupWebxTabs(scannedTabIds, "Webx");
+  }
   let citations;
   if (distinctTabs.size >= 2) {
     const perTab = new Map();
@@ -3291,7 +3316,7 @@ async function scanTrapsOnActiveTab(payload = {}) {
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
   const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
   let host = "";
-  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) {}
+  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) { }
   if (host && storedPauses.webxPausedSites && storedPauses.webxPausedSites[host]) {
     return { ok: true, paused: true, traps: [], count: 0, cookieBanner: { found: false } };
   }
@@ -3311,7 +3336,7 @@ async function disarmTrapsOnActiveTab(payload = {}) {
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
   const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
   let host = "";
-  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) {}
+  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) { }
   if (host && storedPauses.webxPausedSites && storedPauses.webxPausedSites[host]) {
     return { ok: true, paused: true, consentRejected: false, disarmedCheckboxes: [] };
   }
@@ -3849,7 +3874,7 @@ async function recordLocalPricePoint(url, price, currency = "₹") {
   }
   currentList.push({ price: priceVal, currency: cur, ts: now });
   historyMap[canonical] = currentList.slice(-30);
-  await chrome.storage.local.set({ [PRICE_HISTORY_STORAGE_KEY]: historyMap }).catch(() => {});
+  await chrome.storage.local.set({ [PRICE_HISTORY_STORAGE_KEY]: historyMap }).catch(() => { });
 }
 
 function generateSparklineSvgJs(points, width = 120, height = 28) {
@@ -3911,7 +3936,7 @@ async function executePriceHistoryLookup(payload = {}) {
             }
           },
           args: [canonical || url],
-        }).catch(() => {});
+        }).catch(() => { });
       }
     };
     chrome.tabs.onUpdated.addListener(onComplete);
@@ -3945,7 +3970,7 @@ async function getSmartPageBrief(payload = {}) {
   // Check if site is paused
   const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
   let host = "";
-  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) {}
+  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) { }
   if (host && storedPauses.webxPausedSites && storedPauses.webxPausedSites[host]) {
     return {
       ok: true,
@@ -4015,6 +4040,7 @@ async function getSmartPageBrief(payload = {}) {
   if (counts.table_rows >= 3) pills.push({ id: "inspect_table", label: `Inspect table (${counts.table_rows} rows)`, count: counts.table_rows });
   if (counts.has_price_history >= 1 || info.hasPriceHistory) pills.push({ id: "price_history", label: "Check price history", count: 0 });
   if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
+  pills.push({ id: "circle_search", label: "Circle to Search (Alt+Shift+S)", count: 0 });
   pills.push({ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 });
 
   return {
@@ -4036,6 +4062,8 @@ if (chrome.commands && chrome.commands.onCommand) {
   chrome.commands.onCommand.addListener((command) => {
     if (command === "toggle-explain") {
       toggleExplainMode({}).catch(() => { });
+    } else if (command === "circle-search") {
+      startCircleSearch({}).catch(() => { });
     }
   });
 }
@@ -4323,6 +4351,199 @@ async function resumeSkillReplay(payload = {}) {
   }
   st.cursor += 1;
   return continueSkillReplay();
+}
+
+// --- Native Browser Tab Grouping & Freehand Circle-to-Search ---
+async function groupWebxTabs(tabIds, title = "Webx") {
+  try {
+    const unique = Array.from(new Set((tabIds || []).filter((id) => typeof id === "number")));
+    if (unique.length < 2 || !chrome.tabs || typeof chrome.tabs.group !== "function") return null;
+    const groupId = await chrome.tabs.group({ tabIds: unique });
+    if (chrome.tabGroups && typeof chrome.tabGroups.update === "function") {
+      await chrome.tabGroups.update(groupId, { title, color: "green" });
+    }
+    return groupId;
+  } catch (_e) {
+    return null;
+  }
+}
+
+async function startCircleSearch(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    return { ok: false, error: "Open an http(s) webpage to use Circle to Search." };
+  }
+  await ensureContentScript(tab.id);
+  return sendToTab(tab.id, "circle:start", { pageUrl: tab.url }, 4000);
+}
+
+async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
+  const res = await fetch(fullDataUrl);
+  const blob = await res.blob();
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const scaleX = rect && rect.viewportWidth ? (bitmap.width / rect.viewportWidth) : (dpr || 1);
+    const scaleY = rect && rect.viewportHeight ? (bitmap.height / rect.viewportHeight) : (dpr || 1);
+    const sx = Math.max(0, Math.min(bitmap.width - 1, Math.round((rect.x || 0) * scaleX)));
+    const sy = Math.max(0, Math.min(bitmap.height - 1, Math.round((rect.y || 0) * scaleY)));
+    const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round((rect.width || 100) * scaleX)));
+    const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round((rect.height || 100) * scaleY)));
+
+    const maxDim = 1024;
+    const scaleDown = Math.min(1, maxDim / Math.max(sw, sh));
+    const cw = Math.max(1, Math.round(sw * scaleDown));
+    const ch = Math.max(1, Math.round(sh * scaleDown));
+
+    const canvas = new OffscreenCanvas(cw, ch);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, cw, ch);
+    const outBlob = await canvas.convertToBlob({ type: "image/png" });
+    const buf = await outBlob.arrayBuffer();
+    const base64 = arrayBufferToBase64(buf);
+    return {
+      base64,
+      dataUrl: `data:image/png;base64,${base64}`,
+    };
+  } finally {
+    if (typeof bitmap.close === "function") bitmap.close();
+  }
+}
+
+async function callBridgeVisionExplain({ imageBase64, prompt = "", pageUrl = "" }) {
+  const fallback = {
+    ok: false,
+    offline: true,
+    title: "Local Vision Offline",
+    summary: "Start local bridge & Ollama gemma3:4b for Circle to Search",
+    extracted_text: "",
+    search_query: "",
+    kind: "ui",
+  };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const res = await fetch("http://127.0.0.1:8766/vision_explain", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          prompt: prompt || "",
+          page_url: pageUrl || "",
+        }),
+        signal: ctrl.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === "object") {
+        return data;
+      }
+      return fallback;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) {
+    return fallback;
+  }
+}
+
+async function logCircleToSearchReceipt({ title, prompt, vision }) {
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Circle to Search");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "circle_to_search",
+    targetRole: "region",
+    targetName: String(title || "Circle selection").slice(0, 120),
+    verification: vision && vision.ok ? "verified" : "offline",
+    policyDecision: "allow",
+    providerCalls: [{
+      capability: "vision",
+      provider: "ollama",
+      model: "gemma3:4b",
+      local: true,
+    }],
+    details: { prompt: String(prompt || "").slice(0, 120), kind: (vision && vision.kind) || "image" },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return receipt;
+}
+
+async function captureAndExplainCircle(payload = {}, sender) {
+  try {
+    const tab = (sender && sender.tab) || (payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab());
+    if (!tab || !tab.id) return { ok: false, error: "No active tab for Circle to Search." };
+
+    const fullPng = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const crop = await cropPngDataUrl(fullPng, payload.rect || {}, payload.dpr || 1);
+    const vision = await callBridgeVisionExplain({
+      imageBase64: crop.base64,
+      prompt: payload.prompt || "",
+      pageUrl: payload.pageUrl || tab.url || "",
+    });
+    const receipt = await logCircleToSearchReceipt({
+      title: vision.title,
+      prompt: payload.prompt || "",
+      vision,
+    });
+
+    return {
+      ok: true,
+      cropDataUrl: crop.dataUrl,
+      imageBase64: crop.base64,
+      vision,
+      receipt,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: String((err && err.message) || err || "Capture failed"),
+      vision: {
+        ok: false,
+        offline: true,
+        title: "Capture Unavailable",
+        summary: String((err && err.message) || err || "Could not capture tab screenshot."),
+        extracted_text: "",
+        search_query: "",
+        kind: "ui",
+      },
+    };
+  }
+}
+
+async function followUpCircleExplain(payload = {}) {
+  const imageBase64 = String(payload.imageBase64 || "");
+  if (!imageBase64) return { ok: false, error: "Missing cropped image." };
+  const prompt = String(payload.prompt || "").trim();
+  const vision = await callBridgeVisionExplain({
+    imageBase64,
+    prompt,
+    pageUrl: payload.pageUrl || "",
+  });
+  const receipt = await logCircleToSearchReceipt({
+    title: vision.title,
+    prompt,
+    vision,
+  });
+  return { ok: true, vision, receipt };
+}
+
+async function circleSearchCompare(payload = {}) {
+  const query = String(payload.query || "").trim();
+  if (!query) return { ok: false, error: "No search query." };
+  const cmpRes = await compareSearchAcrossTabs({ query }).catch(() => null);
+  if (cmpRes && cmpRes.ok && Array.isArray(cmpRes.combined) && cmpRes.combined.length > 0) {
+    return cmpRes;
+  }
+  const tab = await chrome.tabs.create({
+    url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+    active: true,
+  });
+  return { ok: true, openedTabId: tab && tab.id, query };
 }
 
 log("info", "Service worker ready");
