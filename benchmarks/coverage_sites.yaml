@@ -1,0 +1,163 @@
+# 30 real public robots.txt-allowed/open sites across 5 categories (Step 1B Verification B).
+# Ground-truth values are intentionally null for human eye verification on >=12 highlighted shots.
+
+sites:
+  # Category 1: Books & Media (6)
+  - id: 1
+    category: books_media
+    name: Books to Scrape - A Light in the Attic
+    url: https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html
+    truth_price: null
+  - id: 2
+    category: books_media
+    name: Books to Scrape - Tipping the Velvet
+    url: https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html
+    truth_price: null
+  - id: 3
+    category: books_media
+    name: Books to Scrape - Soumission
+    url: https://books.toscrape.com/catalogue/soumission_998/index.html
+    truth_price: null
+  - id: 4
+    category: books_media
+    name: Books to Scrape - Sharp Objects
+    url: https://books.toscrape.com/catalogue/sharp-objects_997/index.html
+    truth_price: null
+  - id: 5
+    category: books_media
+    name: Books to Scrape - Listing Page 1
+    url: https://books.toscrape.com/catalogue/page-1.html
+    truth_price: null
+  - id: 6
+    category: books_media
+    name: Books to Scrape - Mystery Category
+    url: https://books.toscrape.com/catalogue/category/books/mystery_3/index.html
+    truth_price: null
+
+  # Category 2: Electronics & Tech Sandboxes (6)
+  - id: 7
+    category: electronics_tech
+    name: WebScraper.io - Product 60
+    url: https://webscraper.io/test-sites/e-commerce/allinone/product/60
+    truth_price: null
+  - id: 8
+    category: electronics_tech
+    name: WebScraper.io - Product 61
+    url: https://webscraper.io/test-sites/e-commerce/allinone/product/61
+    truth_price: null
+  - id: 9
+    category: electronics_tech
+    name: WebScraper.io - Laptops Listing
+    url: https://webscraper.io/test-sites/e-commerce/allinone/computers/laptops
+    truth_price: null
+  - id: 10
+    category: electronics_tech
+    name: WebScraper.io - Tablets Listing
+    url: https://webscraper.io/test-sites/e-commerce/allinone/computers/tablets
+    truth_price: null
+  - id: 11
+    category: electronics_tech
+    name: DemoBlaze - Samsung Galaxy S6
+    url: https://www.demoblaze.com/prod.html?idp_=1
+    truth_price: null
+  - id: 12
+    category: electronics_tech
+    name: DemoBlaze - Nokia Lumia 1520
+    url: https://www.demoblaze.com/prod.html?idp_=2
+    truth_price: null
+
+  # Category 3: Home & Retail (6)
+  - id: 13
+    category: home_retail
+    name: IKEA US - FADO Table Lamp
+    url: https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/
+    truth_price: null
+  - id: 14
+    category: home_retail
+    name: IKEA US - LAMPAN Table Lamp
+    url: https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/
+    truth_price: null
+  - id: 15
+    category: home_retail
+    name: IKEA US - Table Lamps Listing
+    url: https://www.ikea.com/us/en/cat/table-lamps-10732/
+    truth_price: null
+  - id: 16
+    category: home_retail
+    name: IKEA UK - Home
+    url: https://www.ikea.com/gb/en/
+    truth_price: null
+  - id: 17
+    category: home_retail
+    name: ScrapeMe - Bulbasaur
+    url: https://scrapeme.live/shop/Bulbasaur/
+    truth_price: null
+  - id: 18
+    category: home_retail
+    name: ScrapeMe - Ivysaur
+    url: https://scrapeme.live/shop/Ivysaur/
+    truth_price: null
+
+  # Category 4: Apparel & General Storefronts (6)
+  - id: 19
+    category: apparel_general
+    name: AutomationExercise - Blue Top
+    url: https://automationexercise.com/product_details/1
+    truth_price: null
+  - id: 20
+    category: apparel_general
+    name: AutomationExercise - Men Tshirt
+    url: https://automationexercise.com/product_details/2
+    truth_price: null
+  - id: 21
+    category: apparel_general
+    name: AutomationExercise - Sleeveless Dress
+    url: https://automationexercise.com/product_details/3
+    truth_price: null
+  - id: 22
+    category: apparel_general
+    name: AutomationExercise - Products Listing
+    url: https://automationexercise.com/products
+    truth_price: null
+  - id: 23
+    category: apparel_general
+    name: ScrapeMe - Shop Listing
+    url: https://scrapeme.live/shop/
+    truth_price: null
+  - id: 24
+    category: apparel_general
+    name: DemoBlaze - Home Listing
+    url: https://www.demoblaze.com/
+    truth_price: null
+
+  # Category 5: Reference & Non-Commerce Controls (6)
+  - id: 25
+    category: reference_control
+    name: Example.com
+    url: https://example.com/
+    truth_price: null
+  - id: 26
+    category: reference_control
+    name: HTTPBin HTML
+    url: https://httpbin.org/html
+    truth_price: null
+  - id: 27
+    category: reference_control
+    name: Wikipedia - Web browser
+    url: https://en.wikipedia.org/wiki/Web_browser
+    truth_price: null
+  - id: 28
+    category: reference_control
+    name: MDN - Document
+    url: https://developer.mozilla.org/en-US/docs/Web/API/Document
+    truth_price: null
+  - id: 29
+    category: reference_control
+    name: Python.org
+    url: https://www.python.org/
+    truth_price: null
+  - id: 30
+    category: reference_control
+    name: Le Monde (EN)
+    url: https://www.lemonde.fr/en/
+    truth_price: null

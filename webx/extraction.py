@@ -11,6 +11,7 @@ Preserves the exact extraction order:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import re
 from typing import Any
@@ -201,6 +202,11 @@ def extract_product_with_selectolax(html: str, url: str = "") -> dict[str, Any] 
                     brand_obj = obj.get("brand")
                     brand = brand_obj.get("name", "") if isinstance(brand_obj, dict) else str(brand_obj or "")
                     ids = {k: str(obj[k]) for k in ("gtin", "gtin13", "gtin12", "mpn", "sku") if obj.get(k)}
+                    agg = obj.get("aggregateRating") if isinstance(obj.get("aggregateRating"), dict) else {}
+                    rating = float(agg["ratingValue"]) if agg.get("ratingValue") is not None else None
+                    review_count = int(float(agg["reviewCount"])) if agg.get("reviewCount") is not None else None
+                    img_raw = obj.get("image")
+                    image = img_raw[0] if isinstance(img_raw, list) and img_raw else (img_raw if isinstance(img_raw, str) else "")
                     if raw is not None and str(raw).strip():
                         res = _pack(
                             name=str(obj.get("name") or title)[:180],
@@ -216,6 +222,10 @@ def extract_product_with_selectolax(html: str, url: str = "") -> dict[str, Any] 
                             snippet=f"{raw} {cur}".strip(),
                         )
                         if res:
+                            res["rating"] = rating
+                            res["review_count"] = review_count
+                            res["image"] = image
+                            res["key_specs"] = {}
                             return res
 
     # 3. Microdata
@@ -290,3 +300,201 @@ def extract_main_content(html: str, url: str = "") -> dict[str, Any]:
         return {"ok": bool(text), "method": "selectolax", "content": text}
     except Exception:
         return {"ok": False, "method": "none", "content": ""}
+
+
+def _make_option(base: dict[str, Any], *, tier: str, confidence: str, quoted_source: str = "") -> dict[str, Any]:
+    return {
+        "title": base.get("title") or base.get("name") or "Featured product",
+        "brand": base.get("brand") or "",
+        "price": base.get("price"),
+        "price_value": base.get("price_value"),
+        "currency": base.get("currency") or "USD",
+        "shipping": base.get("shipping") or "shipping unknown",
+        "availability": base.get("availability") or "Unknown",
+        "rating": base.get("rating"),
+        "review_count": base.get("review_count"),
+        "key_specs": base.get("key_specs") or {},
+        "identifiers": base.get("identifiers") or {},
+        "image": base.get("image") or "",
+        "price_type": base.get("price_type") or "exact",
+        "tier": tier,
+        "confidence": confidence,
+        "source_evidence": {
+            "url": base.get("url") or "",
+            "method": base.get("method") or tier,
+            "matched_snippet": base.get("matched_snippet") or "",
+            "quoted_source": quoted_source or base.get("matched_snippet") or "",
+            "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        },
+    }
+
+
+def extract_listing_cards(html: str, url: str = "", max_cards: int = 12) -> list[dict[str, Any]]:
+    """Tier 2: detect repeating product cards by DOM-structure similarity."""
+    try:
+        from selectolax.lexbor import LexborHTMLParser as HTMLParser
+    except ImportError:
+        return []
+
+    tree = HTMLParser(html or "")
+    price_re = re.compile(r"(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*")
+    rating_re = re.compile(r"(\d(?:\.\d)?)\s*(?:/\s*5|out of 5|stars?)", re.I)
+    reviews_re = re.compile(r"\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b", re.I)
+
+    best_cards: list[dict[str, Any]] = []
+    for parent in tree.css("ul, ol, div, section"):
+        groups: dict[tuple[str, str], list[Any]] = {}
+        child = parent.child
+        while child is not None:
+            if child.tag not in {"text", "comment", "script", "style"}:
+                cls = (child.attributes.get("class") or "").split()
+                sig = (child.tag, cls[0] if cls else "")
+                groups.setdefault(sig, []).append(child)
+            child = child.next
+
+        for _sig, siblings in groups.items():
+            if len(siblings) < 2:
+                continue
+            parsed_cards: list[dict[str, Any]] = []
+            for card in siblings[:max_cards]:
+                txt = card.text(separator=" ", strip=True)
+                pm = price_re.search(txt)
+                if not pm:
+                    continue
+                disp, val, norm_by = normalize_price(pm.group(0))
+                if val is None:
+                    continue
+                heading = card.css_first("h1, h2, h3, h4, a[title], a")
+                title = (
+                    (heading.attributes.get("title") if heading else None)
+                    or (heading.text(strip=True) if heading else "")
+                    or txt[:80]
+                ).strip()[:160]
+                if not title:
+                    continue
+                rm = rating_re.search(txt)
+                revm = reviews_re.search(txt)
+                img_el = card.css_first("img")
+                img_url = (img_el.attributes.get("src") or img_el.attributes.get("data-src") or "") if img_el else ""
+                sym = disp[0] if disp and disp[0] in "$£€₹¥" else "$"
+                parsed_cards.append(
+                    _make_option(
+                        {
+                            "title": title,
+                            "price": disp,
+                            "price_value": val,
+                            "currency": _currency_code(sym),
+                            "availability": _parse_availability(txt),
+                            "rating": float(rm.group(1)) if rm else None,
+                            "review_count": int(revm.group(1).replace(",", "")) if revm else None,
+                            "image": img_url,
+                            "url": url,
+                            "method": f"listing-card+{norm_by}",
+                            "matched_snippet": pm.group(0),
+                        },
+                        tier="listing",
+                        confidence="medium",
+                        quoted_source=pm.group(0),
+                    )
+                )
+            if len(parsed_cards) >= 2 and len(parsed_cards) > len(best_cards):
+                best_cards = parsed_cards
+    return best_cards
+
+
+def extract_estimated_with_model(page, router, url: str = "") -> dict[str, Any] | None:
+    """Tier 3: accessibility snapshot + constrained local model. Every value must quote snapshot text."""
+    if page is None or router is None:
+        return None
+    from .perception import get_accessibility_snapshot
+
+    snapshot = get_accessibility_snapshot(page, limit=40)
+    if not snapshot:
+        return None
+    snap_lines = [f"[{item['ref']}] ({item['role']}) {item['name']}" for item in snapshot]
+    snap_blob = "\n".join(snap_lines)
+    schema = {
+        "type": "object",
+        "properties": {
+            "found": {"type": "boolean"},
+            "title": {"type": "string"},
+            "price_text": {"type": "string"},
+            "currency": {"type": "string"},
+            "quoted_source": {"type": "string"},
+        },
+        "required": ["found", "price_text", "quoted_source"],
+        "additionalProperties": False,
+    }
+    prompt = (
+        "Extract the main product price ONLY if clearly stated in the accessibility snapshot below. "
+        "Copy the exact verbatim substring into quoted_source. If unsure, set found=false.\n\n"
+        + snap_blob
+    )
+    out = router.generate_structured([{"role": "user", "content": prompt}], schema, max_tokens=140, timeout=15.0)
+    if not out or not out.get("found"):
+        return None
+    quoted = str(out.get("quoted_source") or "").strip()
+    if not quoted or quoted.lower() not in snap_blob.lower():
+        return None  # Anti-hallucination guard: unquoted value rejected
+    disp, val, norm_by = normalize_price(str(out.get("price_text") or ""), str(out.get("currency") or ""))
+    if val is None:
+        return None
+    sym = disp[0] if disp and disp[0] in "$£€₹¥" else "$"
+    return _make_option(
+        {
+            "title": str(out.get("title") or "Estimated product")[:180],
+            "price": disp,
+            "price_value": val,
+            "currency": _currency_code(sym, str(out.get("currency") or "")),
+            "url": url,
+            "method": f"estimated:snapshot+{norm_by}",
+            "matched_snippet": quoted[:120],
+        },
+        tier="estimated",
+        confidence="low",
+        quoted_source=quoted[:120],
+    )
+
+
+def extract_options(
+    html: str = "",
+    url: str = "",
+    *,
+    page=None,
+    router=None,
+) -> dict[str, Any]:
+    """Unified tiered extraction interface returning {tier, confidence, evidence, options}."""
+    if not html and page is not None:
+        try:
+            html = page.content()
+        except Exception:
+            html = ""
+
+    # Tier 1: structured
+    t1 = extract_product_with_selectolax(html, url)
+    if t1 and t1.get("confidence") == "high":
+        opt = _make_option(t1, tier="structured", confidence="high")
+        return {"tier": "structured", "confidence": "high", "evidence": opt["source_evidence"], "options": [opt]}
+
+    # Tier 2: listing cards
+    cards = extract_listing_cards(html, url)
+    if cards:
+        return {"tier": "listing", "confidence": "medium", "evidence": cards[0]["source_evidence"], "options": cards}
+
+    # Fallback Tier 1 low-confidence DOM/regex if no listing cards
+    if t1:
+        opt = _make_option(t1, tier="structured", confidence=t1.get("confidence", "low"))
+        return {"tier": "structured", "confidence": opt["confidence"], "evidence": opt["source_evidence"], "options": [opt]}
+
+    # Tier 3: estimated via compact snapshot + local model
+    est = extract_estimated_with_model(page, router, url)
+    if est:
+        return {"tier": "estimated", "confidence": "low", "evidence": est["source_evidence"], "options": [est]}
+
+    return {
+        "tier": "unreadable",
+        "confidence": "none",
+        "evidence": {"url": url, "method": "none", "matched_snippet": ""},
+        "options": [],
+        "error": "couldn't read",
+    }

@@ -1810,6 +1810,62 @@
     return { ok: true, reverted };
   }
 
+  function extractListingCards(maxCards = 12) {
+    const priceRe = /(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*/;
+    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?)/i;
+    const reviewsRe = /\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b/i;
+    let best = [];
+
+    for (const parent of document.querySelectorAll("ul, ol, div, section")) {
+      const groups = new Map();
+      for (const child of parent.children) {
+        if (!isVisible(child)) continue;
+        const firstCls = String(child.className || "").trim().split(/\s+/)[0] || "";
+        const sig = `${child.tagName.toLowerCase()}.${firstCls}`;
+        if (!groups.has(sig)) groups.set(sig, []);
+        groups.get(sig).push(child);
+      }
+      for (const siblings of groups.values()) {
+        if (siblings.length < 2) continue;
+        const cards = [];
+        for (const card of siblings.slice(0, maxCards)) {
+          const txt = clampText(card.innerText || card.textContent || "", 400);
+          const pm = txt.match(priceRe);
+          if (!pm) continue;
+          const parsed = parsePrice(pm[0], metaCurrency());
+          if (!parsed) continue;
+          const heading = card.querySelector("h1, h2, h3, h4, a[title], a");
+          const title = clampText(
+            (heading && (heading.getAttribute("title") || heading.innerText || heading.textContent)) || txt,
+            140
+          );
+          if (!title) continue;
+          const rm = txt.match(ratingRe);
+          const revm = txt.match(reviewsRe);
+          const img = card.querySelector("img");
+          cards.push({
+            title,
+            name: title,
+            price: parsed.display,
+            priceValue: Number(parsed.value.toFixed(2)),
+            currency: parsed.currency,
+            availability: parseAvailability(txt),
+            rating: rm ? Number.parseFloat(rm[1]) : null,
+            reviewCount: revm ? Number.parseInt(revm[1].replace(/,/g, ""), 10) : null,
+            image: img ? img.getAttribute("src") || img.getAttribute("data-src") || "" : "",
+            tier: "listing",
+            confidence: "medium",
+            method: "listing-card",
+            url: location.href,
+            matchedSnippet: pm[0],
+          });
+        }
+        if (cards.length >= 2 && cards.length > best.length) best = cards;
+      }
+    }
+    return best;
+  }
+
   async function handleMessage(type, payload) {
     switch (type) {
       case "ping":
@@ -1820,6 +1876,8 @@
         return healAccessibility();
       case "a11y:revert":
         return revertAccessibilityFixes();
+      case "listing:extract":
+        return { ok: true, cards: extractListingCards((payload && payload.maxCards) || 12) };
       case "page:scan":
         return scanPage();
       case "consent:reject": {
