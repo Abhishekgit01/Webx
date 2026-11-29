@@ -2,12 +2,39 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from .base import ProviderError, STTProvider
+
+# Candidate directories where whisper.cpp stores GGML model files.
+_WHISPER_MODEL_DIRS = [
+    Path.home() / ".local" / "share" / "whisper",
+    Path.home() / ".local" / "share" / "whisper-cli",
+    Path("/usr/share/whisper"),
+    Path("/usr/share/whisper-cli"),
+    Path("/usr/share/whisper.cpp"),
+    Path("/opt/whisper"),
+]
+
+
+def _find_whisper_model(model_size: str) -> Path | None:
+    """Return full path to a matching ggml model file, or None if not found."""
+    stem = f"ggml-{model_size}.bin"
+    for d in _WHISPER_MODEL_DIRS:
+        candidate = d / stem
+        if candidate.is_file():
+            return candidate
+    # Also honour WHISPER_MODEL_PATH env override.
+    env_path = os.environ.get("WHISPER_MODEL_PATH")
+    if env_path:
+        p = Path(env_path)
+        if p.is_file():
+            return p
+    return None
 
 
 class WhisperLocalSTTProvider(STTProvider):
@@ -26,7 +53,9 @@ class WhisperLocalSTTProvider(STTProvider):
         except ImportError:
             pass
         if shutil.which("whisper-cli") or shutil.which("whisper-cpp"):
-            return {"ok": True, "provider": self.name, "detail": "whisper.cpp CLI ready"}
+            model_path = _find_whisper_model(self.model)
+            detail = "whisper.cpp CLI ready" if model_path else "whisper.cpp CLI ready (model not found — set WHISPER_MODEL_PATH)"
+            return {"ok": True, "provider": self.name, "detail": detail}
         return {"ok": False, "provider": self.name, "detail": "faster-whisper / whisper-cli not installed"}
 
     def transcribe(self, audio: bytes | str) -> str:
@@ -50,7 +79,12 @@ class WhisperLocalSTTProvider(STTProvider):
                 cli = shutil.which("whisper-cli") or shutil.which("whisper-cpp")
                 if not cli:
                     raise ProviderError("No local Whisper runtime installed.")
-                proc = subprocess.run([cli, "-f", str(path), "-nt"], capture_output=True, text=True, timeout=20, check=True)
+                # Resolve model file path; pass -m explicitly so CWD doesn't matter.
+                model_path = _find_whisper_model(self.model)
+                cmd = [cli, "-f", str(path), "-nt"]
+                if model_path:
+                    cmd += ["-m", str(model_path)]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True)
                 return proc.stdout.strip()
         finally:
             if tmp_path and tmp_path.exists():
