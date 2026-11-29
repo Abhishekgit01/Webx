@@ -51,7 +51,23 @@
     {
       "matches": [
         "http://*/*",
-        "https://*/*"
+        "https://*/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "gpc_inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
       ],
       "js": [
         "overlay.js",
@@ -67,6 +83,11 @@
         "id": "trackers",
         "enabled": true,
         "path": "rules/trackers.json"
+      },
+      {
+        "id": "gpc",
+        "enabled": true,
+        "path": "rules/gpc.json"
       }
     ]
   },

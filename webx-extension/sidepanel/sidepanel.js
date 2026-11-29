@@ -1011,6 +1011,15 @@ async function submitCommand(text, options = {}) {
 
   const transcript = $("transcript");
   if (transcript) transcript.textContent = `“${command}”`;
+
+  if (
+    (/\?$/.test(command) || /^(?:what|when|how|where|can\s+i|is\s+there)\b/i.test(command)) &&
+    !/\b(compare|price|reset|search\s+tabs)\b/i.test(command) &&
+    typeof window.__webxAskTaskQuestion === "function"
+  ) {
+    return window.__webxAskTaskQuestion(command);
+  }
+
   ui.actionPending = true;
   syncControls();
 
@@ -1225,9 +1234,9 @@ function bindEvents() {
         const blob = new Blob([res.wavBytes], { type: "audio/wav" });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
-        audio.play().catch(() => {});
+        audio.play().catch(() => { });
       } else if (res && res.spokenText && typeof speechSynthesis !== "undefined") {
-        try { speechSynthesis.speak(new SpeechSynthesisUtterance(res.spokenText)); } catch (_e) {}
+        try { speechSynthesis.speak(new SpeechSynthesisUtterance(res.spokenText)); } catch (_e) { }
       }
       if (res && res.entry) {
         const logged = await send("loop:logTts", {
@@ -1239,7 +1248,7 @@ function bindEvents() {
         if (logged && logged.receipt) updateReceiptTicket(logged.receipt);
         return logged;
       }
-    } catch (_e) {}
+    } catch (_e) { }
     return null;
   }
 
@@ -1495,6 +1504,265 @@ function bindEvents() {
       }
     });
   }
+
+  // --- Step 4 Feature A: Task Mode ---
+  let taskFocusMode = false;
+  let lastTaskTabId = null;
+
+  async function askTaskQuestion(question, focusMode = taskFocusMode) {
+    const q = String(question || "").trim();
+    if (!q) {
+      showToast("Enter a question first.", true);
+      return null;
+    }
+    try {
+      const res = await send("task:ask", { question: q, focusMode });
+      if (res && res.topMatch && res.topMatch.tabId) {
+        lastTaskTabId = res.topMatch.tabId;
+      }
+      const list = $("task-answers-list");
+      if (list) {
+        list.hidden = false;
+        list.innerHTML = "";
+        const citations = (res && res.citations) || [];
+        if (!citations.length) {
+          const empty = document.createElement("p");
+          empty.className = "field-note";
+          empty.textContent = (res && res.error) || "No matching passage found in open tabs.";
+          list.appendChild(empty);
+        } else {
+          citations.forEach((cit, idx) => {
+            const item = document.createElement("div");
+            item.className = "answer-item";
+            const meta = document.createElement("div");
+            meta.className = "field-note";
+            meta.textContent = `#${idx + 1} · [${cit.tabTitle || "Tab"}] · ${cit.confidence} (${cit.score})`;
+            const quote = document.createElement("p");
+            quote.className = "answer-quote";
+            quote.textContent = cit.quote;
+            const hlBtn = document.createElement("button");
+            hlBtn.type = "button";
+            hlBtn.className = "btn-secondary";
+            hlBtn.textContent = "Highlight";
+            hlBtn.addEventListener("click", () => {
+              send("task:focusCitation", {
+                tabId: cit.tabId,
+                blockIdx: cit.blockIdx,
+                quote: cit.quote,
+                label: `Cited Answer · #${idx + 1}`,
+                focusMode: taskFocusMode,
+              }).catch(() => { });
+            });
+            item.appendChild(meta);
+            item.appendChild(quote);
+            item.appendChild(hlBtn);
+            list.appendChild(item);
+          });
+        }
+      }
+      if (res && res.receipt) updateReceiptTicket(res.receipt);
+      if (res && res.ok) {
+        setStatusPill("done", "Done, verified", "✓");
+        if (res.spokenText) await narrate(res.spokenText);
+      }
+      return res;
+    } catch (err) {
+      showToast(messageOf(err), true);
+      return null;
+    }
+  }
+  window.__webxAskTaskQuestion = (q) => askTaskQuestion(q, taskFocusMode);
+
+  if ($("task-ask-btn")) {
+    $("task-ask-btn").addEventListener("click", () => {
+      const q = ($("task-question-input") && $("task-question-input").value) || "";
+      askTaskQuestion(q, taskFocusMode);
+    });
+  }
+  if ($("task-question-input")) {
+    $("task-question-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        askTaskQuestion(e.target.value, taskFocusMode);
+      }
+    });
+  }
+  if ($("focus-mode-toggle")) {
+    $("focus-mode-toggle").addEventListener("click", async () => {
+      taskFocusMode = !taskFocusMode;
+      const btn = $("focus-mode-toggle");
+      btn.setAttribute("aria-pressed", String(taskFocusMode));
+      btn.textContent = taskFocusMode ? "Focus mode: ON" : "Focus mode";
+      await send("task:setFocusMode", { tabId: lastTaskTabId, enabled: taskFocusMode }).catch(() => null);
+      narrate(taskFocusMode ? "Focus mode enabled." : "Focus mode disabled.");
+    });
+  }
+
+  // --- Step 4 Feature B: Form Autopilot & Local Profile Vault ---
+  const PROFILE_FIELDS = [
+    "full_name", "first_name", "last_name", "email", "phone",
+    "organization", "role", "city", "postal_code", "country",
+    "website", "github", "linkedin", "bio_notes",
+  ];
+  const DEMO_PROFILE = {
+    full_name: "Aarav Mehta",
+    first_name: "Aarav",
+    last_name: "Mehta",
+    email: "aarav.mehta@example.edu",
+    phone: "+91-9876543210",
+    organization: "National Institute of Technology",
+    role: "Research Intern",
+    city: "Bengaluru",
+    postal_code: "560001",
+    country: "India",
+    website: "https://aaravmehta.example.dev",
+    github: "https://github.com/aarav-mehta",
+    linkedin: "https://linkedin.com/in/aarav-mehta",
+    bio_notes: "Building accessible, privacy-first browser tools.",
+  };
+
+  function readProfileFromInputs() {
+    const profile = {};
+    for (const f of PROFILE_FIELDS) {
+      const el = $(`pv-${f}`);
+      profile[f] = el ? String(el.value || "").trim() : "";
+    }
+    return profile;
+  }
+
+  function writeProfileToInputs(profile = {}) {
+    for (const f of PROFILE_FIELDS) {
+      const el = $(`pv-${f}`);
+      if (el && profile[f] !== undefined) el.value = String(profile[f] || "");
+    }
+  }
+
+  async function saveProfileVault(silent = false) {
+    const profile = readProfileFromInputs();
+    await chrome.storage.local.set({ webxProfileVault: profile });
+    if (!silent) showToast("Profile saved locally on this device.");
+    return profile;
+  }
+
+  if ($("load-demo-profile-btn")) {
+    $("load-demo-profile-btn").addEventListener("click", async () => {
+      writeProfileToInputs(DEMO_PROFILE);
+      await chrome.storage.local.set({ webxProfileVault: DEMO_PROFILE });
+      showToast("Demo profile loaded into local vault.");
+    });
+  }
+  if ($("save-profile-vault-btn")) {
+    $("save-profile-vault-btn").addEventListener("click", () => saveProfileVault(false));
+  }
+  for (const f of PROFILE_FIELDS) {
+    const el = $(`pv-${f}`);
+    if (el) el.addEventListener("change", () => saveProfileVault(true));
+  }
+
+  if ($("fill-form-autopilot-btn")) {
+    $("fill-form-autopilot-btn").addEventListener("click", async () => {
+      try {
+        const profile = await saveProfileVault(true);
+        const res = await send("autopilot:fill", { profile });
+        const box = $("autopilot-mapping");
+        if (box) {
+          box.hidden = false;
+          box.innerHTML = "";
+          for (const r of (res && res.fillResults) || []) {
+            const row = document.createElement("div");
+            row.className = "mapping-item";
+            row.textContent = `${r.label} → ${r.observed} ${r.verified ? "✓" : "!"}`;
+            box.appendChild(row);
+          }
+          for (const sk of (res && res.skippedSensitive) || []) {
+            const row = document.createElement("div");
+            row.className = "mapping-item";
+            row.textContent = `Skipped sensitive (${sk.label}) — untouched`;
+            box.appendChild(row);
+          }
+        }
+        if (res && res.ok) {
+          handleLoopResponse(res);
+        } else {
+          showToast((res && res.error) || "Form Autopilot could not match fields", true);
+        }
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  // --- Step 4 Feature C: Trap & Cookie/GPC Shield ---
+  function renderTrapResults(res) {
+    if (!res) return;
+    if ($("gpc-observation") && res.gpcObservation) {
+      $("gpc-observation").textContent = res.gpcObservation;
+    }
+    if ($("gpc-status-pill")) {
+      $("gpc-status-pill").textContent = res.gpcActive ? "Sec-GPC: 1 active" : "Sec-GPC: 1 header";
+    }
+    const list = $("trap-list");
+    if (!list) return;
+    list.hidden = false;
+    list.innerHTML = "";
+
+    const items = [];
+    if (res.cookieBanner && res.cookieBanner.found) {
+      items.push(`Cookie banner detected (${res.cookieBanner.rejectText || "banner"})`);
+    }
+    if (res.consentRejected) {
+      items.push(`Rejected cookie banner (${res.consentMethod || "clicked"})`);
+    }
+    for (const c of res.disarmedCheckboxes || []) {
+      items.push(`Unchecked opt-in: ${c.text} ${c.disarmed ? "✓" : "!"}`);
+    }
+    for (const t of res.traps || res.remainingWarnings || []) {
+      items.push(`${t.label}: ${t.text}`);
+    }
+    if (!items.length) items.push("No active traps or banners found.");
+    for (const txt of items) {
+      const div = document.createElement("div");
+      div.className = "trap-item";
+      div.textContent = txt;
+      list.appendChild(div);
+    }
+  }
+
+  if ($("scan-traps-btn")) {
+    $("scan-traps-btn").addEventListener("click", async () => {
+      try {
+        const res = await send("trap:scan");
+        if (res && res.ok) renderTrapResults(res);
+        else showToast((res && res.error) || "Trap scan failed", true);
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  if ($("disarm-traps-btn")) {
+    $("disarm-traps-btn").addEventListener("click", async () => {
+      try {
+        const res = await send("trap:disarm");
+        if (res && res.ok) {
+          renderTrapResults(res);
+          if (res.receipt) updateReceiptTicket(res.receipt);
+          setStatusPill("done", "Done, verified", "✓");
+          if (res.spokenSummary) await narrate(res.spokenSummary);
+        } else {
+          showToast((res && res.error) || "Trap disarm failed", true);
+        }
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  chrome.storage.local.get("webxProfileVault").then((stored) => {
+    if (stored && stored.webxProfileVault) {
+      writeProfileToInputs(stored.webxProfileVault);
+    }
+  }).catch(() => { });
 
   chrome.storage.session.onChanged.addListener((changes, area) => {
     if (area !== "session" || !changes.webxState) return;

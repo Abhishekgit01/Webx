@@ -1,0 +1,29 @@
+{
+  "task_mode": {
+    "passed": true,
+    "evidence_boxes": 1,
+    "focus_mode_active": true,
+    "receipt_actions": [
+      "task_mode_answer",
+      "tts_speak",
+      "tts_speak"
+    ]
+  },
+  "form_autopilot": {
+    "passed": true,
+    "filled_count": 8,
+    "sensitive_untouched": true,
+    "paused_before_submit": true,
+    "submitted_after_approve": true,
+    "receipt_valid": true
+  },
+  "trap_shield": {
+    "passed": true,
+    "gpc_dom_signal": true,
+    "badges_before_disarm": 4,
+    "banner_hidden": true,
+    "checkboxes_unchecked": true,
+    "badges_after_disarm": 2,
+    "receipt_valid": true
+  }
+}

@@ -1738,12 +1738,14 @@
 
   function inferAccessibleName(el) {
     const candidates = [
+      labelText(el),
       el.getAttribute("title"),
       el.getAttribute("placeholder"),
       el.getAttribute("name"),
       el.querySelector("svg title") && el.querySelector("svg title").textContent,
       el.querySelector("img[alt]") && el.querySelector("img[alt]").getAttribute("alt"),
       el.previousElementSibling && el.previousElementSibling.innerText,
+      el.parentElement && el.parentElement.querySelector("label, span, .label") && el.parentElement.querySelector("label, span, .label").innerText,
     ];
     for (const c of candidates) {
       const cleaned = clampText(c || "", 80);
@@ -1837,7 +1839,7 @@
           }
         }
       }
-    } catch (_e) {}
+    } catch (_e) { }
 
     for (const sel of [
       'input[role="searchbox"]',
@@ -2038,6 +2040,402 @@
     return { ok: true, verified, healed, observedValue, urlChanged, snapshot: afterSnap };
   }
 
+  // --- Step 4 Feature A: Task Mode ---
+  let lastTaskBlocks = [];
+  let lastTaskHighlight = null;
+
+  function findMainContainer(el) {
+    if (el && el.closest) {
+      const m = el.closest("main, article, [role='main']");
+      if (m) return m;
+      const sec = el.closest("section");
+      if (sec && (sec.innerText || sec.textContent || "").length > 160) return sec;
+    }
+    return document.querySelector("main, article, [role='main']") || document.body;
+  }
+
+  function buildCssPath(el) {
+    const parts = [];
+    let cur = el;
+    for (let i = 0; i < 4 && cur && cur.nodeType === 1; i++) {
+      let part = cur.tagName.toLowerCase();
+      if (cur.id) {
+        parts.unshift(`${part}#${cur.id}`);
+        break;
+      }
+      const cls = String(cur.className || "").trim().split(/\s+/).filter(Boolean)[0];
+      if (cls) part += `.${cls}`;
+      parts.unshift(part);
+      cur = cur.parentElement;
+    }
+    return parts.join(" > ");
+  }
+
+  function extractContentBlocks() {
+    lastTaskBlocks = [];
+    const blocks = [];
+    let currentHeading = "";
+    const seenTexts = new Set();
+    const noiseSel = "nav, footer, header, aside, [role='navigation'], [role='banner'], [role='contentinfo'], #cookie-banner, #onetrust-banner-sdk, #CybotCookiebotDialog, [data-webx-consent]";
+
+    for (const el of document.querySelectorAll("h1, h2, h3, h4, p, li, dd, blockquote, td")) {
+      if (!isVisible(el)) continue;
+      if (el.closest(noiseSel)) continue;
+      const tag = el.tagName.toLowerCase();
+      const txt = clampText(el.innerText || el.textContent || "", 800);
+      if (!txt) continue;
+      if (tag === "h1" || tag === "h2" || tag === "h3" || tag === "h4") {
+        currentHeading = txt;
+        continue;
+      }
+      if (txt.length < 18 && !/\d|[$£€₹]/.test(txt)) continue;
+      if (seenTexts.has(txt)) continue;
+      seenTexts.add(txt);
+      const blockIdx = lastTaskBlocks.length;
+      lastTaskBlocks.push(el);
+      blocks.push({
+        blockIdx,
+        text: txt,
+        heading: currentHeading,
+        selector: buildCssPath(el),
+        tag,
+        inMain: Boolean(el.closest("main, article, [role='main']")),
+      });
+    }
+    return { ok: true, title: document.title || "", url: location.href, blocks };
+  }
+
+  function highlightTaskAnswer(payload = {}) {
+    let el = payload.blockIdx !== undefined ? lastTaskBlocks[payload.blockIdx] : null;
+    if ((!el || !el.isConnected) && payload.quote) {
+      const q = String(payload.quote).slice(0, 80);
+      el = Array.from(document.querySelectorAll("p, li, dd, blockquote, td")).find(
+        (node) => isVisible(node) && (node.innerText || node.textContent || "").includes(q)
+      ) || null;
+    }
+    if (!el) return { ok: false, error: "Answer element not found on page" };
+    el.scrollIntoView({ behavior: "instant", block: "center" });
+    const mainEl = findMainContainer(el);
+    lastTaskHighlight = {
+      element: el,
+      mainEl,
+      label: payload.label || "Cited Answer · #1",
+      quote: payload.quote || "",
+    };
+    if (window.__webxOverlay) {
+      window.__webxOverlay.render({
+        evidenceHighlights: [lastTaskHighlight],
+        focusMode: Boolean(payload.focusMode),
+        focusMainElement: mainEl,
+        reason: payload.reason || "Cited Answer",
+      });
+    }
+    return { ok: true, highlighted: true, focusMode: Boolean(payload.focusMode) };
+  }
+
+  function setTaskFocusMode(payload = {}) {
+    if (!window.__webxOverlay || typeof window.__webxOverlay.setFocusMode !== "function") {
+      return { ok: false, error: "Overlay focus mode unavailable" };
+    }
+    const enabled = Boolean(payload && payload.enabled);
+    const mainEl = (lastTaskHighlight && lastTaskHighlight.mainEl) || document.querySelector("main, article, [role='main']") || document.body;
+    window.__webxOverlay.setFocusMode(enabled, mainEl);
+    return { ok: true, focusMode: window.__webxOverlay.isFocusModeActive() };
+  }
+
+  // --- Step 4 Feature B: Smart Form Autopilot ---
+  const lastAutopilotControls = new Map();
+
+  function isSensitiveControl(el) {
+    if (!el || !(el instanceof Element)) return false;
+    const type = String(el.getAttribute("type") || "").toLowerCase();
+    if (type === "password" || type === "hidden") return true;
+    const meta = [
+      el.getAttribute("autocomplete") || "",
+      el.getAttribute("name") || "",
+      el.getAttribute("id") || "",
+      el.getAttribute("placeholder") || "",
+      el.getAttribute("aria-label") || "",
+      labelText(el) || "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    if (/(password|current-password|new-password|passcode|cc-number|cc-csc|cc-exp|credit\s*card|card\s*number|cardnumber|cvv|cvc|ssn|social\s*security)/i.test(meta)) {
+      return true;
+    }
+    if (/\bpin\b(?!\s*code)/i.test(meta) && !/\bpincode\b|\bpostal\b/i.test(meta)) {
+      return true;
+    }
+    return false;
+  }
+
+  function inspectAutopilotControls(payload = {}) {
+    if (!payload || payload.heal !== false) {
+      healAccessibility();
+    }
+    lastAutopilotControls.clear();
+    const controls = [];
+    let idx = 0;
+    for (const el of document.querySelectorAll("input, textarea, select")) {
+      if (!isVisible(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      const type = String(el.getAttribute("type") || (tag === "textarea" ? "textarea" : tag === "select" ? "select-one" : "text")).toLowerCase();
+      if (["checkbox", "radio", "submit", "button", "file", "image", "reset"].includes(type)) continue;
+      idx += 1;
+      const ref = `ap-${idx}`;
+      el.setAttribute("data-webx-ref", ref);
+      lastAutopilotControls.set(ref, el);
+      const lText = labelText(el) || inferAccessibleName(el);
+      controls.push({
+        ref,
+        tag,
+        type,
+        name: el.getAttribute("name") || "",
+        id: el.getAttribute("id") || "",
+        placeholder: el.getAttribute("placeholder") || "",
+        ariaLabel: el.getAttribute("aria-label") || "",
+        labelText: lText,
+        autocomplete: el.getAttribute("autocomplete") || "",
+        value: String(el.value || ""),
+        isSensitive: isSensitiveControl(el),
+      });
+    }
+
+    let submitButton = null;
+    const subEl = findSubmitButton(document) || Array.from(document.querySelectorAll("button, input[type='submit']")).find(
+      (b) => isVisible(b) && /(submit|apply|register|send|save|place\s*order|continue)/i.test(buttonText(b))
+    );
+    if (subEl) {
+      const subRef = "ap-submit";
+      subEl.setAttribute("data-webx-ref", subRef);
+      submitButton = {
+        ref: subRef,
+        name: buttonText(subEl) || subEl.getAttribute("aria-label") || "Submit",
+        text: buttonText(subEl) || "Submit",
+      };
+    }
+
+    return { ok: true, url: location.href, controls, submitButton };
+  }
+
+  function fillAutopilotControls(payload = {}) {
+    const assignments = Array.isArray(payload.assignments) ? payload.assignments : [];
+    const results = [];
+    const skippedSensitive = [];
+    const filledEls = [];
+
+    for (const a of assignments) {
+      if (!a || !a.ref) continue;
+      const el = lastAutopilotControls.get(a.ref) || document.querySelector(`[data-webx-ref="${CSS.escape(a.ref)}"]`);
+      if (!el || !el.isConnected) continue;
+      if (isSensitiveControl(el)) {
+        skippedSensitive.push({
+          ref: a.ref,
+          label: a.label || a.profileField || "sensitive",
+          reason: "Sensitive control refused",
+        });
+        continue;
+      }
+      const valStr = String(a.value ?? "");
+      if (el.tagName.toLowerCase() === "select") {
+        const lower = valStr.toLowerCase();
+        const opt = Array.from(el.options).find(
+          (o) => String(o.value || "").toLowerCase() === lower || String(o.text || "").toLowerCase().includes(lower)
+        );
+        if (opt) {
+          el.value = opt.value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } else {
+        setFieldValue(el, valStr);
+      }
+      const observed = String(el.value || "");
+      results.push({
+        ref: a.ref,
+        profileField: a.profileField,
+        label: a.label || a.profileField,
+        expected: valStr,
+        observed,
+        verified: observed === valStr || (el.tagName.toLowerCase() === "select" && observed.length > 0),
+      });
+      filledEls.push(el);
+    }
+
+    const verifiedCount = results.filter((r) => r.verified).length;
+    if (window.__webxOverlay && filledEls.length) {
+      window.__webxOverlay.render({
+        filledHighlights: filledEls.map((e) => ({ element: e })),
+        reason: `Form Autopilot verified ${verifiedCount} field(s)`,
+      });
+    }
+    return { ok: true, results, skippedSensitive, url: location.href };
+  }
+
+  // --- Step 4 Feature C: Trap & Cookie/GPC Shield ---
+  let lastTrapEntries = [];
+
+  function scanPageTraps() {
+    lastTrapEntries = [];
+    const seenEls = new Set();
+
+    // 1. Pre-ticked checkboxes / opt-in radios
+    for (const el of document.querySelectorAll("input[type='checkbox'], [role='checkbox'], input[type='radio']")) {
+      const checked = el.checked === true || el.getAttribute("aria-checked") === "true";
+      if (!checked) continue;
+      if (!isVisible(el) && !(el.parentElement && isVisible(el.parentElement))) continue;
+      const txt = clampText(labelText(el) || (el.parentElement && (el.parentElement.innerText || el.parentElement.textContent)) || "Pre-ticked opt-in", 180);
+      seenEls.add(el);
+      lastTrapEntries.push({
+        element: el,
+        kind: "pre_ticked",
+        label: "⚠️ Pre-ticked opt-in",
+        severity: "warn",
+        text: txt,
+      });
+    }
+
+    // 2. Fine-print clauses (auto-renewal & hidden fees)
+    const renewRe = /\b(?:auto[-\s]?renew|automatically\s+billed|charged\s+after|recurring\s+charge|subscription\s+renews|agree\s+to\s+recurring)\b/i;
+    const feeRe = /\b(?:convenience\s+fee|processing\s+fee|service\s+fee|non-refundable|restocking\s+fee)\b/i;
+    for (const el of document.querySelectorAll("p, span, label, small, li, div")) {
+      if (!isVisible(el) || seenEls.has(el)) continue;
+      if (el.tagName.toLowerCase() === "div" && el.querySelector("p, div")) continue;
+      const txt = clampText(el.innerText || el.textContent || "", 500);
+      if (!txt || txt.length > 450) continue;
+      if (renewRe.test(txt)) {
+        seenEls.add(el);
+        lastTrapEntries.push({
+          element: el,
+          kind: "auto_renewal",
+          label: "⚠️ Auto-renewal clause",
+          severity: "danger",
+          text: txt,
+        });
+      } else if (feeRe.test(txt)) {
+        seenEls.add(el);
+        lastTrapEntries.push({
+          element: el,
+          kind: "hidden_fee",
+          label: "⚠️ Hidden fee mention",
+          severity: "warn",
+          text: txt,
+        });
+      }
+    }
+
+    // 3. Confirmshaming controls
+    const shameRe = /\b(?:no\s+thanks,?\s+i\s+hate|prefer\s+paying\s+full|don't\s+want\s+to\s+save|hate\s+saving\s+money|i'll\s+risk)\b/i;
+    for (const el of document.querySelectorAll("button, a, [role='button'], span")) {
+      if (!isVisible(el) || seenEls.has(el)) continue;
+      const txt = clampText(buttonText(el) || el.innerText || el.textContent || "", 160);
+      if (shameRe.test(txt)) {
+        seenEls.add(el);
+        lastTrapEntries.push({
+          element: el,
+          kind: "confirmshaming",
+          label: "⚠️ Confirmshaming",
+          severity: "danger",
+          text: txt,
+        });
+      }
+    }
+
+    const banner = findConsentBanner();
+    const rejectBtn = banner ? findRejectButton(banner) : null;
+    const gpcActive = navigator.globalPrivacyControl === true;
+    const gpcObservation = banner
+      ? "Sec-GPC: 1 active; observed behavior: consent banner still displayed on page."
+      : "Sec-GPC: 1 active; observed behavior: no consent banner displayed on page.";
+
+    if (window.__webxOverlay && lastTrapEntries.length) {
+      window.__webxOverlay.render({
+        trapBadges: lastTrapEntries.map((t) => ({
+          element: t.element,
+          label: t.label,
+          severity: t.severity,
+          category: t.kind,
+          detail: t.text,
+        })),
+        reason: `Trap Shield found ${lastTrapEntries.length} item(s)`,
+      });
+    }
+
+    return {
+      ok: true,
+      url: location.href,
+      gpcActive,
+      gpcObservation,
+      cookieBanner: { found: Boolean(banner), rejectText: rejectBtn ? buttonText(rejectBtn) : "" },
+      traps: lastTrapEntries.map((t, i) => ({ idx: i, kind: t.kind, label: t.label, severity: t.severity, text: t.text })),
+    };
+  }
+
+  async function disarmTraps() {
+    scanPageTraps();
+    const consent = await rejectConsent({ auto: false });
+    const disarmedCheckboxes = [];
+    const remainingEntries = [];
+
+    for (const entry of lastTrapEntries) {
+      if (entry.kind === "pre_ticked" && entry.element && entry.element.isConnected) {
+        const el = entry.element;
+        if (el.checked === true) {
+          el.checked = false;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (el.getAttribute("aria-checked") === "true") {
+          el.setAttribute("aria-checked", "false");
+          el.click();
+        }
+        const observedChecked = Boolean(el.checked === true || el.getAttribute("aria-checked") === "true");
+        disarmedCheckboxes.push({
+          text: entry.text,
+          disarmed: !observedChecked,
+          observedChecked,
+        });
+      } else {
+        remainingEntries.push(entry);
+      }
+    }
+
+    lastTrapEntries = remainingEntries;
+    if (window.__webxOverlay) {
+      if (remainingEntries.length) {
+        window.__webxOverlay.render({
+          trapBadges: remainingEntries.map((t) => ({
+            element: t.element,
+            label: t.label,
+            severity: t.severity,
+            category: t.kind,
+            detail: t.text,
+          })),
+          reason: `Trap Shield disarmed ${disarmedCheckboxes.length} opt-in(s)`,
+        });
+      } else {
+        window.__webxOverlay.destroy();
+      }
+    }
+
+    const bannerAfter = findConsentBanner();
+    const gpcActive = navigator.globalPrivacyControl === true;
+    const gpcObservation = bannerAfter
+      ? "Sec-GPC: 1 active; observed behavior: consent banner still displayed on page."
+      : "Sec-GPC: 1 active; observed behavior: consent banner dismissed and no longer displayed.";
+
+    return {
+      ok: true,
+      url: location.href,
+      consentRejected: Boolean(consent && consent.rejected),
+      consentMethod: (consent && consent.method) || "none",
+      disarmedCheckboxes,
+      remainingWarnings: remainingEntries.map((t) => ({ kind: t.kind, label: t.label, text: t.text })),
+      gpcActive,
+      gpcObservation,
+    };
+  }
+
   async function handleMessage(type, payload) {
     switch (type) {
       case "ping":
@@ -2066,12 +2464,12 @@
           ...it,
           onJump: it.isCurrentTab && it.cardIdx !== undefined
             ? () => {
-                const el = lastCardElements[it.cardIdx];
-                if (el) {
-                  el.scrollIntoView({ behavior: "smooth", block: "center" });
-                  window.__webxOverlay.render({ ...(lastSearchOverlayPayload || {}), highlights: [{ element: el }] });
-                }
+              const el = lastCardElements[it.cardIdx];
+              if (el) {
+                el.scrollIntoView({ behavior: "smooth", block: "center" });
+                window.__webxOverlay.render({ ...(lastSearchOverlayPayload || {}), highlights: [{ element: el }] });
               }
+            }
             : undefined,
         }));
         lastSearchOverlayPayload = {
@@ -2152,6 +2550,20 @@
       }
       case "form:fillAndSubmit":
         return fillAndSubmit(payload || {});
+      case "task:extractBlocks":
+        return extractContentBlocks();
+      case "task:highlightAnswer":
+        return highlightTaskAnswer(payload || {});
+      case "task:setFocusMode":
+        return setTaskFocusMode(payload || {});
+      case "form:inspectControls":
+        return inspectAutopilotControls(payload || {});
+      case "form:fillAutopilot":
+        return fillAutopilotControls(payload || {});
+      case "trap:scan":
+        return scanPageTraps();
+      case "trap:disarm":
+        return disarmTraps();
       default:
         return { ok: false, error: `Unknown content command: ${type}` };
     }

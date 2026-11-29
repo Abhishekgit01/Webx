@@ -33,6 +33,43 @@
       pointer-events: none;
       transition: transform 120ms ease;
     }
+    .focus-scrim {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .evidence-box {
+      position: fixed;
+      border: 2.5px solid #38bdf8;
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.12);
+      box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.18);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .filled-box {
+      position: fixed;
+      border: 2px solid #22c55e;
+      border-radius: 8px;
+      background: rgba(34, 197, 94, 0.08);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .trap-box {
+      position: fixed;
+      border: 2px dashed #f59e0b;
+      border-radius: 6px;
+      background: rgba(245, 158, 11, 0.09);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .trap-box-danger {
+      border-color: #ef4444;
+      background: rgba(239, 68, 68, 0.10);
+    }
     .card-badge-wrap {
       position: fixed;
       display: inline-flex;
@@ -60,6 +97,9 @@
     }
     .pill-best { background: #15803d; color: #ffffff; border-color: #15803d; }
     .pill-low { background: #18181b; color: #fafafa; border-color: #18181b; }
+    .evidence-pill { background: #0284c7; color: #ffffff; border-color: #0284c7; }
+    .pill-warn { background: #d97706; color: #ffffff; border-color: #d97706; }
+    .pill-danger { background: #dc2626; color: #ffffff; border-color: #dc2626; }
     .pill-rank {
       position: fixed;
       top: 14px;
@@ -310,6 +350,59 @@
     rootEl.innerHTML = "";
     rootEl.style.display = hiddenByUser ? "none" : "block";
 
+    // 0. Focus Mode SVG scrim (dims viewport except main content & evidence highlights)
+    if (currentData.focusMode) {
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("class", "focus-scrim");
+      svg.setAttribute("viewBox", `0 0 ${window.innerWidth} ${window.innerHeight}`);
+      svg.setAttribute("preserveAspectRatio", "none");
+      const defs = document.createElementNS(svgNS, "defs");
+      const mask = document.createElementNS(svgNS, "mask");
+      const maskId = "webx-focus-mask";
+      mask.setAttribute("id", maskId);
+      const fullRect = document.createElementNS(svgNS, "rect");
+      fullRect.setAttribute("x", "0");
+      fullRect.setAttribute("y", "0");
+      fullRect.setAttribute("width", String(window.innerWidth));
+      fullRect.setAttribute("height", String(window.innerHeight));
+      fullRect.setAttribute("fill", "white");
+      mask.appendChild(fullRect);
+
+      const punchHole = (el, pad = 8) => {
+        if (!el || !el.isConnected) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return;
+        const hole = document.createElementNS(svgNS, "rect");
+        hole.setAttribute("x", String(Math.max(0, r.left - pad)));
+        hole.setAttribute("y", String(Math.max(0, r.top - pad)));
+        hole.setAttribute("width", String(r.width + pad * 2));
+        hole.setAttribute("height", String(r.height + pad * 2));
+        hole.setAttribute("rx", "10");
+        hole.setAttribute("fill", "black");
+        mask.appendChild(hole);
+      };
+
+      if (currentData.focusMainElement) {
+        punchHole(currentData.focusMainElement, 10);
+      }
+      for (const ev of currentData.evidenceHighlights || []) {
+        if (ev && ev.element) punchHole(ev.element, 8);
+      }
+
+      defs.appendChild(mask);
+      svg.appendChild(defs);
+      const scrimRect = document.createElement("rect");
+      scrimRect.setAttribute("x", "0");
+      scrimRect.setAttribute("y", "0");
+      scrimRect.setAttribute("width", String(window.innerWidth));
+      scrimRect.setAttribute("height", String(window.innerHeight));
+      scrimRect.setAttribute("fill", "rgba(9, 12, 18, 0.72)");
+      scrimRect.setAttribute("mask", `url(#${maskId})`);
+      svg.appendChild(scrimRect);
+      rootEl.appendChild(svg);
+    }
+
     // 1. Source element highlight boxes (drawn in shadow DOM, never touching page DOM)
     for (const target of currentData.highlights || []) {
       const el = target && target.element;
@@ -323,6 +416,73 @@
       box.style.width = `${rect.width + 6}px`;
       box.style.height = `${rect.height + 6}px`;
       rootEl.appendChild(box);
+    }
+
+    // 1b. Form Autopilot filled input highlights
+    for (const target of currentData.filledHighlights || []) {
+      const el = target && target.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      const box = document.createElement("div");
+      box.className = "filled-box";
+      box.style.left = `${Math.max(0, rect.left - 3)}px`;
+      box.style.top = `${Math.max(0, rect.top - 3)}px`;
+      box.style.width = `${rect.width + 6}px`;
+      box.style.height = `${rect.height + 6}px`;
+      rootEl.appendChild(box);
+    }
+
+    // 1c. Task Mode evidence highlights
+    for (let idx = 0; idx < (currentData.evidenceHighlights || []).length; idx++) {
+      const ev = currentData.evidenceHighlights[idx];
+      const el = ev && ev.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      const box = document.createElement("div");
+      box.className = "evidence-box";
+      box.style.left = `${Math.max(0, rect.left - 4)}px`;
+      box.style.top = `${Math.max(0, rect.top - 4)}px`;
+      box.style.width = `${rect.width + 8}px`;
+      box.style.height = `${rect.height + 8}px`;
+      rootEl.appendChild(box);
+
+      const wrap = document.createElement("div");
+      wrap.className = "card-badge-wrap";
+      wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 220, rect.left))}px`;
+      wrap.style.top = `${Math.max(4, rect.top - 38)}px`;
+      const pill = document.createElement("span");
+      pill.className = "pill evidence-pill";
+      pill.textContent = ev.label || `Cited Answer · #${idx + 1}`;
+      wrap.appendChild(pill);
+      rootEl.appendChild(wrap);
+    }
+
+    // 1d. Trap & Cookie Shield warning badges (separate from cardBadges tier gating)
+    for (const trap of currentData.trapBadges || []) {
+      const el = trap && trap.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      const isDanger = trap.severity === "danger" || trap.category === "confirmshaming";
+      const box = document.createElement("div");
+      box.className = `trap-box${isDanger ? " trap-box-danger" : ""}`;
+      box.style.left = `${Math.max(0, rect.left - 3)}px`;
+      box.style.top = `${Math.max(0, rect.top - 3)}px`;
+      box.style.width = `${rect.width + 6}px`;
+      box.style.height = `${rect.height + 6}px`;
+      rootEl.appendChild(box);
+
+      const wrap = document.createElement("div");
+      wrap.className = "card-badge-wrap trap-badge-wrap";
+      wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 240, rect.left))}px`;
+      wrap.style.top = `${Math.max(4, rect.top - 38)}px`;
+      const pill = document.createElement("span");
+      pill.className = `pill ${isDanger ? "pill-danger" : "pill-warn"}`;
+      pill.textContent = trap.label || "Warning";
+      wrap.appendChild(pill);
+      rootEl.appendChild(wrap);
     }
 
     // 2. Surface A: Per-card badges on listing pages (only for Tier 1-2 at medium+ confidence, never when trayOnly)
@@ -490,7 +650,7 @@
             try {
               const msgType = item.cardIdx !== undefined ? "tab:focusAndHighlight" : "tab:focus";
               chrome.runtime.sendMessage({ __webx: true, type: msgType, payload: { tabId: item.tabId, cardIdx: item.cardIdx } });
-            } catch (_e) {}
+            } catch (_e) { }
           }
         });
         tdBtn.appendChild(openBtn);
@@ -506,7 +666,8 @@
   }
 
   function render(data) {
-    if (isSensitiveField(document.activeElement) || /login|signin|checkout|payment/i.test(location.href)) {
+    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.evidenceHighlights));
+    if (isSensitiveField(document.activeElement) || (!isSuperpower && /login|signin|checkout|payment/i.test(location.href))) {
       return;
     }
     hiddenByUser = false;
@@ -558,5 +719,55 @@
         })
         : [],
     getFocusableCount: () => (rootEl ? rootEl.querySelectorAll("button, input, [tabindex]").length : 0),
+    setFocusMode: (enabled, mainEl) => {
+      const nextData = Object.assign({}, currentData || {}, {
+        focusMode: Boolean(enabled),
+        focusMainElement: mainEl || (currentData && currentData.focusMainElement) || null,
+      });
+      if (enabled && (!host || !host.isConnected)) {
+        render(nextData);
+      } else {
+        currentData = nextData;
+        lastRenderedData = currentData;
+        if (host && host.isConnected) renderContent();
+      }
+      return Boolean(enabled);
+    },
+    isFocusModeActive: () => Boolean(host && host.isConnected && !hiddenByUser && currentData && currentData.focusMode),
+    getEvidenceBoxes: () =>
+      rootEl
+        ? Array.from(rootEl.querySelectorAll(".evidence-box")).map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        })
+        : [],
+    getTrapBadges: () =>
+      rootEl
+        ? Array.from(rootEl.querySelectorAll(".trap-badge-wrap")).map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent || "", left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        })
+        : [],
+    getFilledBoxes: () =>
+      rootEl
+        ? Array.from(rootEl.querySelectorAll(".filled-box")).map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        })
+        : [],
   };
+
+  document.addEventListener("__webx_overlay_req", () => {
+    const method = document.documentElement.getAttribute("data-webx-method");
+    const argsRaw = document.documentElement.getAttribute("data-webx-args");
+    let args;
+    if (argsRaw) {
+      try { args = JSON.parse(argsRaw); } catch (_e) { args = argsRaw; }
+    }
+    const api = window.__webxOverlay;
+    if (api && typeof api[method] === "function") {
+      const res = args !== undefined ? api[method](args) : api[method]();
+      document.documentElement.setAttribute("data-webx-res", JSON.stringify(res !== undefined ? res : null));
+    }
+  });
 })();

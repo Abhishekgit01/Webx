@@ -323,18 +323,77 @@ button,
 
 /* Inputs & Tables */
 input[type="text"],
+input[type="email"],
+input[type="tel"],
 input[type="url"],
 input[type="password"],
-input[type="search"] {
+input[type="search"],
+textarea {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-row);
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 13px;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.action-row input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.vault-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.vault-field-full {
+  grid-column: 1 / -1;
+}
+
+.answer-item,
+.trap-item,
+.mapping-item {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  background: var(--bg);
+  margin-top: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.answer-quote {
+  margin: 4px 0;
+  color: var(--text);
+  line-height: 1.4;
 }
 
 input[type="checkbox"] {

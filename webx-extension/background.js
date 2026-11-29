@@ -1805,6 +1805,20 @@ async function handleMessage(message, sender) {
       return { ok: Boolean(loopState.lastReceipt), receipt: loopState.lastReceipt };
     case "loop:logTts":
       return logTtsProviderEvent(payload || {});
+    case "task:ask":
+      return askTaskMode(payload || {});
+    case "task:focusCitation":
+      return focusTaskCitation(payload || {});
+    case "task:setFocusMode":
+      return setTaskFocusModeOnTab(payload || {});
+    case "autopilot:inspect":
+      return inspectFormAutopilot(payload || {});
+    case "autopilot:fill":
+      return runFormAutopilot(payload || {});
+    case "trap:scan":
+      return scanTrapsOnActiveTab(payload || {});
+    case "trap:disarm":
+      return disarmTrapsOnActiveTab(payload || {});
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -1894,7 +1908,35 @@ async function planLoopGoal(payload = {}) {
   let plannerSource = "template";
   const providerCalls = [];
 
-  if ((lower.includes("search") && /(compare|tabs|across|open)/.test(lower)) || (/^search\s+/.test(lower) && lower.includes("tab"))) {
+  if (/(?:fill\s+(?:this\s+)?form|autopilot)/i.test(lower)) {
+    plannerSource = "template:form_autopilot";
+    steps.push({
+      id: "s1",
+      action: "heal_a11y",
+      description: "Heal unlabeled form controls before mapping",
+      target_role: "form",
+      target_name: activeOrigin,
+      ref: "",
+      value: "",
+      target_origin: activeOrigin,
+      enabled: true,
+      status: "pending",
+    });
+  } else if (/(?:scan\s+traps|disarm\s+traps|clear\s+banners\s*&\s*scan)/i.test(lower)) {
+    plannerSource = "template:trap_shield";
+    steps.push({
+      id: "s1",
+      action: "consent_reject",
+      description: "Scan and disarm cookie banners, pre-ticked boxes, and traps",
+      target_role: "dialog",
+      target_name: activeOrigin,
+      ref: "",
+      value: "",
+      target_origin: activeOrigin,
+      enabled: true,
+      status: "pending",
+    });
+  } else if ((lower.includes("search") && /(compare|tabs|across|open)/.test(lower)) || (/^search\s+/.test(lower) && lower.includes("tab"))) {
     plannerSource = "template:compare_search";
     const detQ = await sendToTab(tab.id, "search:detectQuery", null, 2500).catch(() => ({}));
     const mQ = goal.match(/(?:search|for)\s+[\"'“]?([^\"'”]+?)[\"'”]?\s+(?:across|on|in)\s+(?:my\s+)?tabs/i);
@@ -2618,6 +2660,434 @@ async function logTtsProviderEvent(payload = {}) {
   loopState.receiptBuilder = rb;
   loopState.lastReceipt = receipt;
   return { ok: true, receipt, entry };
+}
+
+// --- Step 4: Everyday Superpowers ---
+
+const TASK_STOPWORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+  "how", "i", "in", "is", "it", "of", "on", "or", "that", "the", "this", "to",
+  "was", "what", "when", "where", "which", "who", "will", "with", "you", "your",
+  "can", "do", "does", "there", "their", "they", "about", "me", "my",
+]);
+
+function tokenizeTaskText(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9$£€₹%]+/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !TASK_STOPWORDS.has(t));
+}
+
+function classifyQuestionSignals(question) {
+  const q = String(question || "").toLowerCase();
+  const signals = new Set();
+  if (/\b(when|deadline|within|how\s+long|date|before|by|day|days|hours|window)\b/.test(q)) signals.add("deadline");
+  if (/(how\s+much|\bfee\b|\bcost\b|\bprice\b|\bcharge\b|\bpenalty\b|\bfine\b|\$|refund\s+amount|cancellation\s+fee)/.test(q)) signals.add("fee");
+  if (/\b(document|documents|required|requirements|bring|need|checklist|id|proof)\b/.test(q)) signals.add("documents");
+  if (/\b(can\s+i|refund|eligible|exception|allowed|cancel|waive|non-refundable)\b/.test(q)) signals.add("exception");
+  return signals;
+}
+
+function scoreTaskBlock(question, block, signals) {
+  const text = String((block && block.text) || "");
+  const heading = String((block && block.heading) || "");
+  if (!text) return { score: 0, matchedSignals: [], confidence: "low" };
+
+  const qTokens = tokenizeTaskText(question);
+  const bTokens = tokenizeTaskText(text);
+  const hTokens = tokenizeTaskText(heading);
+  const bSet = new Set(bTokens);
+  const hSet = new Set(hTokens);
+
+  let overlap = 0;
+  for (const qt of qTokens) {
+    if (bSet.has(qt)) {
+      overlap += 1.6;
+    } else if (qt.length >= 4 && bTokens.some((bt) => bt.startsWith(qt.slice(0, 4)) || qt.startsWith(bt.slice(0, 4)))) {
+      overlap += 1.0;
+    }
+  }
+  if (overlap === 0) return { score: 0, matchedSignals: [], confidence: "low" };
+
+  let score = overlap;
+  for (const qt of qTokens) {
+    if (hSet.has(qt)) score += 0.9;
+    else if (qt.length >= 4 && hTokens.some((ht) => ht.startsWith(qt.slice(0, 4)))) score += 0.5;
+  }
+
+  if (block.inMain) score += 0.8;
+
+  const matchedSignals = [];
+  if (signals.has("deadline") && /\b\d+\s*(?:business\s+)?(?:days?|hours?|weeks?|months?)\b|\bwithin\s+\d+|\bdeadline\b|\bbefore\b/i.test(text)) {
+    score += 1.6;
+    matchedSignals.push("deadline");
+  }
+  if (signals.has("fee") && /(?:US\$|\$|£|€|₹)\s*\d+(?:[.,]\d+)?|\d+%|\bfee\b|\bfree\b|\bno\s+charge\b|\bpenalty\b/i.test(text)) {
+    score += 1.6;
+    matchedSignals.push("fee");
+  }
+  if (signals.has("documents") && (block.tag === "li" || /\b(id|passport|receipt|proof|certificate|transcript|form|photo|required)\b/i.test(text))) {
+    score += 1.4;
+    matchedSignals.push("documents");
+  }
+  if (signals.has("exception") && /\b(unless|except|however|non-refundable|full\s+refund|partial\s+refund|eligible|only\s+if)\b/i.test(text)) {
+    score += 1.2;
+    matchedSignals.push("exception");
+  }
+
+  const confidence = score >= 5.5 ? "high" : score >= 2.5 ? "medium" : "low";
+  return { score, matchedSignals, confidence };
+}
+
+async function resolveActiveHttpTab() {
+  let tab = await getActiveTab();
+  if (tab && tab.id && isHttpUrl(tab.url)) return tab;
+  const allTabs = await chrome.tabs.query({});
+  const httpTabs = allTabs.filter((t) => t.id && isHttpUrl(t.url));
+  return httpTabs.length ? httpTabs[httpTabs.length - 1] : null;
+}
+
+async function askTaskMode(payload = {}) {
+  const question = String(payload.question || "").trim();
+  if (!question) return { ok: false, error: "Enter a question to search open tabs." };
+
+  const allTabs = await chrome.tabs.query({});
+  const active = await resolveActiveHttpTab();
+  let targetTabs = allTabs.filter((t) => t.id && isHttpUrl(t.url));
+  if (Array.isArray(payload.tabIds) && payload.tabIds.length) {
+    const idSet = new Set(payload.tabIds);
+    targetTabs = targetTabs.filter((t) => idSet.has(t.id));
+  }
+  if (active) {
+    targetTabs.sort((a, b) => (a.id === active.id ? -1 : b.id === active.id ? 1 : 0));
+  }
+  if (!targetTabs.length) return { ok: false, error: "No open http(s) tabs to inspect." };
+
+  const signals = classifyQuestionSignals(question);
+  const candidates = [];
+
+  for (const tab of targetTabs) {
+    await ensureContentScript(tab.id).catch(() => { });
+    const res = await sendToTab(tab.id, "task:extractBlocks", null, 5000).catch(() => null);
+    if (!res || !res.ok || !Array.isArray(res.blocks)) continue;
+    for (const block of res.blocks) {
+      const scored = scoreTaskBlock(question, block, signals);
+      if (scored.score > 0) {
+        candidates.push({
+          quote: block.text,
+          tabTitle: res.title || tab.title || tab.url,
+          url: res.url || tab.url,
+          tabId: tab.id,
+          blockIdx: block.blockIdx,
+          heading: block.heading || "",
+          selector: block.selector || "",
+          score: Number(scored.score.toFixed(3)),
+          confidence: scored.confidence,
+          matchedSignals: scored.matchedSignals,
+        });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const citations = candidates.slice(0, 3);
+  const top = citations[0] || null;
+
+  if (top) {
+    await sendToTab(top.tabId, "task:highlightAnswer", {
+      blockIdx: top.blockIdx,
+      quote: top.quote,
+      label: "Cited Answer · #1",
+      focusMode: Boolean(payload.focusMode),
+      reason: `Answer from ${top.tabTitle}`,
+    }, 4000).catch(() => { });
+  }
+
+  const spokenText = top
+    ? `From ${top.tabTitle}: ${top.quote.slice(0, 220)}`
+    : "I could not find a clear answer in the open tabs.";
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Task mode answer");
+  await rb.addEvent({
+    action: "task_mode_answer",
+    targetRole: "document",
+    targetName: top ? top.tabTitle : "open tabs",
+    verification: top ? "verified" : "empty",
+    policyDecision: "allow",
+    details: {
+      question,
+      citationCount: citations.length,
+      topUrl: top ? top.url : "",
+      topConfidence: top ? top.confidence : "none",
+    },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+
+  return { ok: true, question, citations, topMatch: top, spokenText, receipt };
+}
+
+async function focusTaskCitation(payload = {}) {
+  const tabId = payload.tabId;
+  if (!tabId) return { ok: false, error: "Missing tabId" };
+  await chrome.tabs.update(tabId, { active: true });
+  await ensureContentScript(tabId);
+  return sendToTab(tabId, "task:highlightAnswer", {
+    blockIdx: payload.blockIdx,
+    quote: payload.quote,
+    label: payload.label || "Cited Answer",
+    focusMode: Boolean(payload.focusMode),
+  }, 4000);
+}
+
+async function setTaskFocusModeOnTab(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+  await ensureContentScript(tab.id);
+  return sendToTab(tab.id, "task:setFocusMode", { enabled: Boolean(payload.enabled) }, 4000);
+}
+
+function matchControlToProfile(control, profile) {
+  if (!control || control.isSensitive) return null;
+  const text = [
+    control.labelText,
+    control.ariaLabel,
+    control.placeholder,
+    control.name,
+    control.id,
+    control.autocomplete,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  const rules = [
+    ["github", /\b(github|github\s*profile|github\s*url)\b/i, 0.96],
+    ["linkedin", /\b(linkedin|linkedin\s*profile|linkedin\s*url)\b/i, 0.96],
+    ["first_name", /\b(first\s*name|given\s*name|fname|given-name)\b/i, 0.95],
+    ["last_name", /\b(last\s*name|family\s*name|surname|lname|family-name)\b/i, 0.95],
+    ["full_name", /\b(applicant\s*name|candidate\s*name|full\s*name|your\s*name)\b/i, 0.94],
+    ["email", /\b(e-?mail|email\s*address)\b/i, 0.95],
+    ["phone", /\b(mobile(?:\s*no\.?)?|phone(?:\s*number)?|contact\s*number|telephone|\btel\b|whatsapp)\b/i, 0.93],
+    ["postal_code", /\b(pin\s*code|pincode|zip\s*code|\bzip\b|postal\s*code|postcode|postal-code)\b/i, 0.93],
+    ["organization", /\b(college|company|institution|organi[sz]ation|university|school|employer|\borg\b)\b/i, 0.91],
+    ["role", /\b(role|job\s*title|position|designation)\b/i, 0.90],
+    ["city", /\b(city|town|hometown|address-level2)\b/i, 0.90],
+    ["country", /\b(country|nation|country-name)\b/i, 0.90],
+    ["website", /\b(website|portfolio|homepage|personal\s*site|\burl\b)\b/i, 0.88],
+    ["bio_notes", /\b(bio|notes?|about|summary|comments?|cover\s*letter|message|why\s+do\s+you)\b/i, 0.86],
+    ["full_name", /\bname\b/i, 0.72],
+  ];
+
+  for (const [field, re, conf] of rules) {
+    if (field === "full_name" && conf < 0.8 && /\b(company|org|user|file|product)\b/i.test(text)) {
+      continue;
+    }
+    if (re.test(text)) {
+      const val = String((profile && profile[field]) || "").trim();
+      if (!val) return null;
+      return {
+        ref: control.ref,
+        profileField: field,
+        label: control.labelText || control.ariaLabel || control.placeholder || control.name || field,
+        value: val,
+        confidence: conf,
+      };
+    }
+  }
+  return null;
+}
+
+async function inspectFormAutopilot(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+  await ensureContentScript(tab.id);
+
+  let profile = payload.profile;
+  if (!profile) {
+    const stored = await chrome.storage.local.get("webxProfileVault");
+    profile = stored.webxProfileVault || {};
+  }
+
+  const inspected = await sendToTab(tab.id, "form:inspectControls", { heal: true }, 5000);
+  if (!inspected || !inspected.ok) return { ok: false, error: "Could not inspect form controls." };
+
+  const mappings = [];
+  const skippedSensitive = [];
+  for (const ctrl of inspected.controls || []) {
+    if (ctrl.isSensitive) {
+      skippedSensitive.push({
+        ref: ctrl.ref,
+        label: ctrl.labelText || ctrl.ariaLabel || ctrl.name || ctrl.type,
+        reason: "Sensitive control refused",
+      });
+      continue;
+    }
+    const m = matchControlToProfile(ctrl, profile);
+    if (m) mappings.push(m);
+  }
+
+  return {
+    ok: true,
+    tabId: tab.id,
+    url: inspected.url || tab.url,
+    mappings,
+    skippedSensitive,
+    submitButton: inspected.submitButton || null,
+  };
+}
+
+async function runFormAutopilot(payload = {}) {
+  const inspected = await inspectFormAutopilot(payload);
+  if (!inspected.ok) return inspected;
+
+  const { tabId, url, mappings, skippedSensitive, submitButton } = inspected;
+  const targetOrigin = WebxPolicy.originOf(url);
+  if (!mappings.length) {
+    return {
+      ok: false,
+      error: "No matching profile fields found. Load or fill your Local Profile Vault first.",
+      skippedSensitive,
+      mappings: [],
+    };
+  }
+
+  const fillRes = await sendToTab(tabId, "form:fillAutopilot", { assignments: mappings }, 5000);
+  const results = (fillRes && fillRes.results) || [];
+  const allSkipped = skippedSensitive.concat((fillRes && fillRes.skippedSensitive) || []);
+
+  const steps = [
+    {
+      id: "s1",
+      action: "heal_a11y",
+      description: "Heal unlabeled form controls",
+      target_role: "form",
+      target_name: targetOrigin,
+      ref: "",
+      value: "",
+      target_origin: targetOrigin,
+      enabled: true,
+      status: "verified",
+    },
+    {
+      id: "s2",
+      action: "form_fill_autopilot",
+      description: `Fill ${results.length} matched form field(s) from device-only vault`,
+      target_role: "form",
+      target_name: results.map((r) => r.profileField).join(", "),
+      ref: "",
+      value: "",
+      target_origin: targetOrigin,
+      enabled: true,
+      status: "verified",
+    },
+  ];
+
+  if (submitButton) {
+    steps.push({
+      id: "s3",
+      action: "click",
+      description: `Submit form (${submitButton.text || "Submit"}) — requires explicit approval`,
+      target_role: "button",
+      target_name: submitButton.text || submitButton.name || "Submit",
+      ref: submitButton.ref,
+      value: "",
+      target_origin: targetOrigin,
+      enabled: true,
+      status: "pending",
+    });
+  }
+
+  loopState.plan = {
+    goal: `Form Autopilot on ${targetOrigin}`,
+    source: "template:form_autopilot",
+    tabId,
+    initial_goal_origins: [targetOrigin],
+    provider_calls: [],
+    steps,
+  };
+  loopState.cursor = submitButton ? 2 : steps.length;
+  loopState.pendingApproval = null;
+  loopState.bestValue = null;
+  loopState.taintedBest = [];
+
+  const rb = new WebxReceipt.ReceiptBuilder(`Form Autopilot on ${targetOrigin}`);
+  await rb.addEvent({
+    action: "form_fill_autopilot",
+    targetRole: "form",
+    targetName: targetOrigin,
+    verification: results.every((r) => r.verified) ? "verified" : "partial",
+    policyDecision: "allow",
+    details: {
+      target_origin: targetOrigin,
+      filled_fields: results.map((r) => r.profileField),
+      details: results,
+      skipped_sensitive: allSkipped,
+    },
+  });
+  loopState.receiptBuilder = rb;
+
+  let execRes = { ok: true, status: "completed", plan: loopState.plan };
+  if (submitButton) {
+    execRes = await executeLoopFromCursor(null);
+  }
+  const receipt = await rb.finalize();
+  loopState.lastReceipt = receipt;
+
+  return {
+    ...execRes,
+    fillResults: results,
+    skippedSensitive: allSkipped,
+    mappings,
+    receipt,
+  };
+}
+
+async function scanTrapsOnActiveTab(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+  await ensureContentScript(tab.id);
+  return sendToTab(tab.id, "trap:scan", null, 5000);
+}
+
+async function disarmTrapsOnActiveTab(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+  await ensureContentScript(tab.id);
+  const res = await sendToTab(tab.id, "trap:disarm", null, 5000);
+  if (!res || !res.ok) return res || { ok: false, error: "Trap disarm failed." };
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Trap & GPC Shield");
+  await rb.addEvent({
+    action: "trap_disarm",
+    targetRole: "document",
+    targetName: res.url || tab.url,
+    verification: "verified",
+    policyDecision: "allow",
+    details: {
+      url: res.url || tab.url,
+      consentRejected: res.consentRejected,
+      consentMethod: res.consentMethod,
+      disarmedCheckboxes: res.disarmedCheckboxes || [],
+      remainingWarnings: res.remainingWarnings || [],
+      gpcObservation: res.gpcObservation || "",
+    },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+
+  const disarmedCount = (res.disarmedCheckboxes || []).filter((c) => c.disarmed).length;
+  const warnCount = (res.remainingWarnings || []).length;
+  const parts = [];
+  if (res.consentRejected) parts.push("Rejected cookie banner");
+  if (disarmedCount) parts.push(`unchecked ${disarmedCount} pre-ticked opt-in${disarmedCount > 1 ? "s" : ""}`);
+  if (warnCount) parts.push(`flagged ${warnCount} fine-print warning${warnCount > 1 ? "s" : ""}`);
+  const spokenSummary = parts.length ? parts.join(", ") + "." : "No active traps or banners found.";
+
+  return { ...res, spokenSummary, receipt };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

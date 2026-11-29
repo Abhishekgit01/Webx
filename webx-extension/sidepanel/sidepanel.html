@@ -16,8 +16,10 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 40 40">
-            <path d="M20 4 33 9v10c0 8-5.7 14.5-13 17C12.7 33.5 7 27 7 19V9l13-5Z" fill="none" stroke="currentColor" stroke-width="2.2" />
-            <path d="M14 20.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M20 4 33 9v10c0 8-5.7 14.5-13 17C12.7 33.5 7 27 7 19V9l13-5Z" fill="none" stroke="currentColor"
+              stroke-width="2.2" />
+            <path d="M14 20.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+              stroke-linejoin="round" />
           </svg>
         </span>
         <strong>Webx</strong>
@@ -28,13 +30,17 @@
           <span class="state-glyph" aria-hidden="true">●</span>
           <span id="state-label">Ready</span>
         </span>
-        <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true" aria-label="Toggle spoken voice narration" title="Voice narration">
+        <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true"
+          aria-label="Toggle spoken voice narration" title="Voice narration">
           Voice on
         </button>
         <button class="btn-icon" id="settings-button" type="button" aria-label="Open settings" title="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2Z" fill="none" stroke="currentColor" stroke-width="1.7" />
-            <path d="M19.4 13.3a7.8 7.8 0 0 0 0-2.6l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.2-1.3L14.3 3h-4l-.4 2.5a8 8 0 0 0-2.2 1.3l-2.5-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.6l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 2.2 1.3l.4 2.5h4l.4-2.5a8 8 0 0 0 2.2-1.3l2.5 1 2-3.4-2-1.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2Z" fill="none" stroke="currentColor"
+              stroke-width="1.7" />
+            <path
+              d="M19.4 13.3a7.8 7.8 0 0 0 0-2.6l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.2-1.3L14.3 3h-4l-.4 2.5a8 8 0 0 0-2.2 1.3l-2.5-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.6l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 2.2 1.3l.4 2.5h4l.4-2.5a8 8 0 0 0 2.2-1.3l2.5 1 2-3.4-2-1.5Z"
+              fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
           </svg>
         </button>
       </div>
@@ -45,9 +51,12 @@
         <h1 id="empty-title">What should I do on this page?</h1>
         <p class="empty-copy" id="status-copy">Pick a task below or ask Webx in the bar.</p>
         <div class="example-list" role="group" aria-label="Example tasks">
-          <button class="example-btn" type="button" data-example="Compare this search across tabs">Compare this search across tabs</button>
-          <button class="example-btn" type="button" data-example="Find best value and pre-fill form">Find best value &amp; pre-fill form</button>
-          <button class="example-btn" type="button" data-example="Fix page accessibility">Fix page accessibility</button>
+          <button class="example-btn" type="button" data-example="Compare this search across tabs">Compare this search
+            across tabs</button>
+          <button class="example-btn" type="button" data-example="Find best value and pre-fill form">Find best value
+            &amp; pre-fill form</button>
+          <button class="example-btn" type="button" data-example="Fix page accessibility">Fix page
+            accessibility</button>
         </div>
       </section>
 
@@ -70,7 +79,8 @@
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
           <label class="sr-only" for="search-query-input">Search query</label>
-          <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)" style="flex:1 1 160px;" />
+          <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)"
+            style="flex:1 1 160px;" />
           <button class="btn-primary" id="compare-search-btn" type="button">Compare Search</button>
         </div>
         <details id="search-tabs-toggle" style="margin-bottom:8px;">
@@ -78,6 +88,62 @@
           <div id="search-tabs-list" style="margin-top:6px;"></div>
         </details>
         <div id="search-compare-results" hidden></div>
+      </section>
+
+      <section class="card" id="task-mode-card" aria-labelledby="task-mode-title">
+        <div class="card-head">
+          <h2 id="task-mode-title">Find What Matters</h2>
+          <button class="text-button" id="focus-mode-toggle" type="button" aria-pressed="false">Focus mode</button>
+        </div>
+        <div class="action-row">
+          <input id="task-question-input" type="text" placeholder="Ask about deadlines, fees, requirements…" />
+          <button class="btn-primary" id="task-ask-btn" type="button">Find answer</button>
+        </div>
+        <div id="task-answers-list" hidden></div>
+      </section>
+
+      <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
+        <div class="card-head">
+          <h2 id="form-autopilot-title">Form Autopilot</h2>
+          <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
+        </div>
+        <details id="profile-vault-details">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">Local Profile Vault (device-only)</summary>
+          <div class="action-row" style="margin:8px 0;">
+            <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
+            <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
+          </div>
+          <div class="vault-grid">
+            <label class="vault-field"><span>Full name</span><input id="pv-full_name" type="text" /></label>
+            <label class="vault-field"><span>First name</span><input id="pv-first_name" type="text" /></label>
+            <label class="vault-field"><span>Last name</span><input id="pv-last_name" type="text" /></label>
+            <label class="vault-field"><span>Email</span><input id="pv-email" type="email" /></label>
+            <label class="vault-field"><span>Phone</span><input id="pv-phone" type="tel" /></label>
+            <label class="vault-field"><span>Organization</span><input id="pv-organization" type="text" /></label>
+            <label class="vault-field"><span>Role</span><input id="pv-role" type="text" /></label>
+            <label class="vault-field"><span>City</span><input id="pv-city" type="text" /></label>
+            <label class="vault-field"><span>Postal / Pin code</span><input id="pv-postal_code" type="text" /></label>
+            <label class="vault-field"><span>Country</span><input id="pv-country" type="text" /></label>
+            <label class="vault-field"><span>Website</span><input id="pv-website" type="url" /></label>
+            <label class="vault-field"><span>GitHub</span><input id="pv-github" type="url" /></label>
+            <label class="vault-field"><span>LinkedIn</span><input id="pv-linkedin" type="url" /></label>
+            <label class="vault-field vault-field-full"><span>Bio / Notes</span><textarea id="pv-bio_notes" rows="2"></textarea></label>
+          </div>
+        </details>
+        <div id="autopilot-mapping" hidden></div>
+      </section>
+
+      <section class="card" id="trap-shield-card" aria-labelledby="trap-shield-title">
+        <div class="card-head">
+          <h2 id="trap-shield-title">Trap &amp; GPC Shield</h2>
+          <span class="tag" id="gpc-status-pill">Sec-GPC: 1 active</span>
+        </div>
+        <p class="field-note" id="gpc-observation">Global Privacy Control header &amp; navigator signal enabled.</p>
+        <div class="action-row">
+          <button class="btn-secondary" id="scan-traps-btn" type="button">Scan traps</button>
+          <button class="btn-primary" id="disarm-traps-btn" type="button">Disarm traps</button>
+        </div>
+        <div id="trap-list" hidden></div>
       </section>
 
       <section class="card" id="plan-card" hidden aria-labelledby="plan-title">
@@ -194,17 +260,22 @@
     <footer class="command-dock glass">
       <form class="command-bar" id="command-form">
         <label class="sr-only" for="command-input">Command</label>
-        <input id="command-input" name="command" type="text" placeholder="Ask Webx…" autocomplete="off" spellcheck="false">
-        <button class="btn-icon btn--round mic-button" id="mic-button" type="button" aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)">
+        <input id="command-input" name="command" type="text" placeholder="Ask Webx…" autocomplete="off"
+          spellcheck="false">
+        <button class="btn-icon btn--round mic-button" id="mic-button" type="button" aria-label="Start voice command"
+          aria-pressed="false" title="Voice command (Alt+Shift+V)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
-            <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
+              stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
         <button class="btn-secondary" id="plan-btn" type="button" title="Generate plan for approval">Plan</button>
-        <button class="btn-primary btn--round send-button" id="send-btn" type="submit" aria-label="Run command" title="Run command">
+        <button class="btn-primary btn--round send-button" id="send-btn" type="submit" aria-label="Run command"
+          title="Run command">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round" />
           </svg>
         </button>
       </form>
@@ -229,22 +300,32 @@
           <h3>Voice</h3>
           <span class="tag" id="engine-pill">Underdog Woof (Juno)</span>
           <p class="field-note" id="voice-note">Local Underdog Woof (Juno) with browser SpeechSynthesis fallback.</p>
-          <label class="field"><span>ElevenLabs API key</span><input id="settings-key" type="password" autocomplete="off" placeholder="xi-…"></label>
-          <label class="field"><span>Voice ID</span><input id="settings-voice" type="text" autocomplete="off" placeholder="Juno"></label>
-          <label class="field"><span>TTS model</span><input id="settings-tts-model" type="text" autocomplete="off" placeholder="eleven_turbo_v2_5"></label>
-          <label class="field"><span>STT model</span><input id="settings-stt-model" type="text" autocomplete="off" placeholder="scribe_v1"></label>
-          <label class="check-row"><input id="settings-speak" type="checkbox" checked><span>Speak mission confirmations aloud</span></label>
+          <label class="field"><span>ElevenLabs API key</span><input id="settings-key" type="password"
+              autocomplete="off" placeholder="xi-…"></label>
+          <label class="field"><span>Voice ID</span><input id="settings-voice" type="text" autocomplete="off"
+              placeholder="Juno"></label>
+          <label class="field"><span>TTS model</span><input id="settings-tts-model" type="text" autocomplete="off"
+              placeholder="eleven_turbo_v2_5"></label>
+          <label class="field"><span>STT model</span><input id="settings-stt-model" type="text" autocomplete="off"
+              placeholder="scribe_v1"></label>
+          <label class="check-row"><input id="settings-speak" type="checkbox" checked><span>Speak mission confirmations
+              aloud</span></label>
         </section>
         <section>
           <h3>Orchestration</h3>
-          <label class="field"><span>Target form URL</span><input id="settings-target" type="url" autocomplete="off" placeholder="https://docs.google.com/forms/…"></label>
-          <label class="check-row"><input id="settings-auto-consent" type="checkbox"><span>Reject consent banners automatically</span></label>
+          <label class="field"><span>Target form URL</span><input id="settings-target" type="url" autocomplete="off"
+              placeholder="https://docs.google.com/forms/…"></label>
+          <label class="check-row"><input id="settings-auto-consent" type="checkbox"><span>Reject consent banners
+              automatically</span></label>
         </section>
         <section>
           <h3>Run memory (AWS)</h3>
-          <label class="field"><span>API Gateway endpoint</span><input id="settings-cloud" type="url" autocomplete="off" placeholder="https://…/prod/runs"></label>
-          <label class="field"><span>Bearer token</span><input id="settings-token" type="password" autocomplete="off" placeholder="Optional"></label>
-          <label class="check-row"><input id="settings-sync" type="checkbox"><span>Sync verified run summaries</span></label>
+          <label class="field"><span>API Gateway endpoint</span><input id="settings-cloud" type="url" autocomplete="off"
+              placeholder="https://…/prod/runs"></label>
+          <label class="field"><span>Bearer token</span><input id="settings-token" type="password" autocomplete="off"
+              placeholder="Optional"></label>
+          <label class="check-row"><input id="settings-sync" type="checkbox"><span>Sync verified run
+              summaries</span></label>
         </section>
       </div>
       <footer class="settings-actions">
