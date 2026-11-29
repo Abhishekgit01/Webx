@@ -153,10 +153,15 @@ def run_pass(sites: list[dict], router: ProviderRouter | None, label: str) -> li
                 "name": site["name"],
                 "category": cat,
                 "url": url,
+                "expected_page_type": "other" if cat == "reference_control" else ("listing" if ("Listing" in site["name"] or "Category" in site["name"] or "Home" in site["name"]) else "product"),
+                "page_type": "other",
                 "tier": "unreadable",
                 "confidence": "none",
                 "method": "none",
                 "detected_cards": 0,
+                "anchored_cards": 0,
+                "tray_only": False,
+                "anchor_state": "",
                 "visible_cards": 0,
                 "sample_price": None,
                 "failure_category": None,
@@ -176,10 +181,14 @@ def run_pass(sites: list[dict], router: ProviderRouter | None, label: str) -> li
                         wait_for_dom_quiescence(page, quiet_ms=500, max_wait_ms=3000)
                     html = page.content()
                     out = extract_options(html, url, page=page, router=router)
+                    row["page_type"] = out.get("page_type", "other")
                     row["tier"] = out["tier"]
                     row["confidence"] = out["confidence"]
                     row["method"] = (out.get("evidence") or {}).get("method") or "none"
                     row["detected_cards"] = len(out.get("options") or [])
+                    row["anchored_cards"] = int(out.get("anchored_cards") or 0)
+                    row["tray_only"] = bool(out.get("tray_only"))
+                    row["anchor_state"] = str(out.get("anchor_state") or "")
                     row["visible_cards"] = count_visible_cards(page)
                     row["tier3_latency_ms"] = int(out.get("tier3_latency_ms") or 0)
                     if out.get("options"):
@@ -281,14 +290,28 @@ def main() -> int:
 
     lines.extend([
         "",
-        "## Listing Pages (Detected vs. Visible Cards)",
+        "## Page-Type Classification Confusion Counts",
         "",
-        "| Site | Detected Cards | Visible Cards | Actual Cards (user confirms) |",
-        "| --- | ---: | ---: | --- |",
+        "| Expected \\ Predicted | `product` | `listing` | `other` |",
+        "| --- | ---: | ---: | ---: |",
+    ])
+    conf_counts = Counter((r["expected_page_type"], r["page_type"]) for r in on_4b_rows)
+    for exp in ("product", "listing", "other"):
+        lines.append(
+            f"| `{exp}` | {conf_counts[(exp, 'product')]} | {conf_counts[(exp, 'listing')]} | {conf_counts[(exp, 'other')]} |"
+        )
+
+    lines.extend([
+        "",
+        "## Listing Pages (Detected vs. Anchored vs. Visible Cards)",
+        "",
+        "| Site | Detected Cards | Anchored Cards | Visible Cards | Anchor State | Actual Cards (user confirms) |",
+        "| --- | ---: | ---: | ---: | --- | --- |",
     ])
     for r in on_4b_rows:
-        if r["tier"] == "listing" or "Listing" in r["name"]:
-            lines.append(f"| {r['name']} | {r['detected_cards']} | {r['visible_cards']} | *(blank)* |")
+        if r["tier"] == "listing" or r["expected_page_type"] == "listing":
+            state_col = r["anchor_state"] or ("tray_only" if r["tray_only"] else "anchored")
+            lines.append(f"| {r['name']} | {r['detected_cards']} | {r['anchored_cards']} | {r['visible_cards']} | {state_col} | *(blank)* |")
 
     lines.extend([
         "",

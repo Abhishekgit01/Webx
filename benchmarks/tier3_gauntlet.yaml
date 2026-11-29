@@ -1,0 +1,36 @@
+# Tier 3 Gauntlet: 8 robots.txt-allowed commerce pages with no JSON-LD / microdata
+# and non-standard markup. truth_price is intentionally blank for human review.
+
+pages:
+  - id: 1
+    site: DemoBlaze
+    name: Samsung Galaxy S6
+    url: https://www.demoblaze.com/prod.html?idp_=1
+  - id: 2
+    site: DemoBlaze
+    name: Nokia Lumia 1520
+    url: https://www.demoblaze.com/prod.html?idp_=2
+  - id: 3
+    site: DemoBlaze
+    name: Nexus 6
+    url: https://www.demoblaze.com/prod.html?idp_=3
+  - id: 4
+    site: IKEA US
+    name: LAMPAN Table Lamp
+    url: https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/
+  - id: 5
+    site: AutomationExercise
+    name: Blue Top
+    url: https://automationexercise.com/product_details/1
+  - id: 6
+    site: AutomationExercise
+    name: Men Tshirt
+    url: https://automationexercise.com/product_details/2
+  - id: 7
+    site: AutomationExercise
+    name: Sleeveless Dress
+    url: https://automationexercise.com/product_details/3
+  - id: 8
+    site: AutomationExercise
+    name: Stylish Dress
+    url: https://automationexercise.com/product_details/4

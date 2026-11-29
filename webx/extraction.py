@@ -467,37 +467,188 @@ def extract_estimated_with_model(page, router, url: str = "") -> dict[str, Any] 
     )
 
 
+def classify_page_type(html: str, url: str = "") -> str:
+    """Classify page BEFORE extraction as 'product', 'listing', or 'other'.
+
+    A page with many price/product elements (e.g. ItemList JSON-LD, >=3 microdata
+    Product nodes, or >=2 repeating price-bearing cards) is never read as a single 'product'.
+    """
+    try:
+        from selectolax.lexbor import LexborHTMLParser as HTMLParser
+    except ImportError:
+        return "other"
+
+    tree = HTMLParser(html or "")
+    # 1. Check JSON-LD ItemList / CollectionPage vs single Product
+    has_single_product_ld = False
+    for script in tree.css('script[type="application/ld+json"]'):
+        try:
+            data = json.loads(script.text(strip=True) or "null")
+        except Exception:
+            continue
+        objs = data if isinstance(data, list) else [data]
+        for obj in objs:
+            if not isinstance(obj, dict):
+                continue
+            kind = str(obj.get("@type") or "").lower()
+            if kind in {"itemlist", "collectionpage", "searchresultspage"}:
+                return "listing"
+            if kind == "product":
+                has_single_product_ld = True
+
+    # 2. Multiple microdata Product nodes or repeating price cards -> listing
+    if len(tree.css("[itemtype*='Product']")) >= 2:
+        return "listing"
+    if len(extract_listing_cards(html, url, max_cards=4)) >= 2:
+        return "listing"
+
+    # 3. Single product signals
+    if has_single_product_ld or tree.css_first("[data-webx-first-product], [itemprop='price'], .product-information"):
+        return "product"
+    body = tree.body.text(separator=" ", strip=True) if tree.body else ""
+    if re.search(r"\b(add to cart|add to basket|buy now|add to bag)\b", body, re.I) and re.search(
+        r"(?:US\$|Rs\.?\s?|INR\s?|\$|£|€|₹|¥)\s?\d", body, re.I
+    ):
+        return "product"
+    return "other"
+
+
+def anchor_listing_cards_on_page(page, cards: list[dict[str, Any]]) -> tuple[int, bool, str]:
+    """Map listing items to on-page anchors by URL (piercing open shadow roots)."""
+    if page is None or not cards:
+        return len(cards), False, ""
+    urls = [str((c.get("source_evidence") or {}).get("url") or c.get("url") or "") for c in cards]
+    script = r"""
+    (urls) => {
+      const collectAnchors = (root, out = []) => {
+        for (const a of root.querySelectorAll('a[href]')) out.push(a);
+        for (const el of root.querySelectorAll('*')) {
+          if (el.shadowRoot) collectAnchors(el.shadowRoot, out);
+        }
+        return out;
+      };
+      const anchors = collectAnchors(document);
+      let anchored = 0;
+      for (const a of anchors) {
+        const r = a.getBoundingClientRect();
+        if (r.width > 10 && r.height > 10) {
+          if (urls.some(u => u && (a.href === u || a.href.includes(u.split('/').pop() || '__')))) {
+            anchored += 1;
+          }
+        }
+      }
+      if (anchored === 0) {
+        // Check visible card nodes inside open shadow roots too
+        const cards = document.querySelectorAll('article.product_pod, .card, .thumbnail, li.product, .product-image-wrapper');
+        for (const c of cards) {
+          const r = c.getBoundingClientRect();
+          if (r.width > 20 && r.height > 20) anchored += 1;
+        }
+      }
+      return anchored;
+    }
+    """
+    try:
+        anchored = int(page.evaluate(script, urls))
+    except Exception:
+        anchored = 0
+    if len(cards) > 0 and anchored == 0:
+        return 0, True, "can't anchor badges on this page"
+    return min(anchored, len(cards)), False, ""
+
+
 def extract_options(
     html: str = "",
     url: str = "",
     *,
     page=None,
     router=None,
+    corroborate_regex: bool = False,
 ) -> dict[str, Any]:
-    """Unified tiered extraction interface returning {tier, confidence, evidence, options}."""
+    """Unified tiered extraction interface returning {page_type, tier, confidence, evidence, options}."""
     if not html and page is not None:
         try:
             html = page.content()
         except Exception:
             html = ""
 
+    page_type = classify_page_type(html, url)
+
+    # If classified as listing, never read as a single product
+    if page_type == "listing":
+        cards = extract_listing_cards(html, url)
+        if cards:
+            anchored, tray_only, anchor_state = anchor_listing_cards_on_page(page, cards)
+            return {
+                "page_type": page_type,
+                "tier": "listing",
+                "confidence": "medium",
+                "evidence": cards[0]["source_evidence"],
+                "options": cards,
+                "anchored_cards": anchored,
+                "tray_only": tray_only,
+                "anchor_state": anchor_state,
+            }
+
     # Tier 1: structured
     t1 = extract_product_with_selectolax(html, url)
     if t1 and t1.get("confidence") == "high":
         opt = _make_option(t1, tier="structured", confidence="high")
-        return {"tier": "structured", "confidence": "high", "evidence": opt["source_evidence"], "options": [opt]}
+        return {
+            "page_type": page_type,
+            "tier": "structured",
+            "confidence": "high",
+            "evidence": opt["source_evidence"],
+            "options": [opt],
+            "anchored_cards": 1,
+            "tray_only": False,
+            "anchor_state": "",
+        }
 
-    # Tier 2: listing cards
+    # Tier 2: listing cards fallback
     cards = extract_listing_cards(html, url)
     if cards:
-        return {"tier": "listing", "confidence": "medium", "evidence": cards[0]["source_evidence"], "options": cards}
+        anchored, tray_only, anchor_state = anchor_listing_cards_on_page(page, cards)
+        return {
+            "page_type": page_type,
+            "tier": "listing",
+            "confidence": "medium",
+            "evidence": cards[0]["source_evidence"],
+            "options": cards,
+            "anchored_cards": anchored,
+            "tray_only": tray_only,
+            "anchor_state": anchor_state,
+        }
 
-    # Fallback Tier 1 DOM selector (never mark regex-only as structured)
+    # Fallback Tier 1 DOM selector or corroborated regex (off by default)
     if t1:
         is_regex = "text-regex" in str(t1.get("method") or "")
         tier_name = "estimated_regex" if is_regex else "structured"
-        opt = _make_option(t1, tier=tier_name, confidence=t1.get("confidence", "low"))
-        return {"tier": tier_name, "confidence": opt["confidence"], "evidence": opt["source_evidence"], "options": [opt]}
+        conf = t1.get("confidence", "low")
+        if is_regex and corroborate_regex:
+            # Same container as add-to-cart AND matches product heading
+            from selectolax.lexbor import LexborHTMLParser as HTMLParser
+
+            tree = HTMLParser(html or "")
+            h1 = tree.css_first("h1")
+            heading_txt = h1.text(strip=True).lower() if h1 else ""
+            snippet = str(t1.get("matched_snippet") or "").lower()
+            for container in tree.css("main, article, section, form, div, body"):
+                ctext = container.text(separator=" ", strip=True).lower()
+                if snippet and snippet in ctext and re.search(r"\b(add to cart|buy now|add to basket)\b", ctext) and (not heading_txt or heading_txt[:20] in ctext):
+                    conf = "medium"
+                    break
+        opt = _make_option(t1, tier=tier_name, confidence=conf)
+        return {
+            "page_type": page_type,
+            "tier": tier_name,
+            "confidence": conf,
+            "evidence": opt["source_evidence"],
+            "options": [opt],
+            "anchored_cards": 1,
+            "tray_only": False,
+            "anchor_state": "",
+        }
 
     # Tier 3: estimated via compact snapshot + local model
     import time as _time
@@ -508,18 +659,26 @@ def extract_options(
     if est:
         est["tier"] = "estimated_model"
         return {
+            "page_type": page_type,
             "tier": "estimated_model",
             "confidence": "low",
             "evidence": est["source_evidence"],
             "options": [est],
             "tier3_latency_ms": t3_ms,
+            "anchored_cards": 0,
+            "tray_only": True,
+            "anchor_state": "",
         }
 
     return {
+        "page_type": page_type,
         "tier": "unreadable",
         "confidence": "none",
         "evidence": {"url": url, "method": "none", "matched_snippet": ""},
         "options": [],
         "tier3_latency_ms": t3_ms if router is not None else 0,
+        "anchored_cards": 0,
+        "tray_only": False,
+        "anchor_state": "",
         "error": "couldn't read",
     }

@@ -1810,6 +1810,18 @@
     return { ok: true, reverted };
   }
 
+  function queryAllWithShadow(selector, root = document, out = []) {
+    try {
+      for (const el of root.querySelectorAll(selector)) out.push(el);
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) queryAllWithShadow(selector, el.shadowRoot, out);
+      }
+    } catch (_error) {
+      // Ignore invalid selectors.
+    }
+    return out;
+  }
+
   function extractListingCards(maxCards = 60) {
     const priceRe = /(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*/;
     const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?)/i;

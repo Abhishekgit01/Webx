@@ -1,0 +1,24 @@
+[
+  {
+    "model": "qwen2.5:1.5b",
+    "available": true,
+    "tasks": 30,
+    "correct": 5,
+    "accuracy_pct": 16.7,
+    "p50_ms": 577.1,
+    "p95_ms": 1238.2,
+    "offload_ps": "qwen2.5:1.5b 65ec06548149 1.3 GB 100% GPU 2048 4 minutes from now",
+    "peak_vram_mb": 2170
+  },
+  {
+    "model": "gemma3:4b",
+    "available": true,
+    "tasks": 30,
+    "correct": 15,
+    "accuracy_pct": 50.0,
+    "p50_ms": 1469.1,
+    "p95_ms": 1854.4,
+    "offload_ps": "gemma3:4b a2af6cc3eb7f 4.2 GB 46%/54% CPU/GPU 2048 4 minutes from now",
+    "peak_vram_mb": 2903
+  }
+]

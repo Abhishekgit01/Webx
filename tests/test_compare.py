@@ -44,6 +44,31 @@ def test_regex_only_without_product_signal_is_unreadable_and_never_scored() -> N
     scored = score_options(out2["options"])
     assert scored["comparable_count"] == 0
 
+    # Optional corroboration flag (off by default)
+    assert out2["confidence"] == "low"
+    out_corr = extract_options(prod_html, "https://shop.example/tee", corroborate_regex=True)
+    assert out_corr["confidence"] == "medium"
+
+
+def test_page_type_classifier_prevents_listing_as_single_product() -> None:
+    from webx.extraction import classify_page_type, extract_options
+
+    listing_html = """
+    <html><body>
+      <div itemtype="https://schema.org/Product"><span itemprop="price">$10.00</span></div>
+      <div itemtype="https://schema.org/Product"><span itemprop="price">$20.00</span></div>
+      <ul class="grid">
+        <li class="card"><h3>Item A</h3><span>$10.00</span></li>
+        <li class="card"><h3>Item B</h3><span>$20.00</span></li>
+      </ul>
+    </body></html>
+    """
+    assert classify_page_type(listing_html, "https://shop.example/list") == "listing"
+    out = extract_options(listing_html, "https://shop.example/list")
+    assert out["page_type"] == "listing"
+    assert out["tier"] == "listing"
+    assert len(out["options"]) == 2
+
 
 def test_strikethrough_skipped_and_sale_flagged() -> None:
     html = """

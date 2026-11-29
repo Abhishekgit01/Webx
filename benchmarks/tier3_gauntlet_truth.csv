@@ -1,0 +1,9 @@
+id,site,name,url,screenshot_path,truth_price,truth_currency
+1,DemoBlaze,Samsung Galaxy S6,https://www.demoblaze.com/prod.html?idp_=1,benchmarks/tier3_shots/01-demoblaze.png,,
+2,DemoBlaze,Nokia Lumia 1520,https://www.demoblaze.com/prod.html?idp_=2,benchmarks/tier3_shots/02-demoblaze.png,,
+3,DemoBlaze,Nexus 6,https://www.demoblaze.com/prod.html?idp_=3,benchmarks/tier3_shots/03-demoblaze.png,,
+4,IKEA US,LAMPAN Table Lamp,https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/,benchmarks/tier3_shots/04-ikea-us.png,,
+5,AutomationExercise,Blue Top,https://automationexercise.com/product_details/1,benchmarks/tier3_shots/05-automationexercise.png,,
+6,AutomationExercise,Men Tshirt,https://automationexercise.com/product_details/2,benchmarks/tier3_shots/06-automationexercise.png,,
+7,AutomationExercise,Sleeveless Dress,https://automationexercise.com/product_details/3,benchmarks/tier3_shots/07-automationexercise.png,,
+8,AutomationExercise,Stylish Dress,https://automationexercise.com/product_details/4,benchmarks/tier3_shots/08-automationexercise.png,,
