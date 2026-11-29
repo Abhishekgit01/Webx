@@ -704,11 +704,7 @@ function stopMediaRecording() {
 async function transcribeAudio(blob) {
   const settings = ui.settings || {};
   const key = String(settings.elevenLabsApiKey || "").trim();
-  if (!key) {
-    startBrowserRecognition();
-    return;
-  }
-  if (blob.size < 900) {
+  if (blob.size < 600) {
     showToast("That recording was too short. Try again and speak a full command.", true);
     return;
   }
@@ -716,27 +712,55 @@ async function transcribeAudio(blob) {
   ui.transcribing = true;
   syncControls();
   const transcript = $("transcript");
-  if (transcript) transcript.textContent = "Transcribing with ElevenLabs…";
+  if (transcript) transcript.textContent = "Transcribing locally with Whisper…";
   try {
-    const extension = blob.type.includes("mp4") ? "mp4" : "webm";
-    const form = new FormData();
-    form.append("file", blob, `webx-command.${extension}`);
-    form.append("model_id", settings.elevenLabsSttModel || "scribe_v1");
-    const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
-      method: "POST",
-      headers: { "xi-api-key": key },
-      body: form,
-    });
-    if (!response.ok) throw new Error(`ElevenLabs STT returned ${response.status}.`);
-    const data = await response.json();
-    const text = String((data && data.text) || "").trim();
-    if (!text) throw new Error("ElevenLabs returned an empty transcript.");
+    let text = "";
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      try {
+        const sttRes = await fetch("http://127.0.0.1:8766/stt", {
+          method: "POST",
+          headers: { "Content-Type": blob.type || "audio/webm" },
+          body: blob,
+          signal: ctrl.signal,
+        });
+        if (sttRes.ok) {
+          const sttData = await sttRes.json();
+          text = String((sttData && sttData.text) || "").trim();
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_bridgeErr) {
+      // Bridge unreachable; fall through to optional ElevenLabs fallback
+    }
+
+    if (!text && key) {
+      if (transcript) transcript.textContent = "Transcribing with ElevenLabs…";
+      const extension = blob.type.includes("mp4") ? "mp4" : "webm";
+      const form = new FormData();
+      form.append("file", blob, `webx-command.${extension}`);
+      form.append("model_id", settings.elevenLabsSttModel || "scribe_v1");
+      const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+        method: "POST",
+        headers: { "xi-api-key": key },
+        body: form,
+      });
+      if (!response.ok) throw new Error(`ElevenLabs STT returned ${response.status}.`);
+      const data = await response.json();
+      text = String((data && data.text) || "").trim();
+    }
+
+    if (!text) {
+      throw new Error("Local STT unavailable — start local bridge (scripts/start_bridge.py).");
+    }
+    if ($("command-input")) $("command-input").value = text;
     if (transcript) transcript.textContent = `“${text}”`;
     await submitCommand(text, { source: "voice" });
   } catch (error) {
-    log("warn", "ElevenLabs transcription failed", error);
-    showToast(`ElevenLabs unavailable (${messageOf(error)}). Switching to browser voice.`, true);
-    startBrowserRecognition();
+    log("warn", "Voice transcription failed", error);
+    showToast(messageOf(error), true);
   } finally {
     ui.transcribing = false;
     syncControls();
@@ -805,7 +829,13 @@ async function startMediaRecording() {
     ui.recording = false;
     setRecordingUi(false);
     log("warn", "Microphone access failed", error);
-    showToast("Microphone access was not granted. Type a command instead.", true);
+    const errName = String((error && error.name) || "");
+    if (/NotAllowedError|PermissionDeniedError/i.test(errName) && chrome.tabs && chrome.tabs.create) {
+      chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html") }).catch(() => { });
+      showToast("Approve microphone access in the opened tab, then tap Mic again.", true);
+    } else {
+      showToast("Microphone access was not granted. Type a command instead.", true);
+    }
     const input = $("command-input");
     if (input) input.focus();
   }
@@ -905,9 +935,7 @@ async function toggleRecording() {
     return;
   }
 
-  const key = String((ui.settings && ui.settings.elevenLabsApiKey) || "").trim();
-  if (key) await startMediaRecording();
-  else startBrowserRecognition();
+  await startMediaRecording();
 }
 
 function speakWithBrowser(text) {
@@ -1228,6 +1256,15 @@ function bindEvents() {
   let activeAudio = null;
   let narrateSeq = 0;
 
+  function setBridgeHint(offline) {
+    const attrEl = $("woof-attribution");
+    if (attrEl) {
+      attrEl.textContent = offline
+        ? "Voice by Underdog Woof · Local bridge offline"
+        : "Voice by Underdog Woof";
+    }
+  }
+
   async function narrate(text) {
     if (!voiceEnabled || !text) return null;
     const seq = ++narrateSeq;
@@ -1240,8 +1277,10 @@ function bindEvents() {
         try { speechSynthesis.cancel(); } catch (_e) { }
       }
       const router = typeof WebxProviders !== "undefined" ? new WebxProviders.ProviderRouter({ settings: ui.settings || {} }) : null;
-      const res = router ? await router.speak(text, { voice: (ui.settings && ui.settings.voiceId) || "Juno" }) : null;
+      const res = router ? await router.speak(text, { voice: (ui.settings && ui.settings.voiceId) || "Juno", bridgeUrl: "http://127.0.0.1:8766" }) : null;
       if (seq !== narrateSeq) return null;
+      const bridgeOffline = Boolean(!res || !res.wavBytes);
+      setBridgeHint(bridgeOffline);
       if (res && res.wavBytes && typeof Audio !== "undefined") {
         const blob = new Blob([res.wavBytes], { type: "audio/wav" });
         const url = URL.createObjectURL(blob);
@@ -1915,6 +1954,12 @@ async function init() {
   await loadSettings();
   await loadState();
   await refreshPageBrief();
+  send("bridge:health").then((h) => {
+    const attrEl = $("woof-attribution");
+    if (attrEl && h && h.bridgeOffline) {
+      attrEl.textContent = "Voice by Underdog Woof · Local bridge offline";
+    }
+  }).catch(() => { });
   ui.initialized = true;
   log("info", "Side panel ready");
 }

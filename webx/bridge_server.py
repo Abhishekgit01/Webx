@@ -1,0 +1,204 @@
+"""Unified Local Bridge Server on http://127.0.0.1:8766 (Step 5 live Brave fix).
+
+Exposes:
+- GET  /health  -> {ok: true, llm: ..., tts: "woof_local", tts_ok: ..., stt: ...}
+- POST /explain -> {text, tag, href, hostname, context} -> 2-line Cursor Explain JSON
+- POST /tts     -> {text, voice} -> audio/wav bytes via Underdog Woof
+- POST /stt     -> audio/webm or audio/wav bytes -> {ok: true, text} via local Whisper
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from webx.cursor_explain import CursorExplainEngine
+from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
+from webx.providers.stt_adapters import WhisperLocalSTTProvider
+from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
+
+
+DEFAULT_BRIDGE_HOST = "127.0.0.1"
+DEFAULT_BRIDGE_PORT = int(os.getenv("WEBX_BRIDGE_PORT", "8766"))
+DEFAULT_OLLAMA_OPENAI_URL = os.getenv("WEBX_OLLAMA_V1_URL", "http://127.0.0.1:11434/v1")
+DEFAULT_OLLAMA_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+
+
+class _BridgeLLMRouter:
+    """Thin router wrapper matching CursorExplainEngine's router.generate_structured()."""
+
+    def __init__(self, provider: Any) -> None:
+        self.provider = provider
+
+    def generate_structured(self, messages, json_schema, max_tokens: int = 80, timeout: float = 4.0):
+        return self.provider.generate_structured(
+            messages,
+            json_schema,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+
+
+def _extract_audio_bytes(raw_body: bytes, content_type: str) -> tuple[bytes, str]:
+    ct = (content_type or "").lower()
+    suffix = ".wav" if "wav" in ct else ".webm"
+    if "multipart/form-data" in ct and b"boundary=" in content_type.encode("utf-8", errors="ignore"):
+        # Minimal multipart parser for FormData uploads if sent
+        boundary = content_type.split("boundary=", 1)[1].strip().strip('"').encode("utf-8")
+        parts = raw_body.split(b"--" + boundary)
+        for part in parts:
+            if b"\r\n\r\n" in part:
+                hdr, body = part.split(b"\r\n\r\n", 1)
+                if b"filename=" in hdr:
+                    if b".wav" in hdr.lower():
+                        suffix = ".wav"
+                    return body.rstrip(b"\r\n--"), suffix
+    return raw_body, suffix
+
+
+def create_bridge_server(
+    host: str = DEFAULT_BRIDGE_HOST,
+    port: int = DEFAULT_BRIDGE_PORT,
+    *,
+    llm_provider: Any | None = None,
+    tts_provider: Any | None = None,
+    stt_provider: Any | None = None,
+) -> ThreadingHTTPServer:
+    """Create the unified Webx local bridge HTTP server."""
+    llm = llm_provider or OpenAICompatibleLLMProvider(
+        name="ollama_v1",
+        base_url=DEFAULT_OLLAMA_OPENAI_URL,
+        model=DEFAULT_OLLAMA_MODEL,
+        scope="local",
+    )
+    tts = tts_provider or WoofLocalTTSProvider(voice="Juno")
+    stt = stt_provider or WhisperLocalSTTProvider()
+    explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
+
+    class BridgeHandler(BaseHTTPRequestHandler):
+        def _send_cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_body(self) -> bytes:
+            length = int(self.headers.get("Content-Length") or "0")
+            return self.rfile.read(length) if length > 0 else b""
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._send_cors_headers()
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path == "/health":
+                llm_h = llm.health() if hasattr(llm, "health") else {"ok": True}
+                tts_h = tts.health() if hasattr(tts, "health") else {"ok": False}
+                stt_h = stt.health() if hasattr(stt, "health") else {"ok": False}
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "llm": llm_h,
+                        "tts": "woof_local",
+                        "tts_ok": bool(tts_h.get("ok")),
+                        "tts_detail": tts_h.get("detail", ""),
+                        "stt": stt_h,
+                    },
+                )
+                return
+            self._send_json(404, {"ok": False, "error": f"Unknown GET route: {path}"})
+
+        def do_POST(self) -> None:
+            path = self.path.split("?", 1)[0]
+            raw = self._read_body()
+
+            if path == "/explain":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                page_url = str(data.get("pageUrl") or "")
+                hostname = str(data.get("hostname") or "")
+                if not page_url and hostname:
+                    page_url = f"https://{hostname}/"
+                res = explain_engine.explain(
+                    tag=str(data.get("tag") or "p"),
+                    text=str(data.get("text") or ""),
+                    role=str(data.get("role") or ""),
+                    href=str(data.get("href") or ""),
+                    page_url=page_url,
+                    form_context=str(data.get("context") or data.get("formContext") or ""),
+                    title_attr=str(data.get("titleAttr") or ""),
+                    input_type=str(data.get("inputType") or ""),
+                )
+                self._send_json(200, {"ok": True, "explanation": res})
+                return
+
+            if path == "/tts":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                text = format_for_speech(str(data.get("text") or ""))
+                voice = str(data.get("voice") or "Juno")
+                if not text:
+                    text = "Done."
+                try:
+                    wav_bytes = tts.synthesize(text, voice=voice)
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Content-Length", str(len(wav_bytes)))
+                    self.end_headers()
+                    self.wfile.write(wav_bytes)
+                except Exception as exc:
+                    self._send_json(503, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/stt":
+                audio_bytes, suffix = _extract_audio_bytes(raw, self.headers.get("Content-Type") or "")
+                if not audio_bytes:
+                    self._send_json(400, {"ok": False, "error": "Empty audio payload"})
+                    return
+                tmp_path: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+                        tf.write(audio_bytes)
+                        tmp_path = Path(tf.name)
+                    text = stt.transcribe(str(tmp_path))
+                    self._send_json(200, {"ok": True, "text": text})
+                except Exception as exc:
+                    self._send_json(503, {"ok": False, "error": str(exc)})
+                finally:
+                    if tmp_path and tmp_path.exists():
+                        tmp_path.unlink(missing_ok=True)
+                return
+
+            self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer((host, port), BridgeHandler)
+    server.bridge_services = {  # type: ignore[attr-defined]
+        "llm": llm,
+        "tts": tts,
+        "stt": stt,
+    }
+    return server

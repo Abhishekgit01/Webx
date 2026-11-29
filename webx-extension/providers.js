@@ -123,7 +123,7 @@
       return null;
     }
 
-    async speak(text, { voice = "Juno", bridgeUrl = "http://127.0.0.1:8765" } = {}) {
+    async speak(text, { voice = "Juno", bridgeUrl = "http://127.0.0.1:8766" } = {}) {
       const clean = formatForSpeech(text);
       const t0 = Date.now();
       try {

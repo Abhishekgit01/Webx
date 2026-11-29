@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webx Microphone Permission</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111215;
+      color: #f4f4f6;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 24px;
+    }
+    .card {
+      max-width: 420px;
+      padding: 24px;
+      border-radius: 16px;
+      background: #1b1d22;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      text-align: center;
+    }
+    button {
+      min-height: 44px;
+      padding: 0 20px;
+      border-radius: 999px;
+      border: 0;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    p { font-size: 14px; line-height: 1.5; color: #c7c9d1; }
+  </style>
+</head>
+
+<body>
+  <main class="card">
+    <h1>Enable Microphone for Webx</h1>
+    <p id="status">Brave requires microphone permission in a regular tab once before the side panel can record voice commands.</p>
+    <button id="enable-mic-btn" type="button">Enable Microphone for Webx</button>
+  </main>
+  <script src="mic_permission.js"></script>
+</body>
+
+</html>

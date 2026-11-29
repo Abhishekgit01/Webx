@@ -2589,6 +2589,17 @@
         return { ok: true, enabled: explainModeActive };
       case "brief:inspect":
         return inspectPageForBrief();
+      case "audio:play": {
+        const dataUrl = payload && payload.dataUrl;
+        if (!dataUrl || typeof Audio === "undefined") return { ok: false };
+        try {
+          const audio = new Audio(dataUrl);
+          await audio.play();
+          return { ok: true };
+        } catch (_e) {
+          return { ok: false };
+        }
+      }
       default:
         return { ok: false, error: `Unknown content command: ${type}` };
     }
@@ -2607,6 +2618,18 @@
     if (raw.closest && raw.closest("[data-wxh]")) return null;
     const interactive = raw.closest("a[href], button, [role='button'], input[type='submit'], input[type='button'], abbr");
     if (interactive && isVisible(interactive)) return interactive;
+    // Tight inline wrapper (e.g. HN <span class="titleline"><a href="...">...</a></span>) -> resolve primary link
+    const wrapper = raw.closest("span.titleline, .titleline, h1, h2, h3, h4, span, strong, em");
+    if (wrapper && isVisible(wrapper)) {
+      const links = wrapper.querySelectorAll("a[href]");
+      if (links.length >= 1 && links.length <= 2 && isVisible(links[0])) {
+        const wrapLen = clampText(wrapper.innerText || wrapper.textContent || "", 260).length;
+        const linkLen = clampText(links[0].innerText || links[0].textContent || "", 260).length;
+        if (linkLen > 0 && linkLen >= wrapLen * 0.45) {
+          return links[0];
+        }
+      }
+    }
     const inputEl = raw.closest("input, select, textarea");
     if (inputEl) return inputEl;
     const block = raw.closest("p, li, td, th, label, span, h1, h2, h3, h4");
@@ -2643,6 +2666,17 @@
     );
     const href = tag === "a" ? (el.getAttribute("href") || "") : "";
     const titleAttr = el.getAttribute("title") || "";
+
+    const isTier1Candidate = (tag === "a" && Boolean(href)) || tag === "button" || role === "button" || (tag === "input" && ["submit", "button", "reset"].includes(inputType));
+    if (!isTier1Candidate && text.length > 36 && window.__webxOverlay && typeof window.__webxOverlay.setExplainTooltip === "function") {
+      window.__webxOverlay.setExplainTooltip({
+        element: el,
+        typeLabel: "Clause Explain",
+        line1: "Explaining…",
+        line2: "Checking local model for plain-English summary.",
+        risk: "info",
+      });
+    }
 
     const res = await new Promise((resolve) => {
       try {

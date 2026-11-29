@@ -783,7 +783,14 @@
             tip.onSpeak(spoken);
           } else {
             try {
-              chrome.runtime.sendMessage({ __webx: true, type: "explain:speak", payload: { text: spoken } });
+              chrome.runtime.sendMessage({ __webx: true, type: "explain:speak", payload: { text: spoken } }, (reply) => {
+                if (reply && reply.bridgeOffline && !reply.dataUrl && typeof window.speechSynthesis !== "undefined") {
+                  try {
+                    window.speechSynthesis.cancel();
+                    window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
+                  } catch (_e) { }
+                }
+              });
             } catch (_e) { }
           }
         });

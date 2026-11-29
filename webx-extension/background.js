@@ -1828,6 +1828,8 @@ async function handleMessage(message, sender) {
       return speakExplainText(payload || {});
     case "brief:get":
       return getSmartPageBrief(payload || {});
+    case "bridge:health":
+      return checkBridgeHealth();
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -3521,38 +3523,77 @@ async function explainElement(payload = {}) {
   }
 
   let explanation = null;
+  const BRIDGE_URL = "http://127.0.0.1:8766";
   try {
-    if (typeof WebxProviders !== "undefined" && norm) {
-      const settings = await getSettings();
-      const router = new WebxProviders.ProviderRouter({ settings });
-      const res = await router.generateStructured(
-        [
-          { role: "system", content: "Explain the web snippet in 2 ultra-short plain-language lines (total <= 150 chars). Flag traps/fees/waivers as risk=caution." },
-          { role: "user", content: norm.slice(0, 600) },
-        ],
-        {
-          type: "object",
-          properties: { line1: { type: "string" }, line2: { type: "string" }, risk: { type: "string", enum: ["none", "info", "caution"] } },
-          required: ["line1", "line2", "risk"],
-        },
-        { maxTokens: 80, timeoutMs: 4000 }
-      );
-      if (res && res.output && res.output.line1) {
-        const [line1, line2] = capTwoLines(res.output.line1, res.output.line2 || "");
-        const risk = ["none", "info", "caution"].includes(res.output.risk) ? res.output.risk : "info";
-        explanation = { type_label: "Clause Explain", line1, line2, risk, tier: 2, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const bRes = await fetch(`${BRIDGE_URL}/explain`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          tag,
+          role,
+          text: norm.slice(0, 600),
+          href,
+          hostname: origin,
+          pageUrl,
+          context: formContext,
+          titleAttr,
+          inputType,
+        }),
+        signal: ctrl.signal,
+      });
+      if (bRes.ok) {
+        const bJson = await bRes.json();
+        if (bJson && bJson.ok && bJson.explanation && bJson.explanation.line1) {
+          explanation = bJson.explanation;
+        }
       }
+    } finally {
+      clearTimeout(timer);
     }
   } catch (_e) {
-    // Fail soft to deterministic extractive summary below.
+    // Local bridge offline; try ProviderRouter then offline structural fallback.
   }
 
   if (!explanation) {
-    const sentences = norm.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
-    const [line1, line2] = sentences.length >= 2
-      ? capTwoLines(sentences[0], sentences[1])
-      : capTwoLines(norm.slice(0, 78) || `Page ${role || tag || "element"}`, norm.slice(78) || "Plain-language summary.");
+    try {
+      if (typeof WebxProviders !== "undefined" && norm) {
+        const settings = await getSettings();
+        const router = new WebxProviders.ProviderRouter({ settings });
+        const res = await router.generateStructured(
+          [
+            { role: "system", content: "Explain the web snippet in 2 ultra-short plain-language lines (total <= 150 chars). Flag traps/fees/waivers as risk=caution." },
+            { role: "user", content: norm.slice(0, 600) },
+          ],
+          {
+            type: "object",
+            properties: { line1: { type: "string" }, line2: { type: "string" }, risk: { type: "string", enum: ["none", "info", "caution"] } },
+            required: ["line1", "line2", "risk"],
+          },
+          { maxTokens: 80, timeoutMs: 4000 }
+        );
+        if (res && res.output && res.output.line1) {
+          const [line1, line2] = capTwoLines(res.output.line1, res.output.line2 || "");
+          const risk = ["none", "info", "caution"].includes(res.output.risk) ? res.output.risk : "info";
+          explanation = { type_label: "Clause Explain", line1, line2, risk, tier: 2, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false };
+        }
+      }
+    } catch (_e) {
+      // Fail soft to deterministic offline structural fallback below.
+    }
+  }
+
+  if (!explanation) {
+    const wordCount = norm ? norm.split(/\s+/).length : 0;
     const cautionHit = /\b(fee|penalty|auto-?renew|waive|arbitration|cancel|binding)\b/i.test(norm);
+    const sentences = norm.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+    const line1Raw = cautionHit && sentences[0]
+      ? sentences[0]
+      : `Element: <${tag || "text"}> (${wordCount} words${origin && origin !== "local" ? ` on ${origin}` : ""})`;
+    const line2Raw = "Start local bridge (scripts/start_bridge.py) for AI explanation";
+    const [line1, line2] = capTwoLines(line1Raw, line2Raw);
     explanation = {
       type_label: "Clause Explain",
       line1,
@@ -3581,16 +3622,81 @@ async function toggleExplainMode(payload = {}) {
   return { ok: true, tabId: tab.id, enabled: Boolean(res && res.enabled) };
 }
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function checkBridgeHealth() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1500);
+    try {
+      const res = await fetch("http://127.0.0.1:8766/health", { signal: ctrl.signal });
+      if (!res.ok) return { ok: false, bridgeOffline: true };
+      const data = await res.json();
+      return { ok: true, bridgeOffline: false, health: data };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) {
+    return { ok: false, bridgeOffline: true };
+  }
+}
+
 async function speakExplainText(payload = {}) {
   const text = String(payload.text || "").trim();
   if (!text) return { ok: false, error: "Empty explain text." };
+  const t0 = Date.now();
+  let dataUrl = null;
+  let bridgeOffline = false;
+  let provider = "browser_speech_synthesis";
+  let model = "SpeechSynthesis";
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const res = await fetch("http://127.0.0.1:8766/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text, voice: "Juno" }),
+        signal: ctrl.signal,
+      });
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        dataUrl = `data:audio/wav;base64,${arrayBufferToBase64(buf)}`;
+        provider = "woof_local";
+        model = "Underdog-Woof-Juno";
+      } else {
+        bridgeOffline = true;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) {
+    bridgeOffline = true;
+  }
+
+  if (dataUrl) {
+    const tab = await resolveActiveHttpTab().catch(() => null);
+    if (tab && tab.id) {
+      await sendToTab(tab.id, "audio:play", { dataUrl }, 4000).catch(() => { });
+    }
+  }
+
   const logged = await logTtsProviderEvent({
-    provider: "woof_local",
-    model: "Underdog-Woof-Juno",
-    latency_ms: 0,
+    provider,
+    model,
+    latency_ms: Date.now() - t0,
     spokenText: text,
   });
-  return { ok: true, spokenText: text, receipt: logged.receipt };
+  return { ok: true, spokenText: text, dataUrl, bridgeOffline, receipt: logged.receipt };
 }
 
 async function getSmartPageBrief(payload = {}) {
