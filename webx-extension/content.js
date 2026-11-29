@@ -1577,10 +1577,45 @@
     };
   }
 
+  function getAccessibilitySnapshot(limit = 50) {
+    const out = [];
+    const nodes = document.querySelectorAll(
+      'button, a[href], input, select, textarea, [role="button"], [role="link"], [role="dialog"], main, nav'
+    );
+    let idx = 0;
+    for (const el of nodes) {
+      if (out.length >= limit) break;
+      if (!isVisible(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "nav" ? "navigation" : tag);
+      const name = clampText(
+        el.getAttribute("aria-label") ||
+          el.innerText ||
+          el.value ||
+          el.getAttribute("placeholder") ||
+          el.getAttribute("title") ||
+          "",
+        100
+      );
+      const states = [];
+      if (el.disabled || el.getAttribute("aria-disabled") === "true") states.push("disabled");
+      if (el.checked || el.getAttribute("aria-checked") === "true") states.push("checked");
+      const expanded = el.getAttribute("aria-expanded");
+      if (expanded === "true" || expanded === "false") states.push(`expanded=${expanded}`);
+      const ref = `e${++idx}`;
+      el.setAttribute("data-webx-ref", ref);
+      if (!name && role !== "main" && role !== "navigation") continue;
+      out.push({ ref, role, name, state: states.join(",") });
+    }
+    return out;
+  }
+
   async function handleMessage(type, payload) {
     switch (type) {
       case "ping":
         return { ok: true, pong: true, url: location.href, top: TOP };
+      case "a11y:snapshot":
+        return { ok: true, snapshot: getAccessibilitySnapshot((payload && payload.limit) || 50) };
       case "page:scan":
         return scanPage();
       case "consent:reject": {

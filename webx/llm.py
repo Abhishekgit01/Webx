@@ -28,34 +28,10 @@ def snapshot_llm_available(settings: Settings) -> bool:
 
 
 def build_compact_snapshot(page, limit: int = 40) -> list[dict[str, str]]:
-    """Build a compact accessibility-style snapshot of interactive elements (role, name, ref)."""
-    script = r"""
-    (limit) => {
-      const out = [];
-      const isVisible = (el) => {
-        const s = getComputedStyle(el);
-        const r = el.getBoundingClientRect();
-        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 1 && r.height > 1;
-      };
-      const nodes = document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [role="link"]');
-      let idx = 0;
-      for (const el of nodes) {
-        if (out.length >= limit) break;
-        if (!isVisible(el)) continue;
-        const role = el.getAttribute('role') || el.tagName.toLowerCase();
-        const name = (el.innerText || el.getAttribute('aria-label') || el.value || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-        if (!name) continue;
-        const ref = `e${++idx}`;
-        el.setAttribute('data-webx-ref', ref);
-        out.push({ ref, role, name });
-      }
-      return out;
-    }
-    """
-    try:
-        return page.evaluate(script, limit) or []
-    except Exception:
-        return []
+    """Build a compact accessibility-style snapshot via the unified perception module."""
+    from .perception import get_accessibility_snapshot
+
+    return get_accessibility_snapshot(page, limit=limit)
 
 
 def snapshot_and_click(page, goal: str, settings: Settings) -> dict[str, Any] | None:
