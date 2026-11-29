@@ -101,7 +101,7 @@ def test_vision_explain_fail_soft_when_offline():
 
 def test_bridge_vision_explain_http_and_receipt_logging():
     class _StubVision:
-        def explain(self, *, image_base64: str, prompt: str = "", page_url: str = ""):
+        def explain(self, *, image_base64: str, prompt: str = "", selected_text: str = "", surrounding_context: str = "", page_url: str = ""):
             if prompt == "offline":
                 return {"ok": False, "offline": True, "title": "Local Vision Offline", "summary": OFFLINE_MESSAGE}
             return {
@@ -186,3 +186,38 @@ def test_vision_explain_plain_text_and_fenced_json_never_empty_summary():
     res_fenced = engine_fenced.explain(image_base64="iVBORw0KGgo=", prompt="")
     assert res_fenced["ok"] is True
     assert len(res_fenced["summary"]) > 0
+
+
+def test_vision_explain_selection_context_and_no_page_url_leak():
+    seen_prompts: list[str] = []
+
+    def capture_chat(req_payload: dict) -> dict:
+        seen_prompts.append(req_payload["messages"][0]["content"])
+        return {
+            "message": {
+                "content": json.dumps({
+                    "title": "Leaf (Tree Data Structure)",
+                    "summary": "A leaf node is a terminal node in a tree that has no children.",
+                    "extracted_text": "Leaf",
+                    "search_query": "tree data structure leaf node",
+                    "kind": "text",
+                })
+            }
+        }
+
+    engine = VisionExplainEngine(chat_fn=capture_chat)
+    res = engine.explain(
+        image_base64="iVBORw0KGgo=",
+        prompt="",
+        selected_text="Leaf",
+        surrounding_context="Page: Data Structures | Heading: Binary Trees | Context: Root, Internal Node, and Leaf.",
+        page_url="https://claude.ai/chat/secret-session-id",
+    )
+    assert res["ok"] is True
+    assert res["title"] == "Leaf (Tree Data Structure)"
+    prompt_sent = seen_prompts[0]
+    assert "Selected text (if any): Leaf" in prompt_sent
+    assert "Binary Trees" in prompt_sent
+    assert "claude.ai" not in prompt_sent
+    assert "secret-session-id" not in prompt_sent
+    assert "NEVER describe the browser, chat interface, website name" in prompt_sent

@@ -4383,24 +4383,31 @@ async function startCircleSearch(payload = {}) {
 }
 
 async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
+    throw new Error("Invalid crop rectangle.");
+  }
   const res = await fetch(fullDataUrl);
   const blob = await res.blob();
   const bitmap = await createImageBitmap(blob);
   try {
-    const scaleX = rect && rect.viewportWidth ? (bitmap.width / rect.viewportWidth) : (dpr || 1);
-    const scaleY = rect && rect.viewportHeight ? (bitmap.height / rect.viewportHeight) : (dpr || 1);
+    const scaleX = rect.viewportWidth ? (bitmap.width / rect.viewportWidth) : (dpr || 1);
+    const scaleY = rect.viewportHeight ? (bitmap.height / rect.viewportHeight) : (dpr || 1);
     const sx = Math.max(0, Math.min(bitmap.width - 1, Math.round((rect.x || 0) * scaleX)));
     const sy = Math.max(0, Math.min(bitmap.height - 1, Math.round((rect.y || 0) * scaleY)));
-    const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round((rect.width || 100) * scaleX)));
-    const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round((rect.height || 100) * scaleY)));
+    const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round(rect.width * scaleX)));
+    const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(rect.height * scaleY)));
 
+    const maxEdge = Math.max(sw, sh);
     const maxDim = 512;
-    const scaleDown = Math.min(1, maxDim / Math.max(sw, sh));
-    const cw = Math.max(1, Math.round(sw * scaleDown));
-    const ch = Math.max(1, Math.round(sh * scaleDown));
+    // Upscale tiny selections (< 160px) cleanly so gemma3:4b can read small words/labels
+    const scale = maxEdge < 160 ? Math.min(2.5, 224 / maxEdge) : Math.min(1, maxDim / maxEdge);
+    const cw = Math.max(1, Math.round(sw * scale));
+    const ch = Math.max(1, Math.round(sh * scale));
 
     const canvas = new OffscreenCanvas(cw, ch);
     const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, cw, ch);
     const outBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
     const buf = await outBlob.arrayBuffer();
@@ -4426,7 +4433,7 @@ async function captureCircleCropOnly(payload = {}, sender) {
   }
 }
 
-async function callBridgeVisionExplain({ imageBase64, prompt = "", pageUrl = "" }) {
+async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText = "", surroundingContext = "" }) {
   const fallback = {
     ok: false,
     offline: true,
@@ -4447,7 +4454,8 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", pageUrl = "" 
         body: JSON.stringify({
           image_base64: imageBase64,
           prompt: prompt || "",
-          page_url: pageUrl || "",
+          selected_text: selectedText || "",
+          surrounding_context: surroundingContext || "",
         }),
         signal: ctrl.signal,
       });
@@ -4514,7 +4522,8 @@ async function captureAndExplainCircle(payload = {}, sender) {
     const vision = await callBridgeVisionExplain({
       imageBase64: crop.base64,
       prompt: payload.prompt || "",
-      pageUrl: payload.pageUrl || tab.url || "",
+      selectedText: payload.selectedText || "",
+      surroundingContext: payload.surroundingContext || "",
     });
     const receipt = await logCircleToSearchReceipt({
       title: vision.title,
@@ -4553,7 +4562,8 @@ async function followUpCircleExplain(payload = {}) {
   const vision = await callBridgeVisionExplain({
     imageBase64,
     prompt,
-    pageUrl: payload.pageUrl || "",
+    selectedText: payload.selectedText || "",
+    surroundingContext: payload.surroundingContext || "",
   });
   const receipt = await logCircleToSearchReceipt({
     title: vision.title,

@@ -161,7 +161,8 @@ def create_bridge_server(
                 res = vision.explain(
                     image_base64=str(data.get("image_base64") or ""),
                     prompt=str(data.get("prompt") or ""),
-                    page_url=str(data.get("page_url") or data.get("pageUrl") or ""),
+                    selected_text=str(data.get("selected_text") or ""),
+                    surrounding_context=str(data.get("surrounding_context") or ""),
                 )
                 status = 200 if res.get("ok") else (502 if res.get("offline") else 400)
                 self._send_json(status, res)

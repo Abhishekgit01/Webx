@@ -1337,6 +1337,8 @@
     cropRect: null,
     cropDataUrl: "",
     imageBase64: "",
+    selectedText: "",
+    surroundingContext: "",
     followUpDraft: "",
     vision: null,
     loading: false,
@@ -1380,6 +1382,84 @@
     return "Visual";
   }
 
+  function extractCircleSelectionContext(rect) {
+    if (!rect || !document.body) return { selectedText: "", surroundingContext: "" };
+    const rLeft = rect.x;
+    const rTop = rect.y;
+    const rRight = rect.x + rect.width;
+    const rBottom = rect.y + rect.height;
+
+    const selectedParts = [];
+    let selectedLen = 0;
+    let anchorEl = null;
+
+    try {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let node;
+      while ((node = walker.nextNode())) {
+        const raw = (node.nodeValue || "").replace(/\s+/g, " ").trim();
+        if (!raw) continue;
+        const parent = node.parentElement;
+        if (!parent) continue;
+        if (parent.closest("[data-wxh], script, style, noscript")) continue;
+        const style = window.getComputedStyle(parent);
+        if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+
+        range.selectNodeContents(node);
+        const br = range.getBoundingClientRect();
+        if (br.width <= 0 || br.height <= 0) continue;
+        if (br.right >= rLeft && br.left <= rRight && br.bottom >= rTop && br.top <= rBottom) {
+          if (!anchorEl) anchorEl = parent;
+          if (!selectedParts.includes(raw) && selectedLen < 300) {
+            selectedParts.push(raw);
+            selectedLen += raw.length + 1;
+          }
+        }
+      }
+    } catch (_e) { }
+
+    if (!anchorEl) {
+      try {
+        const cx = Math.min(window.innerWidth - 1, Math.max(0, Math.round(rLeft + rect.width / 2)));
+        const cy = Math.min(window.innerHeight - 1, Math.max(0, Math.round(rTop + rect.height / 2)));
+        const hit = document.elementFromPoint(cx, cy);
+        if (hit && !hit.closest("[data-wxh]")) anchorEl = hit;
+      } catch (_e) { }
+    }
+
+    const ctxParts = [];
+    const docTitle = String(document.title || "").replace(/\s+/g, " ").trim();
+    if (docTitle) ctxParts.push(`Page: ${docTitle.slice(0, 90)}`);
+
+    if (anchorEl) {
+      // Nearest heading
+      let headingText = "";
+      const sec = anchorEl.closest("section, article, main") || document.body;
+      const headings = sec.querySelectorAll("h1, h2, h3");
+      for (const h of headings) {
+        if (h.closest("nav, header, aside, [role='navigation'], [role='banner'], [data-wxh]")) continue;
+        const hr = h.getBoundingClientRect();
+        if (hr.top <= rBottom + 40) {
+          headingText = (h.innerText || h.textContent || "").replace(/\s+/g, " ").trim().slice(0, 100);
+        }
+      }
+      if (headingText) ctxParts.push(`Heading: ${headingText}`);
+
+      // Enclosing table row or parent paragraph/block (excluding browser/chat chrome)
+      const block = anchorEl.closest("tr, p, li, td, th, dd, dt, blockquote, figcaption");
+      if (block && !block.closest("nav, header, aside, [role='navigation'], [role='banner'], [data-wxh]")) {
+        const blockTxt = (block.innerText || block.textContent || "").replace(/\s+/g, " ").trim().slice(0, 240);
+        if (blockTxt) ctxParts.push(`Context: ${blockTxt}`);
+      }
+    }
+
+    return {
+      selectedText: selectedParts.join(" ").slice(0, 300).trim(),
+      surroundingContext: ctxParts.join(" | ").slice(0, 400).trim(),
+    };
+  }
+
   async function triggerCircleAnalysis(rect) {
     circleState.cropRect = rect;
     circleState.phase = "scanning";
@@ -1393,6 +1473,10 @@
     if (rootEl) rootEl.style.display = "none";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
+    const selCtx = extractCircleSelectionContext(rect);
+    circleState.selectedText = selCtx.selectedText;
+    circleState.surroundingContext = selCtx.surroundingContext;
+
     const onCapture = circleState.callbacks && circleState.callbacks.onCapture;
     let res = null;
     if (typeof onCapture === "function") {
@@ -1405,7 +1489,7 @@
           chrome.runtime.sendMessage({
             __webx: true,
             type: "circle:captureCrop",
-            payload: { rect, dpr: window.devicePixelRatio || 1, pageUrl: location.href },
+            payload: { rect, dpr: window.devicePixelRatio || 1 },
           }, (reply) => {
             if (chrome.runtime && chrome.runtime.lastError) {
               console.warn("[Webx :: Overlay] circle:captureCrop err:", chrome.runtime.lastError.message);
@@ -1443,7 +1527,12 @@
             chrome.runtime.sendMessage({
               __webx: true,
               type: "circle:followup",
-              payload: { prompt: "", imageBase64: circleState.imageBase64, pageUrl: location.href },
+              payload: {
+                prompt: "",
+                imageBase64: circleState.imageBase64,
+                selectedText: circleState.selectedText,
+                surroundingContext: circleState.surroundingContext,
+              },
             }, (reply) => {
               if (chrome.runtime && chrome.runtime.lastError) {
                 console.warn("[Webx :: Overlay] circle:vision err:", chrome.runtime.lastError.message);
@@ -1504,7 +1593,12 @@
           chrome.runtime.sendMessage({
             __webx: true,
             type: "circle:followup",
-            payload: { prompt, imageBase64: circleState.imageBase64, pageUrl: location.href },
+            payload: {
+              prompt,
+              imageBase64: circleState.imageBase64,
+              selectedText: circleState.selectedText,
+              surroundingContext: circleState.surroundingContext,
+            },
           }, (reply) => {
             if (chrome.runtime && chrome.runtime.lastError) {
               console.warn("[Webx :: Overlay] circle:followup err:", chrome.runtime.lastError.message);

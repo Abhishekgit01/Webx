@@ -135,15 +135,28 @@ class VisionExplainEngine:
         *,
         image_base64: str,
         prompt: str = "",
-        page_url: str = "",
+        selected_text: str = "",
+        surrounding_context: str = "",
     ) -> dict[str, Any]:
         clean_b64 = re.sub(r"^data:image/[^;]+;base64,", "", (image_base64 or "").strip())
         user_prompt = (prompt or "").strip()
-        context_hint = f" Page URL: {page_url}." if page_url else ""
+        sel_text = re.sub(r"\s+", " ", str(selected_text or "")).strip()[:300] or "none"
+        ctx_text = re.sub(r"\s+", " ", str(surrounding_context or "")).strip()[:400] or "none"
+
+        base_context = (
+            "The attached image is ONLY the specific item the user circled on their screen. "
+            f"Selected text (if any): {sel_text}. "
+            f"Surrounding topic context: {ctx_text}. "
+            "Explain ONLY the circled item in 2-3 concise sentences, using the surrounding context solely to give "
+            "the right meaning for what the user is studying/viewing. "
+            "NEVER describe the browser, chat interface, website name, or say 'This screenshot displays...'. "
+            "Set title to the circled item itself (e.g. 'Leaf (Tree Data Structure)'), not the website UI. "
+        )
 
         if user_prompt:
             instruction = (
-                f"Answer this specific question about the cropped screenshot region: \"{user_prompt}\".{context_hint} "
+                f"{base_context}"
+                f"Answer this specific follow-up question about the circled item: \"{user_prompt}\". "
                 "Respond ONLY with valid JSON matching: "
                 '{"title": "...", "summary": "direct 2-3 sentence answer", '
                 '"extracted_text": "relevant text if any", "search_query": "short search query if useful else empty", '
@@ -151,9 +164,9 @@ class VisionExplainEngine:
             )
         else:
             instruction = (
-                f"Analyze this cropped screenshot region.{context_hint} "
-                "Give a crisp 2-3 sentence plain-English explanation in summary, extract readable text or equations into "
-                "extracted_text, and suggest a clean search_query if it is a searchable product or topic. "
+                f"{base_context}"
+                "Extract readable text or equations into extracted_text, and suggest a clean search_query if it is "
+                "a searchable product or topic. "
                 "Respond ONLY with valid JSON matching: "
                 '{"title": "...", "summary": "...", "extracted_text": "...", '
                 '"search_query": "...", "kind": "product|chart|text|ui|image"}.'
@@ -182,9 +195,12 @@ class VisionExplainEngine:
         *,
         image_base64: str,
         prompt: str = "",
+        selected_text: str = "",
+        surrounding_context: str = "",
         page_url: str = "",
         timeout: float = 32.0,
     ) -> dict[str, Any]:
+        _ = page_url  # Intentionally excluded from LLM prompt so model never fixates on chat/browser URL.
         clean_b64 = re.sub(r"^data:image/[^;]+;base64,", "", (image_base64 or "").strip())
         if not clean_b64:
             return {
@@ -201,7 +217,8 @@ class VisionExplainEngine:
         req_payload = self._build_ollama_request(
             image_base64=clean_b64,
             prompt=prompt,
-            page_url=page_url,
+            selected_text=selected_text,
+            surrounding_context=surrounding_context,
         )
 
         try:
