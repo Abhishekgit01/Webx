@@ -1023,6 +1023,16 @@ async function speak(text, cacheKey = "") {
   const settings = ui.settings || {};
   const key = String(settings.elevenLabsApiKey || "").trim();
   if (!key) {
+    if (typeof WebxProviders !== "undefined") {
+      try {
+        const router = new WebxProviders.ProviderRouter({ settings });
+        const res = await router.speak(text, { voice: "Juno", bridgeUrl: "http://127.0.0.1:8766" });
+        if (res && res.wavBytes) {
+          playAudioBlob(new Blob([res.wavBytes], { type: "audio/wav" }), res.spokenText || text);
+          return;
+        }
+      } catch (_e) { }
+    }
     speakWithBrowser(text);
     return;
   }
@@ -1095,6 +1105,16 @@ async function submitCommand(text, options = {}) {
     const input = $("command-input");
     if (input) input.value = "";
     return window.__webxComposeCanvas(command);
+  }
+
+  if (
+    /^(?:what\s+is\s+(?:a|an|the)?\s+|explain\s+|show\s+me\s+|visualize\s+|how\s+(?:does|do)\s+)/i.test(command) &&
+    !/\b(cancellation|price|deadline|fee|policy|refund|compare|reset|search\s+tabs)\b/i.test(command) &&
+    typeof window.__webxOpenVisualExplainer === "function"
+  ) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return window.__webxOpenVisualExplainer(command);
   }
 
   if (
@@ -1331,6 +1351,7 @@ function bindEvents() {
   }
 
   let activeAudio = null;
+  let activeAudioUrl = "";
   let narrateSeq = 0;
 
   function setBridgeHint(offline) {
@@ -1350,6 +1371,10 @@ function bindEvents() {
         try { activeAudio.pause(); } catch (_e) { }
         activeAudio = null;
       }
+      if (activeAudioUrl) {
+        try { URL.revokeObjectURL(activeAudioUrl); } catch (_e) { }
+        activeAudioUrl = "";
+      }
       if (typeof speechSynthesis !== "undefined") {
         try { speechSynthesis.cancel(); } catch (_e) { }
       }
@@ -1363,10 +1388,25 @@ function bindEvents() {
       if (res && res.wavBytes && typeof Audio !== "undefined") {
         const blob = new Blob([res.wavBytes], { type: "audio/wav" });
         const url = URL.createObjectURL(blob);
+        activeAudioUrl = url;
         const audio = new Audio(url);
         activeAudio = audio;
-        audio.addEventListener("ended", () => { if (eq) eq.classList.remove("is-audio-active"); });
-        audio.play().catch(() => { if (eq) eq.classList.remove("is-audio-active"); });
+        const cleanupAudio = () => {
+          if (eq) eq.classList.remove("is-audio-active");
+          if (activeAudioUrl === url) {
+            try { URL.revokeObjectURL(url); } catch (_e) { }
+            activeAudioUrl = "";
+          }
+        };
+        const fallbackBrowser = () => {
+          cleanupAudio();
+          if (res.spokenText && typeof speechSynthesis !== "undefined") {
+            try { speechSynthesis.speak(new SpeechSynthesisUtterance(res.spokenText)); } catch (_e) { }
+          }
+        };
+        audio.addEventListener("ended", cleanupAudio);
+        audio.addEventListener("error", fallbackBrowser);
+        audio.play().catch(fallbackBrowser);
       } else if (res && res.spokenText && typeof speechSynthesis !== "undefined") {
         try {
           const utt = new SpeechSynthesisUtterance(res.spokenText);
@@ -2825,6 +2865,84 @@ function bindEvents() {
     }
   }
   window.__webxComposeCanvas = runCanvasComposeUi;
+
+  let activeExplainerController = null;
+  async function runVisualExplainerUi(topic, options = {}) {
+    const card = $("explainer-stage-card");
+    const statusEl = $("explainer-status");
+    const mount = $("explainer-mount");
+    const appEl = document.querySelector(".app");
+    if (!card || !mount) return null;
+
+    if ($("empty-state")) $("empty-state").hidden = true;
+    card.hidden = false;
+    card.classList.add("is-scanning");
+    if (appEl) appEl.dataset.busy = "true";
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Building interactive visual + Juno & Mira walkthrough…";
+    }
+    if (activeExplainerController && typeof activeExplainerController.stop === "function") {
+      activeExplainerController.stop();
+    }
+    mount.textContent = "";
+
+    const renderSpec = (spec) => {
+      if (!window.WebxExplainerStage) return;
+      activeExplainerController = window.WebxExplainerStage.render(mount, spec, {
+        onExpand: () => {
+          if (chrome.tabs && chrome.tabs.create) {
+            chrome.tabs.create({ url: chrome.runtime.getURL("workspace.html?mode=explainer"), active: true }).catch(() => { });
+          }
+        },
+        onClose: () => {
+          card.hidden = true;
+        },
+        onFollowUp: async (q, prev) => {
+          const fu = await send("explainer:followUp", {
+            topic: prev.topic || prev.title || topic,
+            context: prev.extract || "",
+            follow_up: q,
+          });
+          if (fu && fu.ok && fu.spec) {
+            renderSpec(fu.spec);
+            if (fu.receipt) updateReceiptTicket(fu.receipt);
+            if (activeExplainerController) activeExplainerController.play();
+          }
+        },
+      });
+    };
+
+    try {
+      const res = await send("explainer:open", {
+        topic,
+        context: options.context || "",
+        follow_up: options.followUp || "",
+      });
+      if (!res || !res.ok || !res.spec) {
+        if (statusEl) statusEl.textContent = (res && res.error) || "Could not build visual explainer.";
+        return res;
+      }
+      if (statusEl) statusEl.hidden = true;
+      renderSpec(res.spec);
+      if (res.receipt) updateReceiptTicket(res.receipt);
+      if (activeExplainerController && !options.skipAutoplay) {
+        activeExplainerController.play();
+      }
+      showToast(`Visual Explainer ready: ${res.spec.title}`);
+      return res;
+    } catch (err) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = messageOf(err);
+      }
+      return null;
+    } finally {
+      card.classList.remove("is-scanning");
+      if (appEl) appEl.dataset.busy = "false";
+    }
+  }
+  window.__webxOpenVisualExplainer = runVisualExplainerUi;
 
   if ($("canvas-expand-btn")) {
     $("canvas-expand-btn").addEventListener("click", () => {

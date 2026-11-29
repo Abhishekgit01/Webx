@@ -1937,6 +1937,22 @@
         actions.appendChild(cmpBtn);
       }
 
+      const veBtn = document.createElement("button");
+      veBtn.type = "button";
+      veBtn.className = "circle-action-btn circle-act-visual-explain";
+      veBtn.textContent = "Visual Explain";
+      veBtn.addEventListener("click", () => {
+        const topic = v.title || v.extracted_text || v.search_query || "Concept";
+        try {
+          chrome.runtime.sendMessage({
+            __webx: true,
+            type: "explainer:open",
+            payload: { topic, context: v.summary || "", openWorkspace: true },
+          });
+        } catch (_e) { }
+      });
+      actions.appendChild(veBtn);
+
       if (v.extracted_text) {
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";

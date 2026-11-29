@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +31,13 @@ def main() -> int:
     print(f"  TTS (Woof)     : {'LIVE' if tts_h.get('ok') else 'OFFLINE'} — {tts_h.get('detail', '')}")
     print(f"  STT (Whisper)  : {'LIVE' if stt_h.get('ok') else 'OFFLINE'} — {stt_h.get('detail', '')}")
     print("============================================================")
+
+    tts_svc = services.get("tts")
+    if tts_svc is not None and hasattr(tts_svc, "warmup"):
+        def _warm_all() -> None:
+            tts_svc.warmup(voice="Juno")
+            tts_svc.warmup(voice="Mira")
+        threading.Thread(target=_warm_all, daemon=True).start()
 
     try:
         server.serve_forever()

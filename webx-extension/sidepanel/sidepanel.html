@@ -125,6 +125,15 @@
           </div>
         </section>
 
+        <section class="card glass" id="explainer-stage-card" aria-labelledby="explainer-stage-heading" hidden>
+          <div class="card-head">
+            <h2 id="explainer-stage-heading">Visual Explainer</h2>
+            <span class="tag">Juno &amp; Mira · Show &amp; Tell</span>
+          </div>
+          <p class="field-note" id="explainer-status" hidden></p>
+          <div id="explainer-mount"></div>
+        </section>
+
         <section class="card briefing-player glass" id="tab-briefing-card" aria-labelledby="briefing-headline" hidden>
           <div class="card-head">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
@@ -444,7 +453,8 @@
 
       <div class="quick-actions" role="group" aria-label="Quick actions">
         <button class="chip" id="explain-mode-toggle" type="button" aria-pressed="false">Explain Mode</button>
-        <button class="chip" id="compose-canvas-btn" type="button" data-action="composeCanvas">Generate mini-app</button>
+        <button class="chip" id="compose-canvas-btn" type="button" data-action="composeCanvas">Generate
+          mini-app</button>
         <button class="chip" id="brief-tabs-btn" type="button" data-action="briefTabs">Brief open tabs</button>
         <button class="chip" id="organize-tabs-btn" type="button" data-action="organizeTabs">Organize tabs</button>
         <button class="chip" type="button" data-action="compare">Compare search</button>
@@ -520,6 +530,7 @@
   <script src="../vault.js"></script>
   <script src="../skills_recorder.js"></script>
   <script src="../canvas_renderer.js"></script>
+  <script src="../explainer_stage.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 

@@ -23,6 +23,7 @@ from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
 from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
+from webx.visual_explainer import VisualExplainerEngine
 
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
@@ -73,6 +74,7 @@ def create_bridge_server(
     vision_engine: Any | None = None,
     briefing_engine: Any | None = None,
     canvas_composer: Any | None = None,
+    visual_explainer: Any | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
     llm = llm_provider or OpenAICompatibleLLMProvider(
@@ -87,6 +89,7 @@ def create_bridge_server(
     vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
     briefing = briefing_engine or TabBriefingEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
     canvas = canvas_composer or CanvasComposer(model=DEFAULT_OLLAMA_MODEL)
+    visual = visual_explainer or VisualExplainerEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
 
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_cors_headers(self) -> None:
@@ -192,6 +195,21 @@ def create_bridge_server(
                 tabs = data.get("tabs") if isinstance(data.get("tabs"), list) else []
                 goal = str(data.get("goal") or "")
                 res = canvas.compose(goal=goal, tabs=tabs)
+                self._send_json(200, res)
+                return
+
+            if path == "/visual_explain":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                topic = str(data.get("topic") or "").strip()
+                context = str(data.get("context") or "")
+                follow_up = str(data.get("follow_up") or "")
+                if not topic:
+                    self._send_json(400, {"ok": False, "error": "Missing topic"})
+                    return
+                res = visual.explain(topic=topic, context=context, follow_up=follow_up)
                 self._send_json(200, res)
                 return
 

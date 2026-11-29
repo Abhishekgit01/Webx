@@ -13,17 +13,38 @@
     });
   }
 
+  const mode = new URLSearchParams(window.location.search).get("mode") || "canvas";
   let activeSpec = null;
   try {
-    const stored = await chrome.storage.local.get("webxActiveCanvasSpec");
-    activeSpec = stored && stored.webxActiveCanvasSpec;
+    const key = mode === "explainer" ? "webxActiveExplainerSpec" : "webxActiveCanvasSpec";
+    const stored = await chrome.storage.local.get(key);
+    activeSpec = stored && stored[key];
   } catch (_e) { }
 
   if (!activeSpec) {
     const msg = document.createElement("p");
     msg.className = "field-note";
-    msg.textContent = "No active mini-app generated yet. Click 'Generate mini-app' in the Webx side panel.";
+    msg.textContent = mode === "explainer"
+      ? "No active visual explainer yet. Ask 'What is a black hole?' in the Webx side panel."
+      : "No active mini-app generated yet. Click 'Generate mini-app' in the Webx side panel.";
     if (mount) mount.appendChild(msg);
+    return;
+  }
+
+  if (mode === "explainer" && mount && window.WebxExplainerStage) {
+    if (speakBtn) speakBtn.hidden = true;
+    window.WebxExplainerStage.render(mount, activeSpec, {
+      onFollowUp: async (q, prev) => {
+        const resp = await chrome.runtime.sendMessage({
+          __webx: true,
+          type: "explainer:followUp",
+          payload: { topic: prev.topic || prev.title, context: prev.extract || "", follow_up: q },
+        });
+        if (resp && resp.ok && resp.spec) {
+          window.WebxExplainerStage.render(mount, resp.spec, {});
+        }
+      },
+    });
     return;
   }
 

@@ -1,0 +1,539 @@
+/* Webx Live Visual Explainer Stage ("Show & Tell" with Juno & Mira).
+ * Declarative pure-DOM / pure-SVG (createElement / createElementNS + textContent only).
+ * 100% MV3 CSP compliant. Zero host DOM mutation.
+ */
+(function (global) {
+  "use strict";
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function svgEl(tag, attrs = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, String(v));
+    }
+    return node;
+  }
+
+  function buildDiagramSvg(preset, sliderVal, sliderMeta) {
+    const svg = svgEl("svg", {
+      viewBox: "0 0 400 240",
+      class: "wx-explainer-svg",
+      role: "img",
+      "aria-label": `${preset || "diagram"} interactive diagram`,
+    });
+
+    const minV = sliderMeta ? Number(sliderMeta.min || 1) : 1;
+    const maxV = sliderMeta ? Number(sliderMeta.max || 50) : 50;
+    const norm = maxV > minV ? Math.max(0, Math.min(1, (Number(sliderVal || minV) - minV) / (maxV - minV))) : 0.3;
+
+    const defs = svgEl("defs");
+    const glow = svgEl("radialGradient", { id: "wx-bh-glow", cx: "50%", cy: "50%", r: "50%" });
+    glow.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#059669", "stop-opacity": "0.9" }));
+    glow.appendChild(svgEl("stop", { offset: "55%", "stop-color": "#34d399", "stop-opacity": "0.35" }));
+    glow.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#0f172a", "stop-opacity": "0" }));
+    defs.appendChild(glow);
+    svg.appendChild(defs);
+
+    svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 400, height: 240, rx: 14, fill: "#0f172a" }));
+
+    if (preset === "black_hole") {
+      const ehR = Math.round(18 + norm * 32);
+      const diskRx = Math.round(78 + norm * 36);
+      const diskRy = Math.round(22 + norm * 10);
+
+      svg.appendChild(svgEl("circle", { cx: 200, cy: 120, r: diskRx + 14, fill: "url(#wx-bh-glow)" }));
+
+      // Relativistic jets
+      svg.appendChild(svgEl("line", {
+        x1: 200, y1: 120 - ehR, x2: 200, y2: 18,
+        stroke: "#34d399", "stroke-width": 4, "stroke-linecap": "round", "stroke-dasharray": "6 5",
+        class: "wx-svg-pulse-line",
+      }));
+      svg.appendChild(svgEl("line", {
+        x1: 200, y1: 120 + ehR, x2: 200, y2: 222,
+        stroke: "#34d399", "stroke-width": 4, "stroke-linecap": "round", "stroke-dasharray": "6 5",
+        class: "wx-svg-pulse-line",
+      }));
+
+      // Accretion disk rings
+      svg.appendChild(svgEl("ellipse", {
+        cx: 200, cy: 120, rx: diskRx, ry: diskRy,
+        fill: "none", stroke: "#34d399", "stroke-width": 5, "stroke-opacity": "0.7",
+        class: "wx-svg-spin-slow",
+      }));
+      svg.appendChild(svgEl("ellipse", {
+        cx: 200, cy: 120, rx: Math.round(diskRx * 0.76), ry: Math.round(diskRy * 0.76),
+        fill: "none", stroke: "#a7f3d0", "stroke-width": 2.5, "stroke-dasharray": "10 6",
+        class: "wx-svg-spin-rev",
+      }));
+
+      // Event horizon sphere
+      const ehCircle = svgEl("circle", {
+        cx: 200, cy: 120, r: ehR,
+        fill: "#020617", stroke: "#10b981", "stroke-width": 3,
+        "data-eh-radius": String(ehR),
+      });
+      svg.appendChild(ehCircle);
+      return svg;
+    }
+
+    if (preset === "tree_graph") {
+      const depth = Math.max(2, Math.min(4, Math.round(Number(sliderVal || 3))));
+      const nodes = [{ x: 200, y: 42, label: "Root" }];
+      if (depth >= 2) {
+        nodes.push({ x: 115, y: 110, label: "L", px: 200, py: 42 });
+        nodes.push({ x: 285, y: 110, label: "R", px: 200, py: 42 });
+      }
+      if (depth >= 3) {
+        nodes.push({ x: 70, y: 185, label: "LL", px: 115, py: 110 });
+        nodes.push({ x: 158, y: 185, label: "LR", px: 115, py: 110 });
+        nodes.push({ x: 242, y: 185, label: "RL", px: 285, py: 110 });
+        nodes.push({ x: 330, y: 185, label: "RR", px: 285, py: 110 });
+      }
+      if (depth >= 4) {
+        for (const bx of [70, 158, 242, 330]) {
+          nodes.push({ x: bx - 18, y: 222, label: "", px: bx, py: 185, small: true });
+          nodes.push({ x: bx + 18, y: 222, label: "", px: bx, py: 185, small: true });
+        }
+      }
+      for (const n of nodes) {
+        if (n.px !== undefined) {
+          svg.appendChild(svgEl("line", {
+            x1: n.px, y1: n.py, x2: n.x, y2: n.y,
+            stroke: "#34d399", "stroke-width": 2.2, "stroke-opacity": "0.65",
+          }));
+        }
+      }
+      for (const n of nodes) {
+        svg.appendChild(svgEl("circle", {
+          cx: n.x, cy: n.y, r: n.small ? 8 : 16,
+          fill: "#064e3b", stroke: "#34d399", "stroke-width": 2.2,
+        }));
+        if (n.label) {
+          const t = svgEl("text", {
+            x: n.x, y: n.y + 4, "text-anchor": "middle",
+            fill: "#ecfdf5", "font-size": "10", "font-weight": "700",
+          });
+          t.textContent = n.label;
+          svg.appendChild(t);
+        }
+      }
+      return svg;
+    }
+
+    if (preset === "cycle_flow") {
+      const r = 68;
+      svg.appendChild(svgEl("circle", {
+        cx: 200, cy: 120, r, fill: "none", stroke: "#10b981",
+        "stroke-width": 4, "stroke-dasharray": "12 8", class: "wx-svg-spin-slow",
+      }));
+      const pts = [
+        { x: 200, y: 44, label: "1" },
+        { x: 274, y: 152, label: "2" },
+        { x: 126, y: 152, label: "3" },
+      ];
+      for (const p of pts) {
+        svg.appendChild(svgEl("circle", {
+          cx: p.x, cy: p.y, r: 20, fill: "#065f46", stroke: "#34d399", "stroke-width": 2.5,
+        }));
+        const txt = svgEl("text", {
+          x: p.x, y: p.y + 4, "text-anchor": "middle",
+          fill: "#ffffff", "font-size": "12", "font-weight": "700",
+        });
+        txt.textContent = p.label;
+        svg.appendChild(txt);
+      }
+      return svg;
+    }
+
+    // Default layers / annotated_photo diagram
+    const scale = 0.85 + norm * 0.25;
+    const widths = [250, 210, 170];
+    widths.forEach((w, idx) => {
+      const rw = Math.round(w * scale);
+      const rx = Math.round(200 - rw / 2);
+      const ry = 42 + idx * 54;
+      svg.appendChild(svgEl("rect", {
+        x: rx, y: ry, width: rw, height: 36, rx: 10,
+        fill: idx === 0 ? "#065f46" : idx === 1 ? "#0f766e" : "#1e293b",
+        stroke: "#34d399", "stroke-width": 2,
+      }));
+    });
+    return svg;
+  }
+
+  function speakBrowserFallback(turn, onEnd) {
+    if (typeof speechSynthesis === "undefined") {
+      setTimeout(onEnd, 1800);
+      return;
+    }
+    const startedAt = Date.now();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 250) {
+        setTimeout(onEnd, 1800);
+      } else {
+        onEnd();
+      }
+    };
+    try {
+      speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(turn.text || "");
+      utt.rate = 1.02;
+      utt.pitch = turn.speaker === "Mira" ? 1.12 : 0.96;
+      utt.onend = finish;
+      utt.onerror = finish;
+      speechSynthesis.speak(utt);
+    } catch (_e) {
+      setTimeout(onEnd, 1800);
+    }
+  }
+
+  function render(container, data, handlers = {}) {
+    if (!container) return null;
+    container.textContent = "";
+
+    const spec = data && typeof data === "object" ? data : {};
+    const hotspots = Array.isArray(spec.hotspots) ? spec.hotspots : [];
+    const turns = Array.isArray(spec.turns) ? spec.turns : [];
+
+    const root = el("section", "wx-explainer-stage");
+    root.setAttribute("aria-label", spec.title || "Visual Explainer");
+
+    // Header
+    const header = el("div", "wx-explainer-header");
+    const titleBox = el("div", "wx-explainer-title-box");
+    const badge = el("span", "wx-explainer-badge", "Show & Tell · Juno & Mira");
+    const titleEl = el("h3", "wx-explainer-title", spec.title || "Visual Explainer");
+    const subEl = el("p", "wx-explainer-subtitle", spec.subtitle || "");
+    titleBox.appendChild(badge);
+    titleBox.appendChild(titleEl);
+    if (spec.subtitle) titleBox.appendChild(subEl);
+    header.appendChild(titleBox);
+
+    const headerActions = el("div", "wx-explainer-header-actions");
+    const hasPhoto = Boolean(spec.image_data_url);
+    let viewMode = hasPhoto ? "photo" : "diagram";
+    let modeToggleBtn = null;
+    if (hasPhoto) {
+      modeToggleBtn = el("button", "wx-explainer-pill-btn", "Interactive Diagram");
+      modeToggleBtn.type = "button";
+      modeToggleBtn.setAttribute("data-testid", "explainer-mode-toggle");
+      headerActions.appendChild(modeToggleBtn);
+    }
+    if (handlers.onExpand) {
+      const expandBtn = el("button", "wx-explainer-pill-btn", "Expand");
+      expandBtn.type = "button";
+      expandBtn.addEventListener("click", () => handlers.onExpand(spec));
+      headerActions.appendChild(expandBtn);
+    }
+    if (handlers.onClose) {
+      const closeBtn = el("button", "wx-explainer-pill-btn", "Close");
+      closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => {
+        stopPlayback();
+        handlers.onClose();
+      });
+      headerActions.appendChild(closeBtn);
+    }
+    header.appendChild(headerActions);
+    root.appendChild(header);
+
+    // Viewport (Photo / Interactive SVG + Synced Hotspot Pins)
+    const viewport = el("div", "wx-explainer-viewport");
+    const mediaLayer = el("div", "wx-explainer-media-layer");
+    const callout = el("div", "wx-explainer-callout");
+    callout.hidden = true;
+    const calloutTitle = el("strong", "wx-explainer-callout-title", "");
+    const calloutFact = el("p", "wx-explainer-callout-fact", "");
+    callout.appendChild(calloutTitle);
+    callout.appendChild(calloutFact);
+
+    let sliderVal = spec.slider ? Number(spec.slider.value || spec.slider.min || 1) : 10;
+
+    function renderMediaLayer() {
+      mediaLayer.textContent = "";
+      if (viewMode === "photo" && spec.image_data_url) {
+        const img = el("img", "wx-explainer-photo");
+        img.src = spec.image_data_url;
+        img.alt = spec.title || "Topic visual";
+        mediaLayer.appendChild(img);
+      } else {
+        mediaLayer.appendChild(buildDiagramSvg(spec.diagram_preset || "layers", sliderVal, spec.slider));
+      }
+      if (modeToggleBtn) {
+        modeToggleBtn.textContent = viewMode === "photo" ? "Interactive Diagram" : "Real Photo";
+      }
+    }
+
+    renderMediaLayer();
+    viewport.appendChild(mediaLayer);
+
+    const pinMap = new Map();
+    hotspots.forEach((h) => {
+      const pin = el("button", "wx-explainer-pin", String(h.id));
+      pin.type = "button";
+      pin.style.left = `${h.x}%`;
+      pin.style.top = `${h.y}%`;
+      pin.setAttribute("aria-label", `${h.id}: ${h.label}`);
+      pin.setAttribute("data-hotspot-id", String(h.id));
+      pin.addEventListener("click", () => {
+        const matchIdx = turns.findIndex((t) => Number(t.hotspot_id) === Number(h.id));
+        highlightHotspot(h.id);
+        if (matchIdx >= 0) {
+          jumpToTurn(matchIdx, true);
+        }
+      });
+      viewport.appendChild(pin);
+      pinMap.set(Number(h.id), { pin, hotspot: h });
+    });
+
+    viewport.appendChild(callout);
+    root.appendChild(viewport);
+
+    // Interactive slider (if provided)
+    if (spec.slider) {
+      const sliderRow = el("div", "wx-explainer-slider-row");
+      const sliderLabel = el("label", "wx-explainer-slider-label", spec.slider.label);
+      const readout = el(
+        "span",
+        "wx-explainer-slider-readout",
+        `${sliderVal}${spec.slider.unit ? " " + spec.slider.unit : ""}`
+      );
+      readout.setAttribute("data-testid", "explainer-slider-readout");
+      const range = document.createElement("input");
+      range.type = "range";
+      range.className = "wx-explainer-slider";
+      range.min = String(spec.slider.min);
+      range.max = String(spec.slider.max);
+      range.value = String(sliderVal);
+      range.setAttribute("aria-label", spec.slider.label);
+      range.addEventListener("input", () => {
+        sliderVal = Number(range.value);
+        readout.textContent = `${sliderVal}${spec.slider.unit ? " " + spec.slider.unit : ""}`;
+        viewMode = "diagram";
+        renderMediaLayer();
+      });
+      const topRow = el("div", "wx-explainer-slider-top");
+      topRow.appendChild(sliderLabel);
+      topRow.appendChild(readout);
+      sliderRow.appendChild(topRow);
+      sliderRow.appendChild(range);
+      root.appendChild(sliderRow);
+    }
+
+    if (modeToggleBtn) {
+      modeToggleBtn.addEventListener("click", () => {
+        viewMode = viewMode === "photo" ? "diagram" : "photo";
+        renderMediaLayer();
+      });
+    }
+
+    // Live Two-Host Audio Bar
+    const audioBar = el("div", "wx-explainer-audio-bar");
+    const controlsRow = el("div", "wx-explainer-controls");
+
+    const playBtn = el("button", "wx-explainer-play-btn", "▶");
+    playBtn.type = "button";
+    playBtn.setAttribute("aria-label", "Play or pause Juno and Mira");
+
+    const prevBtn = el("button", "wx-explainer-nav-btn", "Prev");
+    prevBtn.type = "button";
+    const nextBtn = el("button", "wx-explainer-nav-btn", "Next");
+    nextBtn.type = "button";
+
+    const speakerBadge = el("span", "wx-explainer-speaker", "Juno");
+    const speakerDot = el("span", "wx-explainer-speaker-dot is-juno");
+    speakerBadge.prepend(speakerDot);
+
+    const eq = el("div", "wx-explainer-eq");
+    eq.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 5; i += 1) {
+      eq.appendChild(el("span", "wx-explainer-eq-bar"));
+    }
+
+    const turnCounter = el("span", "wx-explainer-counter", turns.length ? `1 / ${turns.length}` : "0 / 0");
+
+    controlsRow.appendChild(playBtn);
+    controlsRow.appendChild(prevBtn);
+    controlsRow.appendChild(nextBtn);
+    controlsRow.appendChild(speakerBadge);
+    controlsRow.appendChild(eq);
+    controlsRow.appendChild(turnCounter);
+    audioBar.appendChild(controlsRow);
+
+    const subtitleLine = el("p", "wx-explainer-live-line", turns[0] ? turns[0].text : "");
+    audioBar.appendChild(subtitleLine);
+
+    const attr = el("div", "wx-explainer-attr", "Voice by Underdog Woof");
+    if (spec.image_attribution_url) {
+      const link = el("a", "wx-explainer-source-link", "Image source");
+      link.href = spec.image_attribution_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      attr.appendChild(document.createTextNode(" · "));
+      attr.appendChild(link);
+    }
+    audioBar.appendChild(attr);
+    root.appendChild(audioBar);
+
+    // Follow-up input
+    if (handlers.onFollowUp) {
+      const followForm = el("form", "wx-explainer-followup");
+      const followInput = document.createElement("input");
+      followInput.type = "text";
+      followInput.className = "wx-explainer-followup-input";
+      followInput.placeholder = "Ask Juno & Mira a follow-up…";
+      followInput.setAttribute("aria-label", "Ask Juno and Mira a follow-up");
+      const followBtn = el("button", "wx-explainer-followup-btn", "Ask");
+      followBtn.type = "submit";
+      followForm.appendChild(followInput);
+      followForm.appendChild(followBtn);
+      followForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const q = String(followInput.value || "").trim();
+        if (!q) return;
+        followBtn.disabled = true;
+        followBtn.textContent = "Thinking…";
+        stopPlayback();
+        try {
+          await handlers.onFollowUp(q, spec);
+          followInput.value = "";
+        } finally {
+          followBtn.disabled = false;
+          followBtn.textContent = "Ask";
+        }
+      });
+      root.appendChild(followForm);
+    }
+
+    let currentIdx = 0;
+    let isPlaying = false;
+    let currentAudio = null;
+
+    function highlightHotspot(hid) {
+      for (const [id, entry] of pinMap.entries()) {
+        const active = Number(id) === Number(hid);
+        entry.pin.classList.toggle("is-active", active);
+        if (active) {
+          calloutTitle.textContent = `${entry.hotspot.id}. ${entry.hotspot.label}`;
+          calloutFact.textContent = entry.hotspot.fact;
+          callout.hidden = false;
+        }
+      }
+    }
+
+    function updateTurnUi(idx) {
+      const turn = turns[idx];
+      if (!turn) return;
+      currentIdx = idx;
+      turnCounter.textContent = `${idx + 1} / ${turns.length}`;
+      subtitleLine.textContent = turn.text;
+      const isMira = String(turn.speaker || "").toLowerCase() === "mira";
+      speakerBadge.textContent = isMira ? "Mira" : "Juno";
+      speakerDot.className = `wx-explainer-speaker-dot ${isMira ? "is-mira" : "is-juno"}`;
+      speakerBadge.prepend(speakerDot);
+      if (turn.hotspot_id !== undefined && turn.hotspot_id !== null) {
+        highlightHotspot(turn.hotspot_id);
+      }
+    }
+
+    function stopPlayback() {
+      isPlaying = false;
+      playBtn.textContent = "▶";
+      eq.classList.remove("is-active");
+      if (currentAudio) {
+        try { currentAudio.pause(); } catch (_e) { }
+        currentAudio = null;
+      }
+      if (typeof speechSynthesis !== "undefined") {
+        try { speechSynthesis.cancel(); } catch (_e) { }
+      }
+    }
+
+    function playTurnAt(idx) {
+      if (!turns.length || idx >= turns.length) {
+        stopPlayback();
+        return;
+      }
+      updateTurnUi(idx);
+      const turn = turns[idx];
+      isPlaying = true;
+      playBtn.textContent = "❚❚";
+      eq.classList.add("is-active");
+
+      const advance = () => {
+        if (!isPlaying) return;
+        if (idx + 1 < turns.length) {
+          playTurnAt(idx + 1);
+        } else {
+          stopPlayback();
+        }
+      };
+
+      if (turn.audio_b64 && typeof Audio !== "undefined") {
+        const audio = new Audio(`data:audio/wav;base64,${turn.audio_b64}`);
+        currentAudio = audio;
+        audio.addEventListener("ended", advance);
+        audio.addEventListener("error", () => speakBrowserFallback(turn, advance));
+        audio.play().catch(() => speakBrowserFallback(turn, advance));
+      } else {
+        speakBrowserFallback(turn, advance);
+      }
+    }
+
+    function jumpToTurn(idx, autoplay) {
+      const clamped = Math.max(0, Math.min(turns.length - 1, idx));
+      if (autoplay) {
+        if (currentAudio) {
+          try { currentAudio.pause(); } catch (_e) { }
+          currentAudio = null;
+        }
+        playTurnAt(clamped);
+      } else {
+        stopPlayback();
+        updateTurnUi(clamped);
+      }
+    }
+
+    playBtn.addEventListener("click", () => {
+      if (isPlaying) {
+        stopPlayback();
+      } else {
+        playTurnAt(currentIdx);
+      }
+    });
+
+    prevBtn.addEventListener("click", () => {
+      jumpToTurn(currentIdx - 1, isPlaying);
+    });
+
+    nextBtn.addEventListener("click", () => {
+      jumpToTurn(currentIdx + 1, isPlaying);
+    });
+
+    if (turns.length) {
+      updateTurnUi(0);
+    }
+
+    container.appendChild(root);
+    return {
+      stop: stopPlayback,
+      play: () => playTurnAt(currentIdx),
+      jumpToTurn,
+    };
+  }
+
+  global.WebxExplainerStage = { render, buildDiagramSvg };
+})(typeof window !== "undefined" ? window : globalThis);

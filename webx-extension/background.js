@@ -1863,6 +1863,9 @@ async function handleMessage(message, sender) {
       return generateTwoVoiceTabBriefing(payload || {});
     case "canvas:compose":
       return composeCanvasMiniApp(payload || {});
+    case "explainer:open":
+    case "explainer:followUp":
+      return runVisualExplainer(payload || {});
     case "price:checkHistory":
       return executePriceHistoryLookup(payload || {});
     case "price:record": {
@@ -3818,7 +3821,7 @@ async function speakExplainText(payload = {}) {
   (async () => {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const timer = setTimeout(() => ctrl.abort(), 25000);
       try {
         const res = await fetch("http://127.0.0.1:8766/tts", {
           method: "POST",
@@ -4464,7 +4467,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
   };
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 35000);
+    const timer = setTimeout(() => ctrl.abort(), 65000);
     try {
       const res = await fetch("http://127.0.0.1:8766/vision_explain", {
         method: "POST",
@@ -4497,7 +4500,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
     }
   } catch (err) {
     const msg = err && err.name === "AbortError"
-      ? "Local vision timed out (> 35s). Try circling a smaller region."
+      ? "Local vision timed out (> 65s). Try circling a smaller region."
       : fallback.summary;
     return { ...fallback, error: msg, summary: msg };
   }
@@ -4889,7 +4892,7 @@ async function generateTwoVoiceTabBriefing(_payload = {}) {
   let briefing = null;
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 35000);
+    const timer = setTimeout(() => ctrl.abort(), 65000);
     try {
       const resp = await fetch("http://127.0.0.1:8766/tab_briefing", {
         method: "POST",
@@ -4986,14 +4989,14 @@ function buildFallbackCanvasSpec(goal, tabsPayload) {
           formula: useBudget ? "budget_weight" : "emi",
           sliders: useBudget
             ? [
-                { id: "price_weight", label: "Price priority", min: 0, max: 100, step: 5, value: 65, unit: "%" },
-                { id: "max_budget", label: "Max budget", min: Math.round(Math.min(...prices.map((p) => p.price)) * 0.8), max: Math.round(Math.max(...prices.map((p) => p.price)) * 1.4), step: 100, value: Math.round(Math.max(...prices.map((p) => p.price))), unit: cur },
-              ]
+              { id: "price_weight", label: "Price priority", min: 0, max: 100, step: 5, value: 65, unit: "%" },
+              { id: "max_budget", label: "Max budget", min: Math.round(Math.min(...prices.map((p) => p.price)) * 0.8), max: Math.round(Math.max(...prices.map((p) => p.price)) * 1.4), step: 100, value: Math.round(Math.max(...prices.map((p) => p.price))), unit: cur },
+            ]
             : [
-                { id: "down_pct", label: "Down payment", min: 0, max: 60, step: 5, value: 20, unit: "%" },
-                { id: "months", label: "Tenure", min: 3, max: 24, step: 3, value: 12, unit: "mo" },
-                { id: "rate", label: "Annual APR", min: 0, max: 24, step: 1, value: 12, unit: "%" },
-              ],
+              { id: "down_pct", label: "Down payment", min: 0, max: 60, step: 5, value: 20, unit: "%" },
+              { id: "months", label: "Tenure", min: 3, max: 24, step: 3, value: 12, unit: "mo" },
+              { id: "rate", label: "Annual APR", min: 0, max: 24, step: 1, value: 12, unit: "%" },
+            ],
           items: prices.slice(0, 6),
         },
         {
@@ -5128,6 +5131,162 @@ async function composeCanvasMiniApp(payload = {}) {
     source,
     receipt,
   };
+}
+
+function buildFallbackExplainerSpec(topic, context = "", followUp = "") {
+  const clean = String(topic || "Concept")
+    .replace(/^(?:what\s+is\s+(?:a|an|the)?\s*|explain\s+(?:how\s+)?|show\s+me\s+|visualize\s+|how\s+(?:does|do)\s+)/i, "")
+    .replace(/(?:\s+work\??|\s+works\??|\?+)$/i, "")
+    .trim() || "Concept";
+  const low = clean.toLowerCase();
+
+  if (/(black hole|event horizon|singularity|quasar)/.test(low)) {
+    const turns = followUp
+      ? [
+          {
+            speaker: "Juno",
+            text: `Great question on ${followUp.replace(/\?+$/, "")}: raising solar mass expands the event horizon radius linearly.`,
+            hotspot_id: 2,
+          },
+          {
+            speaker: "Mira",
+            text: "Drag the Mass slider above to watch the event horizon and accretion disk respond live.",
+            hotspot_id: 1,
+          },
+        ]
+      : [
+          {
+            speaker: "Juno",
+            text: "See that glowing ring? That's the accretion disk—gas heating up as it spirals inward.",
+            hotspot_id: 1,
+          },
+          {
+            speaker: "Mira",
+            text: "And that dark sphere in the center is the event horizon. Cross it, and not even light returns.",
+            hotspot_id: 2,
+          },
+          {
+            speaker: "Juno",
+            text: "Twisted magnetic fields also launch twin relativistic jets from the poles.",
+            hotspot_id: 3,
+          },
+          {
+            speaker: "Mira",
+            text: "Try dragging the solar mass slider—doubling the mass doubles the event horizon radius.",
+            hotspot_id: 2,
+          },
+        ];
+    return {
+      ok: true,
+      topic: clean,
+      title: "Black Hole",
+      subtitle: "Where gravity bends spacetime past the point of no return",
+      diagram_preset: "black_hole",
+      slider: { label: "Mass (Solar Masses)", min: 1, max: 50, value: 10, unit: "M☉", effect: "radius" },
+      hotspots: [
+        { id: 1, label: "Accretion Disk", x: 26, y: 54, fact: "Superheated gas spiraling inward at near light speed." },
+        { id: 2, label: "Event Horizon", x: 50, y: 50, fact: "The boundary beyond which not even light can escape." },
+        { id: 3, label: "Relativistic Jet", x: 50, y: 17, fact: "Beams of particles launched from the magnetic poles." },
+      ],
+      turns,
+      image_data_url: null,
+      image_attribution_url: "",
+      has_photo: false,
+      providers: ["deterministic/local", "browser/SpeechSynthesis"],
+      local: true,
+    };
+  }
+
+  return {
+    ok: true,
+    topic: clean,
+    title: clean.charAt(0).toUpperCase() + clean.slice(1),
+    subtitle: context ? String(context).slice(0, 110) : `Interactive visual walkthrough of ${clean}`,
+    diagram_preset: /(tree|graph|bst|heap|trie)/.test(low) ? "tree_graph" : /(cycle|photosynthesis|loop)/.test(low) ? "cycle_flow" : "layers",
+    slider: { label: "Detail Zoom", min: 1, max: 3, value: 2, unit: "x", effect: "scale" },
+    hotspots: [
+      { id: 1, label: "Core Concept", x: 50, y: 26, fact: `Primary structure of ${clean}.` },
+      { id: 2, label: "Key Mechanism", x: 30, y: 56, fact: context ? String(context).slice(0, 130) : `How ${clean} works.` },
+      { id: 3, label: "Takeaway", x: 70, y: 72, fact: `Practical role of ${clean}.` },
+    ],
+    turns: [
+      { speaker: "Juno", text: `Let's walk through ${clean}, starting with the core concept at the top.`, hotspot_id: 1 },
+      { speaker: "Mira", text: `Next, look at the key mechanism driving ${clean} in practice.`, hotspot_id: 2 },
+      { speaker: "Juno", text: "Each numbered pin highlights how that layer connects to the whole.", hotspot_id: 3 },
+      { speaker: "Mira", text: "Click any pin or ask a follow-up question below to explore further.", hotspot_id: 1 },
+    ],
+    image_data_url: null,
+    image_attribution_url: "",
+    has_photo: false,
+    providers: ["deterministic/local", "browser/SpeechSynthesis"],
+    local: true,
+  };
+}
+
+async function runVisualExplainer(payload = {}) {
+  const topic = String(payload.topic || "").trim();
+  const context = String(payload.context || "").trim();
+  const followUp = String(payload.follow_up || payload.followUp || "").trim();
+  if (!topic) return { ok: false, error: "Missing topic." };
+
+  let spec = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/visual_explain", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ topic, context, follow_up: followUp }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok && Array.isArray(data.hotspots) && Array.isArray(data.turns)) {
+          spec = data;
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) { }
+
+  if (!spec) {
+    spec = buildFallbackExplainerSpec(topic, context, followUp);
+  }
+
+  await chrome.storage.local.set({ webxActiveExplainerSpec: spec }).catch(() => { });
+
+  if (payload.openWorkspace && chrome.tabs && chrome.tabs.create) {
+    chrome.tabs.create({ url: chrome.runtime.getURL("workspace.html?mode=explainer"), active: true }).catch(() => { });
+  }
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Webx Visual Explainer");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "visual_explainer",
+    targetRole: "application",
+    targetName: spec.title || topic,
+    verification: "verified",
+    policyDecision: "allow",
+    details: {
+      topic: spec.topic || topic,
+      has_photo: Boolean(spec.has_photo),
+      diagram_preset: spec.diagram_preset || "layers",
+      turns: Array.isArray(spec.turns) ? spec.turns.length : 0,
+      providers: Array.isArray(spec.providers) ? spec.providers : ["ollama/gemma3:4b", "woof_local/Juno+Mira"],
+      local_tts: true,
+    },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+
+  return { ok: true, spec, receipt };
 }
 
 log("info", "Service worker ready");

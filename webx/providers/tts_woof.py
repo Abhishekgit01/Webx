@@ -6,6 +6,7 @@ import io
 import os
 import re
 import sys
+import threading
 import wave
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,7 @@ class WoofLocalTTSProvider(TTSProvider):
         self.scope = "local"
         self.model = f"Underdog-Woof-{self.voice}"
         self._instances: dict[str, Any] = {}
+        self._lock = threading.Lock()
 
     def _weights_path(self) -> Path:
         return self.woof_dir / "woof_int8.npz"
@@ -114,13 +116,27 @@ class WoofLocalTTSProvider(TTSProvider):
         v_key = (voice or self.voice).strip().lower()
         if v_key not in ("juno", "mira"):
             v_key = "juno"
-        if v_key not in self._instances:
-            if str(self.woof_dir) not in sys.path:
-                sys.path.insert(0, str(self.woof_dir))
-            from underdog_woof import Woof
+        with self._lock:
+            if v_key not in self._instances:
+                if str(self.woof_dir) not in sys.path:
+                    sys.path.insert(0, str(self.woof_dir))
+                from underdog_woof import Woof
 
-            self._instances[v_key] = Woof(weights=str(self._weights_path()), voice=v_key)
-        return self._instances[v_key]
+                self._instances[v_key] = Woof(weights=str(self._weights_path()), voice=v_key)
+            return self._instances[v_key]
+
+    def warmup(self, voice: str = "") -> bool:
+        """Pre-load weights and run a short warmup pass so first live TTS is fast."""
+        h = self.health()
+        if not h.get("ok"):
+            return False
+        try:
+            engine = self._get_engine(voice or self.voice)
+            with self._lock:
+                engine("Ready.")
+            return True
+        except Exception:
+            return False
 
     def synthesize(self, text: str, voice: str = "") -> bytes:
         h = self.health()
@@ -132,7 +148,8 @@ class WoofLocalTTSProvider(TTSProvider):
         spoken = format_for_speech(text)
         if not spoken:
             spoken = "Done."
-        samples = engine(spoken)
+        with self._lock:
+            samples = engine(spoken)
         pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2")
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
