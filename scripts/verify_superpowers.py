@@ -185,6 +185,8 @@ def main() -> int:
                 apply_page.wait_for_timeout(300)
 
                 sp.bring_to_front()
+                if sp.locator("#tab-vault").is_visible():
+                    sp.click("#tab-vault")
                 sp.evaluate("() => { const d = document.getElementById('profile-vault-details'); if (d) d.open = true; }")
                 sp.wait_for_timeout(200)
                 sp.click("#load-demo-profile-btn")
@@ -261,6 +263,8 @@ def main() -> int:
                 assert gpc_val is True, f"Expected navigator.globalPrivacyControl === true, got {gpc_val}"
 
                 sp.bring_to_front()
+                if sp.locator("#tab-live").is_visible():
+                    sp.click("#tab-live")
                 sp.click("#scan-traps-btn")
                 sp.wait_for_selector("#trap-list:not([hidden])", timeout=10000)
                 sp.wait_for_timeout(300)

@@ -1251,6 +1251,12 @@ function bindEvents() {
         : "TTS: Underdog-Woof (Juno) · Local";
     }
     if (exportBtn) exportBtn.hidden = false;
+    const ticket = $("receipt-ticket-card");
+    if (ticket) {
+      ticket.classList.remove("is-signed");
+      void ticket.offsetWidth;
+      ticket.classList.add("is-signed");
+    }
   }
 
   let activeAudio = null;
@@ -1281,14 +1287,25 @@ function bindEvents() {
       if (seq !== narrateSeq) return null;
       const bridgeOffline = Boolean(!res || !res.wavBytes);
       setBridgeHint(bridgeOffline);
+      const eq = $("woof-equalizer");
+      if (eq) eq.classList.add("is-audio-active");
       if (res && res.wavBytes && typeof Audio !== "undefined") {
         const blob = new Blob([res.wavBytes], { type: "audio/wav" });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         activeAudio = audio;
-        audio.play().catch(() => { });
+        audio.addEventListener("ended", () => { if (eq) eq.classList.remove("is-audio-active"); });
+        audio.play().catch(() => { if (eq) eq.classList.remove("is-audio-active"); });
       } else if (res && res.spokenText && typeof speechSynthesis !== "undefined") {
-        try { speechSynthesis.speak(new SpeechSynthesisUtterance(res.spokenText)); } catch (_e) { }
+        try {
+          const utt = new SpeechSynthesisUtterance(res.spokenText);
+          utt.onend = () => { if (eq) eq.classList.remove("is-audio-active"); };
+          speechSynthesis.speak(utt);
+        } catch (_e) {
+          if (eq) eq.classList.remove("is-audio-active");
+        }
+      } else if (eq) {
+        eq.classList.remove("is-audio-active");
       }
       if (res && res.entry) {
         const logged = await send("loop:logTts", {
@@ -1470,6 +1487,7 @@ function bindEvents() {
     if (res.plan) renderLoopPlan(res.plan, res.receipt || null);
     if (res.receipt) updateReceiptTicket(res.receipt);
     if (res.status === "needs_approval" && res.pendingApproval) {
+      if (typeof window.__webxSetTab === "function") window.__webxSetTab("live");
       loopPausedForApproval = true;
       setStatusPill("approval", "Needs your approval", "▲");
       const sheet = $("approval-sheet");
@@ -2171,10 +2189,12 @@ function bindEvents() {
   }
 
   async function refreshPageBrief() {
+    const briefCard = $("page-brief-card");
     const typeEl = $("page-brief-type");
     const linesEl = $("page-brief-lines");
     const pillsEl = $("page-brief-pills");
     if (!linesEl || !pillsEl) return null;
+    if (briefCard) briefCard.classList.add("is-scanning");
     try {
       const brief = await send("brief:get");
       if (!brief || !brief.ok) return null;
@@ -2201,6 +2221,8 @@ function bindEvents() {
       return brief;
     } catch (_e) {
       return null;
+    } finally {
+      if (briefCard) briefCard.classList.remove("is-scanning");
     }
   }
   window.__webxRefreshBrief = refreshPageBrief;
@@ -2263,6 +2285,44 @@ async function init() {
   renderState(EMPTY_STATE());
   await loadSettings();
   await loadState();
+  // --- UI Overhaul: 3-Tab Workspace Switcher & Theme Toggle ---
+  function activateWorkspaceTab(tabName) {
+    const name = ["live", "vault", "skills"].includes(tabName) ? tabName : "live";
+    for (const t of ["live", "vault", "skills"]) {
+      const btn = $(`tab-${t}`);
+      const panel = $(`panel-${t}`);
+      const active = t === name;
+      if (btn) {
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", String(active));
+      }
+      if (panel) panel.hidden = !active;
+    }
+    return name;
+  }
+  window.__webxSetTab = activateWorkspaceTab;
+
+  for (const t of ["live", "vault", "skills"]) {
+    const btn = $(`tab-${t}`);
+    if (btn) btn.addEventListener("click", () => activateWorkspaceTab(t));
+  }
+
+  if ($("theme-toggle-btn")) {
+    $("theme-toggle-btn").addEventListener("click", () => {
+      const isDark = document.documentElement.classList.contains("theme-dark") || document.documentElement.dataset.theme === "dark";
+      const next = isDark ? "light" : "dark";
+      document.documentElement.className = `theme-${next}`;
+      document.documentElement.dataset.theme = next;
+      const btn = $("theme-toggle-btn");
+      btn.setAttribute("aria-pressed", String(next === "dark"));
+      btn.textContent = next === "dark" ? "Light" : "Dark";
+    });
+  }
+
+  if ($("skills-explain-toggle")) {
+    $("skills-explain-toggle").addEventListener("click", () => toggleExplainModeUi());
+  }
+
   await refreshPageBrief();
   await refreshSavedSkills();
   send("bridge:health").then((h) => {

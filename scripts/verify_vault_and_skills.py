@@ -133,6 +133,8 @@ def main() -> int:
                 apply_page.wait_for_timeout(350)
 
                 sp.bring_to_front()
+                if sp.locator("#tab-vault").is_visible():
+                    sp.click("#tab-vault")
                 sp.click("#load-demo-vault-btn")
                 sp.wait_for_timeout(500)
 
@@ -173,12 +175,16 @@ def main() -> int:
                 draft_badges = apply_page.evaluate("() => window.__webxOverlay ? window.__webxOverlay.getDraftBadges() : []")
                 assert any("Drafted from Vault" in b for b in draft_badges), f"Missing drafted badge: {draft_badges}"
 
+                if sp.locator("#tab-vault").is_visible():
+                    sp.click("#tab-vault")
                 sp.evaluate("() => { document.getElementById('data-ledger-details').open = true; }")
                 ledger_text = sp.inner_text("#data-ledger-list")
                 assert "phone" not in ledger_text, f"Blocked phone appeared in ledger: {ledger_text}"
                 assert "email" in ledger_text
 
                 # Dismiss approval sheet before Test 2
+                if sp.locator("#tab-live").is_visible():
+                    sp.click("#tab-live")
                 sp.click("#approval-cancel")
                 sp.wait_for_timeout(300)
                 apply_page.close()
@@ -200,6 +206,8 @@ def main() -> int:
                 portal_page.wait_for_timeout(350)
 
                 sp.bring_to_front()
+                if sp.locator("#tab-skills").is_visible():
+                    sp.click("#tab-skills")
                 sp.click("#skill-record-btn")
                 sp.wait_for_timeout(300)
 
@@ -231,9 +239,13 @@ def main() -> int:
                 # Simulate Site Redesign & switch Persona to Job Seeker
                 portal_page.evaluate("() => window.simulateSiteRedesign()")
                 portal_page.wait_for_timeout(200)
+                if sp.locator("#tab-vault").is_visible():
+                    sp.click("#tab-vault")
                 sp.select_option("#vault-persona-select", "Job Seeker")
                 sp.wait_for_timeout(300)
 
+                if sp.locator("#tab-skills").is_visible():
+                    sp.click("#tab-skills")
                 sp.click("#skills-saved-list button.skill-replay-btn")
                 sp.wait_for_selector("#approval-sheet:not([hidden])", timeout=10000)
                 sp.wait_for_timeout(400)

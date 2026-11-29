@@ -98,20 +98,26 @@ def main() -> int:
 
             for theme in ("dark", "light"):
                 sp.emulate_media(color_scheme=theme)
-                sp.evaluate(f"() => {{ document.documentElement.className = 'theme-{theme}'; }}")
-                for w in (320, 400, 600):
-                    sp.set_viewport_size({"width": w, "height": 780})
-                    sp.wait_for_timeout(120)
-                    metrics = sp.evaluate(_CONTRAST_JS)
-                    shot_path = SHOTS_DIR / f"sidepanel_{theme}_{w}.png"
-                    sp.screenshot(path=str(shot_path))
-                    report["widths"].append({
-                        "theme": theme,
-                        "width": w,
-                        "screenshot": str(shot_path.relative_to(ROOT)),
-                        **metrics,
-                        "passed": (not metrics["overflow"]) and (len(metrics["smallTargets"]) == 0) and (metrics["minButtonContrast"] >= 4.5),
-                    })
+                sp.evaluate(f"() => {{ document.documentElement.className = 'theme-{theme}'; document.documentElement.dataset.theme = '{theme}'; }}")
+                for tab in ("live", "vault", "skills"):
+                    if sp.locator(f"#tab-{tab}").is_visible():
+                        sp.click(f"#tab-{tab}")
+                    for w in (320, 400, 600):
+                        sp.set_viewport_size({"width": w, "height": 780})
+                        sp.wait_for_timeout(100)
+                        metrics = sp.evaluate(_CONTRAST_JS)
+                        shot_path = SHOTS_DIR / f"sidepanel_{tab}_{theme}_{w}.png"
+                        sp.screenshot(path=str(shot_path))
+                        report["widths"].append({
+                            "tab": tab,
+                            "theme": theme,
+                            "width": w,
+                            "screenshot": str(shot_path.relative_to(ROOT)),
+                            **metrics,
+                            "passed": (not metrics["overflow"]) and (len(metrics["smallTargets"]) == 0) and (metrics["minButtonContrast"] >= 4.5),
+                        })
+                if sp.locator("#tab-live").is_visible():
+                    sp.click("#tab-live")
 
             # Keyboard-only Tab traversal + aria-live state transitions
             sp.set_viewport_size({"width": 400, "height": 780})

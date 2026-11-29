@@ -53,11 +53,45 @@
     }
     .filled-box {
       position: fixed;
-      border: 2px solid #22c55e;
-      border-radius: 8px;
-      background: rgba(34, 197, 94, 0.08);
+      border: 2px solid #0D9462;
+      border-radius: 10px;
+      background: rgba(13, 148, 98, 0.08);
       pointer-events: none;
       z-index: 2;
+    }
+    .healed-target-lock {
+      position: fixed;
+      border: 2.5px solid #0D9462;
+      border-radius: 12px;
+      box-shadow: 0 0 0 4px rgba(13, 148, 98, 0.20), inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+      background: rgba(13, 148, 98, 0.10);
+      pointer-events: none;
+      z-index: 3;
+      animation: targetLock 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .webx-scan-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, transparent 0%, #0D9462 45%, #34D399 55%, transparent 100%);
+      background-size: 200% 100%;
+      pointer-events: none;
+      z-index: 9;
+      animation: scanSweepTop 1.25s linear infinite;
+    }
+    @keyframes targetLock {
+      0% { transform: scale(1.08); opacity: 0.4; }
+      65% { transform: scale(0.99); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    @keyframes scanSweepTop {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .healed-target-lock, .webx-scan-bar { animation: none !important; }
     }
     .trap-box {
       position: fixed;
@@ -88,19 +122,19 @@
       border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
-      border: 1px solid rgba(17, 17, 19, 0.14);
-      background: rgba(255, 255, 255, 0.86);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      color: #111113;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: #0F172A;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92);
       cursor: pointer;
     }
-    .pill-best { background: #15803d; color: #ffffff; border-color: #15803d; }
-    .pill-low { background: #18181b; color: #fafafa; border-color: #18181b; }
-    .evidence-pill { background: #0284c7; color: #ffffff; border-color: #0284c7; }
-    .pill-warn { background: #d97706; color: #ffffff; border-color: #d97706; }
-    .pill-danger { background: #dc2626; color: #ffffff; border-color: #dc2626; }
+    .pill-best { background: #09744D; color: #ffffff; border-color: #09744D; }
+    .pill-low { background: #0F172A; color: #ffffff; border-color: #0F172A; }
+    .evidence-pill { background: #0D9462; color: #ffffff; border-color: #0D9462; }
+    .pill-warn { background: #B45309; color: #ffffff; border-color: #B45309; }
+    .pill-danger { background: #DC2626; color: #ffffff; border-color: #DC2626; }
     .pill-rank {
       position: fixed;
       top: 14px;
@@ -494,7 +528,7 @@
       const rect = el.getBoundingClientRect();
       if (rect.width < 2 || rect.height < 2) continue;
       const box = document.createElement("div");
-      box.className = "filled-box";
+      box.className = "healed-target-lock";
       box.style.left = `${Math.max(0, rect.left - 4)}px`;
       box.style.top = `${Math.max(0, rect.top - 4)}px`;
       box.style.width = `${rect.width + 8}px`;
