@@ -74,18 +74,30 @@ def _extract_json_dict(raw_text: str) -> dict[str, Any]:
     return {}
 
 
+def _cap_sentences(text: str, max_sentences: int = 3) -> str:
+    cleaned = re.sub(r"```(?:json)?|```", "", str(text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return ""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", cleaned) if p.strip()]
+    if not parts:
+        return cleaned[:420]
+    joined = " ".join(parts[:max_sentences]).strip()
+    return joined[:420]
+
+
 def _normalize_vision_payload(parsed: dict[str, Any], raw_fallback: str = "") -> dict[str, Any]:
     kind = str(parsed.get("kind") or "image").strip().lower()
     if kind not in VALID_KINDS:
         kind = "image"
 
     title = re.sub(r"\s+", " ", str(parsed.get("title") or "")).strip()[:80]
-    summary = re.sub(r"\s+", " ", str(parsed.get("summary") or "")).strip()[:420]
+    summary = _cap_sentences(str(parsed.get("summary") or ""), max_sentences=3)
     extracted_text = str(parsed.get("extracted_text") or "").strip()[:800]
     search_query = re.sub(r"\s+", " ", str(parsed.get("search_query") or "")).strip()[:120]
 
     if not summary and raw_fallback:
-        summary = re.sub(r"\s+", " ", raw_fallback).strip()[:420]
+        summary = _cap_sentences(raw_fallback, max_sentences=3)
     if not title:
         title = {
             "product": "Product Highlight",
@@ -150,6 +162,7 @@ class VisionExplainEngine:
         return {
             "model": self.model,
             "stream": False,
+            "keep_alive": "10m",
             "format": "json",
             "messages": [
                 {
@@ -170,7 +183,7 @@ class VisionExplainEngine:
         image_base64: str,
         prompt: str = "",
         page_url: str = "",
-        timeout: float = 25.0,
+        timeout: float = 32.0,
     ) -> dict[str, Any]:
         clean_b64 = re.sub(r"^data:image/[^;]+;base64,", "", (image_base64 or "").strip())
         if not clean_b64:

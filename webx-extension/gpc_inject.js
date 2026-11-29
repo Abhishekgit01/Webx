@@ -46,6 +46,7 @@
         startCircleSearch: (opts) => callBridge("startCircleSearch", opts),
         getCircleSearchState: () => callBridge("getCircleSearchState") || null,
         submitCircleFollowUp: (prompt) => Boolean(callBridge("submitCircleFollowUp", prompt)),
+        typeAndSubmitCircleFollowUp: (opts) => Boolean(callBridge("typeAndSubmitCircleFollowUp", opts)),
         clickCircleAction: (name) => Boolean(callBridge("clickCircleAction", name)),
       };
     }

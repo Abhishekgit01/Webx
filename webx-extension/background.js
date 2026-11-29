@@ -1742,8 +1742,10 @@ async function handleMessage(message, sender) {
     "explain:element",
     "explain:speak",
     "skill:recordEvent",
+    "circle:captureCrop",
     "circle:captureAndExplain",
     "circle:followUp",
+    "circle:followup",
     "circle:searchCompare",
     "table:openSheets",
   ]);
@@ -1839,9 +1841,12 @@ async function handleMessage(message, sender) {
       return getSmartPageBrief(payload || {});
     case "circle:start":
       return startCircleSearch(payload || {});
+    case "circle:captureCrop":
+      return captureCircleCropOnly(payload || {}, sender);
     case "circle:captureAndExplain":
       return captureAndExplainCircle(payload || {}, sender);
     case "circle:followUp":
+    case "circle:followup":
       return followUpCircleExplain(payload || {});
     case "circle:searchCompare":
       return circleSearchCompare(payload || {});
@@ -4389,7 +4394,7 @@ async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
     const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round((rect.width || 100) * scaleX)));
     const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round((rect.height || 100) * scaleY)));
 
-    const maxDim = 1024;
+    const maxDim = 512;
     const scaleDown = Math.min(1, maxDim / Math.max(sw, sh));
     const cw = Math.max(1, Math.round(sw * scaleDown));
     const ch = Math.max(1, Math.round(sh * scaleDown));
@@ -4397,15 +4402,27 @@ async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
     const canvas = new OffscreenCanvas(cw, ch);
     const ctx = canvas.getContext("2d");
     ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, cw, ch);
-    const outBlob = await canvas.convertToBlob({ type: "image/png" });
+    const outBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
     const buf = await outBlob.arrayBuffer();
     const base64 = arrayBufferToBase64(buf);
     return {
       base64,
-      dataUrl: `data:image/png;base64,${base64}`,
+      dataUrl: `data:image/jpeg;base64,${base64}`,
     };
   } finally {
     if (typeof bitmap.close === "function") bitmap.close();
+  }
+}
+
+async function captureCircleCropOnly(payload = {}, sender) {
+  try {
+    const tab = (sender && sender.tab) || (payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab());
+    if (!tab || !tab.id) return { ok: false, error: "No active tab for Circle to Search." };
+    const fullPng = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const crop = await cropPngDataUrl(fullPng, payload.rect || {}, payload.dpr || 1);
+    return { ok: true, cropDataUrl: crop.dataUrl, imageBase64: crop.base64 };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "Capture failed") };
   }
 }
 
@@ -4413,6 +4430,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", pageUrl = "" 
   const fallback = {
     ok: false,
     offline: true,
+    error: "Start local bridge & Ollama gemma3:4b for Circle to Search",
     title: "Local Vision Offline",
     summary: "Start local bridge & Ollama gemma3:4b for Circle to Search",
     extracted_text: "",
@@ -4421,7 +4439,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", pageUrl = "" 
   };
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 25000);
+    const timer = setTimeout(() => ctrl.abort(), 35000);
     try {
       const res = await fetch("http://127.0.0.1:8766/vision_explain", {
         method: "POST",
@@ -4435,14 +4453,27 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", pageUrl = "" 
       });
       const data = await res.json().catch(() => null);
       if (data && typeof data === "object") {
+        if (!data.summary && data.error) {
+          data.summary = String(data.error);
+        }
         return data;
+      }
+      if (!res.ok) {
+        return {
+          ...fallback,
+          error: `Bridge /vision_explain returned HTTP ${res.status}`,
+          summary: `Bridge /vision_explain returned HTTP ${res.status}`,
+        };
       }
       return fallback;
     } finally {
       clearTimeout(timer);
     }
-  } catch (_e) {
-    return fallback;
+  } catch (err) {
+    const msg = err && err.name === "AbortError"
+      ? "Local vision timed out (> 35s). Try circling a smaller region."
+      : fallback.summary;
+    return { ...fallback, error: msg, summary: msg };
   }
 }
 

@@ -73,6 +73,7 @@ def test_vision_explain_initial_and_followup_payloads():
     assert "₹26,990" in res1["summary"]
     assert res1["search_query"] == "Sony WH-1000XM5 price"
     assert captured_requests[0]["model"] == "gemma3:4b"
+    assert captured_requests[0]["keep_alive"] == "10m"
     assert captured_requests[0]["options"]["num_predict"] == 160
     assert captured_requests[0]["messages"][0]["images"] == ["iVBORw0KGgo="]
 
@@ -137,7 +138,7 @@ def test_bridge_vision_explain_http_and_receipt_logging():
             json={"image_base64": "iVBORw0KGgo=", "prompt": "offline"},
             timeout=5.0,
         )
-        assert r_off.status_code == 503
+        assert r_off.status_code == 502
         assert r_off.json()["summary"] == OFFLINE_MESSAGE
     finally:
         server.shutdown()
@@ -157,3 +158,31 @@ def test_bridge_vision_explain_http_and_receipt_logging():
     assert verify_receipt(receipt).valid is True
     assert receipt["events"][0]["action"] == "circle_to_search"
     assert receipt["events"][0]["provider_calls"][0]["model"] == "gemma3:4b"
+
+
+def test_vision_explain_plain_text_and_fenced_json_never_empty_summary():
+    def plain_text_chat(_req: dict) -> dict:
+        return {
+            "message": {
+                "content": "This is a sleek pair of wireless headphones priced at ₹26,990. Active noise cancellation is highlighted. Battery life lasts 30 hours. Extra fourth sentence should be trimmed."
+            }
+        }
+
+    engine_plain = VisionExplainEngine(chat_fn=plain_text_chat)
+    res_plain = engine_plain.explain(image_base64="iVBORw0KGgo=", prompt="")
+    assert res_plain["ok"] is True
+    assert len(res_plain["summary"]) > 10
+    assert "₹26,990" in res_plain["summary"]
+    assert "Extra fourth sentence" not in res_plain["summary"]
+
+    def empty_summary_fenced_chat(_req: dict) -> dict:
+        return {
+            "message": {
+                "content": '```json\n{"title": "Chart", "summary": "", "kind": "chart"}\n```'
+            }
+        }
+
+    engine_fenced = VisionExplainEngine(chat_fn=empty_summary_fenced_chat)
+    res_fenced = engine_fenced.explain(image_base64="iVBORw0KGgo=", prompt="")
+    assert res_fenced["ok"] is True
+    assert len(res_fenced["summary"]) > 0

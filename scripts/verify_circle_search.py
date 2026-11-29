@@ -180,13 +180,21 @@ def main() -> int:
                 assert res_state["kind"] == "product"
                 assert res_state["cropRect"]["width"] >= 200 and res_state["cropRect"]["height"] >= 100
 
-                # Submit follow-up question
-                ok_follow = page.evaluate("() => window.__webxOverlay.submitCircleFollowUp('Is this a good price?')")
-                assert ok_follow is True
+                # Submit follow-up question via Enter key inside the floating input
+                ok_enter = page.evaluate("() => window.__webxOverlay.typeAndSubmitCircleFollowUp({ prompt: 'Is this a good price?', method: 'enter' })")
+                assert ok_enter is True
                 page.wait_for_timeout(500)
 
                 follow_state = page.evaluate("() => window.__webxOverlay.getCircleSearchState()")
-                assert "competitive flagship price" in follow_state["summary"], f"Follow-up did not update answer: {follow_state}"
+                assert "competitive flagship price" in follow_state["summary"], f"Enter follow-up did not update answer: {follow_state}"
+
+                # Submit second follow-up question via clicking Send button
+                ok_click = page.evaluate("() => window.__webxOverlay.typeAndSubmitCircleFollowUp({ prompt: 'Compare alternatives', method: 'click' })")
+                assert ok_click is True
+                page.wait_for_timeout(500)
+
+                follow_state2 = page.evaluate("() => window.__webxOverlay.getCircleSearchState()")
+                assert "Compare alternatives" in follow_state2["summary"], f"Send button follow-up did not update answer: {follow_state2}"
 
                 # Verify Esc cleans up completely with 0 host DOM mutation
                 page.keyboard.press("Escape")

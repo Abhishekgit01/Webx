@@ -1337,6 +1337,7 @@
     cropRect: null,
     cropDataUrl: "",
     imageBase64: "",
+    followUpDraft: "",
     vision: null,
     loading: false,
     speaking: false,
@@ -1386,25 +1387,28 @@
     circleState.vision = null;
     circleState.cropDataUrl = "";
     circleState.imageBase64 = "";
+    circleState.followUpDraft = "";
 
-    // Hide scrim/canvas for 1 frame so captureVisibleTab gets a clean PNG
+    // Hide scrim/canvas for 1 frame so captureVisibleTab gets a clean frame with zero green lasso/border
     if (rootEl) rootEl.style.display = "none";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
     const onCapture = circleState.callbacks && circleState.callbacks.onCapture;
-    let capturePromise = null;
+    let res = null;
     if (typeof onCapture === "function") {
-      capturePromise = Promise.resolve(onCapture(rect));
+      if (rootEl) rootEl.style.display = "block";
+      renderContent();
+      res = await Promise.resolve(onCapture(rect));
     } else {
-      capturePromise = new Promise((resolve) => {
+      const cropRes = await new Promise((resolve) => {
         try {
           chrome.runtime.sendMessage({
             __webx: true,
-            type: "circle:captureAndExplain",
+            type: "circle:captureCrop",
             payload: { rect, dpr: window.devicePixelRatio || 1, pageUrl: location.href },
           }, (reply) => {
             if (chrome.runtime && chrome.runtime.lastError) {
-              console.warn("[Webx :: Overlay] circle:captureAndExplain err:", chrome.runtime.lastError.message);
+              console.warn("[Webx :: Overlay] circle:captureCrop err:", chrome.runtime.lastError.message);
             }
             resolve(reply || null);
           });
@@ -1412,27 +1416,67 @@
           resolve(null);
         }
       });
+
+      if (!circleState.active) return;
+      if (cropRes && cropRes.cropDataUrl) circleState.cropDataUrl = cropRes.cropDataUrl;
+      if (cropRes && cropRes.imageBase64) circleState.imageBase64 = cropRes.imageBase64;
+
+      // Immediately show spotlight + target-lock brackets + shimmer scan + thumbnail + Answering...
+      if (rootEl) rootEl.style.display = "block";
+      renderContent();
+
+      if (!circleState.imageBase64) {
+        res = {
+          ok: false,
+          vision: {
+            ok: false,
+            title: "Capture Unavailable",
+            summary: (cropRes && cropRes.error) || "Could not capture the selected region.",
+            extracted_text: "",
+            search_query: "",
+            kind: "ui",
+          },
+        };
+      } else {
+        res = await new Promise((resolve) => {
+          try {
+            chrome.runtime.sendMessage({
+              __webx: true,
+              type: "circle:followup",
+              payload: { prompt: "", imageBase64: circleState.imageBase64, pageUrl: location.href },
+            }, (reply) => {
+              if (chrome.runtime && chrome.runtime.lastError) {
+                console.warn("[Webx :: Overlay] circle:vision err:", chrome.runtime.lastError.message);
+              }
+              resolve(reply || null);
+            });
+          } catch (_e) {
+            resolve(null);
+          }
+        });
+      }
     }
 
-    // Immediately show spotlight + target-lock brackets + shimmer scan + skeleton box while analyzing
-    if (rootEl) rootEl.style.display = "block";
-    renderContent();
-
-    const res = await capturePromise;
     if (!circleState.active) return;
 
     circleState.loading = false;
     circleState.phase = "result";
     if (res && res.cropDataUrl) circleState.cropDataUrl = res.cropDataUrl;
     if (res && res.imageBase64) circleState.imageBase64 = res.imageBase64;
-    circleState.vision = (res && res.vision) || {
-      ok: false,
-      title: "Local Vision Offline",
-      summary: "Start local bridge & Ollama gemma3:4b for Circle to Search",
-      extracted_text: "",
-      search_query: "",
-      kind: "ui",
-    };
+    const rawVision = res && res.vision;
+    circleState.vision = rawVision && typeof rawVision === "object"
+      ? {
+          ...rawVision,
+          summary: String(rawVision.summary || rawVision.error || "Analyzed the selected region.").trim(),
+        }
+      : {
+          ok: false,
+          title: "Local Vision Offline",
+          summary: (res && res.error) || "Start local bridge & Ollama gemma3:4b for Circle to Search",
+          extracted_text: "",
+          search_query: "",
+          kind: "ui",
+        };
     renderContent();
     announce(`${circleState.vision.title || "Circle to Search"}. ${circleState.vision.summary || ""}`);
   }
@@ -1440,6 +1484,7 @@
   async function runCircleFollowUp(promptText) {
     const prompt = String(promptText || "").trim();
     if (!prompt || !circleState.active) return false;
+    circleState.followUpDraft = prompt;
     circleState.loading = true;
     circleState.phase = "scanning";
     renderContent();
@@ -1458,9 +1503,14 @@
         try {
           chrome.runtime.sendMessage({
             __webx: true,
-            type: "circle:followUp",
+            type: "circle:followup",
             payload: { prompt, imageBase64: circleState.imageBase64, pageUrl: location.href },
-          }, resolve);
+          }, (reply) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              console.warn("[Webx :: Overlay] circle:followup err:", chrome.runtime.lastError.message);
+            }
+            resolve(reply || null);
+          });
         } catch (_e) {
           resolve(null);
         }
@@ -1470,7 +1520,23 @@
     circleState.loading = false;
     circleState.phase = "result";
     if (res && res.vision) {
-      circleState.vision = res.vision;
+      const v = res.vision;
+      circleState.vision = {
+        ...v,
+        summary: String(v.summary || v.error || "Start local bridge & Ollama gemma3:4b for Circle to Search").trim(),
+      };
+      if (v.ok !== false) {
+        circleState.followUpDraft = "";
+      }
+    } else {
+      circleState.vision = {
+        ok: false,
+        title: "Local Vision Offline",
+        summary: (res && res.error) || "Start local bridge & Ollama gemma3:4b for Circle to Search",
+        extracted_text: "",
+        search_query: "",
+        kind: "ui",
+      };
     }
     renderContent();
     announce(circleState.vision && circleState.vision.summary ? circleState.vision.summary : "Updated answer");
@@ -1603,9 +1669,16 @@
 
     // Floating Glass Search & Answer Box (clamped inside viewport & away from right-edge side panel)
     const box = document.createElement("aside");
-    box.className = "circle-answer-box";
+    box.className = "circle-answer-box circle-card";
+    box.style.pointerEvents = "auto";
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-label", "Webx Circle to Search");
+    for (const evtName of ["keydown", "keyup", "keypress", "mousedown", "click"]) {
+      box.addEventListener(evtName, (e) => {
+        if (e.key === "Escape") return; // allow Esc to dismiss cleanly
+        e.stopPropagation();
+      });
+    }
     const boxW = Math.min(400, vw - 24);
     const estBoxH = 230;
     const left = Math.max(12, Math.min(vw - boxW - 12, rect.x));
@@ -1632,21 +1705,40 @@
     const input = document.createElement("input");
     input.type = "text";
     input.className = "circle-input";
+    input.style.pointerEvents = "auto";
     input.placeholder = "Ask a follow-up or search this…";
     input.setAttribute("aria-label", "Ask a follow-up or search this");
+    if (circleState.followUpDraft) input.value = circleState.followUpDraft;
+    input.addEventListener("input", () => {
+      circleState.followUpDraft = input.value;
+    });
+    input.addEventListener("mousedown", (e) => {
+      e.stopPropagation();
+      input.focus();
+    });
+    input.addEventListener("click", (e) => {
+      e.stopPropagation();
+      input.focus();
+    });
     bar.appendChild(input);
 
     const sendBtn = document.createElement("button");
     sendBtn.type = "button";
     sendBtn.className = "circle-send-btn";
+    sendBtn.style.pointerEvents = "auto";
     sendBtn.setAttribute("aria-label", "Ask follow-up");
     sendBtn.textContent = "→";
     const submitFollowUp = () => {
       const val = input.value.trim();
       if (val) runCircleFollowUp(val);
     };
-    sendBtn.addEventListener("click", submitFollowUp);
+    sendBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      submitFollowUp();
+    });
     input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") return;
+      e.stopPropagation();
       if (e.key === "Enter") {
         e.preventDefault();
         submitFollowUp();
@@ -1657,9 +1749,13 @@
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "circle-close-btn";
+    closeBtn.style.pointerEvents = "auto";
     closeBtn.setAttribute("aria-label", "Close Circle to Search");
     closeBtn.textContent = "✕";
-    closeBtn.addEventListener("click", destroy);
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      destroy();
+    });
     bar.appendChild(closeBtn);
     box.appendChild(bar);
 
@@ -1668,6 +1764,10 @@
     body.className = "circle-body";
 
     if (circleState.loading) {
+      const statusEl = document.createElement("div");
+      statusEl.className = "circle-title";
+      statusEl.textContent = "Answering…";
+      body.appendChild(statusEl);
       const sk1 = document.createElement("div");
       sk1.className = "circle-skeleton-line";
       sk1.style.width = "88%";
@@ -1692,7 +1792,7 @@
 
       const summaryEl = document.createElement("p");
       summaryEl.className = "circle-summary";
-      summaryEl.textContent = v.summary || "";
+      summaryEl.textContent = v.summary || v.error || "No response from local vision.";
       body.appendChild(summaryEl);
 
       // Action pills row (all >= 44px height)
@@ -1982,6 +2082,21 @@
       const input = rootEl ? rootEl.querySelector(".circle-input") : null;
       if (input) input.value = String(prompt || "");
       runCircleFollowUp(prompt);
+      return true;
+    },
+    typeAndSubmitCircleFollowUp: (opts = {}) => {
+      if (!circleState.active || !rootEl) return false;
+      const input = rootEl.querySelector(".circle-input");
+      const sendBtn = rootEl.querySelector(".circle-send-btn");
+      if (!input || !sendBtn) return false;
+      input.focus();
+      input.value = String((opts && opts.prompt) || "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (opts && opts.method === "click") {
+        sendBtn.click();
+      } else {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+      }
       return true;
     },
     clickCircleAction: (name) => {

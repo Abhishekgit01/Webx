@@ -163,7 +163,7 @@ def create_bridge_server(
                     prompt=str(data.get("prompt") or ""),
                     page_url=str(data.get("page_url") or data.get("pageUrl") or ""),
                 )
-                status = 200 if res.get("ok") else (503 if res.get("offline") else 400)
+                status = 200 if res.get("ok") else (502 if res.get("offline") else 400)
                 self._send_json(status, res)
                 return
 
