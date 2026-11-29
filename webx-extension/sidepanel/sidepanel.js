@@ -2217,10 +2217,46 @@ function bindEvents() {
           if (r && r.ok) showToast(`Healed ${(r.healed || []).length} controls.`);
         }).catch(() => { });
         break;
+      case "inspect_table":
+        send("table:inspect").then((r) => {
+          if (r && r.ok) showToast(`Inspecting table (${r.count || 1} found).`);
+        }).catch(() => { });
+        break;
+      case "price_history":
+        send("price:checkHistory").then((r) => {
+          if (r && r.ok) showToast(`Opened price history lookup for ${r.store || "product"}.`);
+        }).catch(() => { });
+        break;
+      case "resume_site":
+        toggleCurrentSitePause();
+        break;
       case "toggle_explain":
         toggleExplainModeUi();
         break;
     }
+  }
+
+  async function toggleCurrentSitePause() {
+    const tab = await send("tab:getActive").catch(() => null);
+    if (!tab || !tab.url) return;
+    try {
+      const u = new URL(tab.url);
+      const host = u.hostname.toLowerCase();
+      const stored = await chrome.storage.local.get("webxPausedSites");
+      const pausedMap = stored.webxPausedSites || {};
+      const nextMap = { ...pausedMap };
+      if (nextMap[host]) {
+        delete nextMap[host];
+        await chrome.storage.local.set({ webxPausedSites: nextMap });
+        showToast(`Webx resumed on ${host}`);
+      } else {
+        nextMap[host] = true;
+        await chrome.storage.local.set({ webxPausedSites: nextMap });
+        await send("overlay:destroy").catch(() => { });
+        showToast(`Webx paused on ${host}`);
+      }
+      refreshPageBrief();
+    } catch (_e) { }
   }
 
   async function refreshPageBrief() {
@@ -2250,6 +2286,33 @@ function bindEvents() {
         btn.addEventListener("click", () => handleBriefPillAction(pill.id));
         pillsEl.appendChild(btn);
       }
+
+      // Update pause toggle button
+      let currentHost = "";
+      try {
+        if (brief.url) currentHost = new URL(brief.url).hostname.toLowerCase();
+      } catch (_e) {}
+      const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
+      const isPaused = Boolean(currentHost && storedPauses.webxPausedSites && storedPauses.webxPausedSites[currentHost]);
+      const pauseBtn = $("site-pause-toggle-btn");
+      if (pauseBtn) {
+        pauseBtn.setAttribute("aria-pressed", isPaused ? "true" : "false");
+        pauseBtn.textContent = isPaused ? "Paused" : "Pause site";
+        pauseBtn.title = isPaused ? `Webx is paused on ${currentHost}. Tap to resume.` : `Pause Webx on ${currentHost}`;
+      }
+
+      // Local price timeline sparkline
+      const priceHistoryEl = $("brief-price-history");
+      if (priceHistoryEl) {
+        if (brief.priceHistorySvg) {
+          priceHistoryEl.hidden = false;
+          priceHistoryEl.innerHTML = `${brief.priceHistorySvg} <span>Lowest seen: ${brief.lowestPrice || ""}</span>`;
+        } else {
+          priceHistoryEl.hidden = true;
+          priceHistoryEl.innerHTML = "";
+        }
+      }
+
       if (brief.url && $("empty-state")) {
         $("empty-state").hidden = true;
       }
@@ -2261,6 +2324,18 @@ function bindEvents() {
     }
   }
   window.__webxRefreshBrief = refreshPageBrief;
+
+  if ($("close-sidepanel-btn")) {
+    $("close-sidepanel-btn").addEventListener("click", async () => {
+      try {
+        await send("overlay:destroy");
+      } catch (_e) {}
+      window.close();
+    });
+  }
+  if ($("site-pause-toggle-btn")) {
+    $("site-pause-toggle-btn").addEventListener("click", () => toggleCurrentSitePause());
+  }
 
   if ($("explain-mode-toggle")) {
     $("explain-mode-toggle").addEventListener("click", () => toggleExplainModeUi());

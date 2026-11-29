@@ -130,6 +130,24 @@
       box-shadow: 0 4px 16px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92);
       cursor: pointer;
     }
+    .pill-dismiss {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      width: 32px;
+      min-width: 32px;
+      height: 32px;
+      min-height: 32px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      line-height: 1;
+      font-weight: 700;
+      z-index: 10;
+      cursor: pointer;
+    }
     .pill-best { background: #09744D; color: #ffffff; border-color: #09744D; }
     .pill-low { background: #0F172A; color: #ffffff; border-color: #0F172A; }
     .evidence-pill { background: #0D9462; color: #ffffff; border-color: #0D9462; }
@@ -256,6 +274,62 @@
       outline-offset: 2px;
     }
     .tray-body { overflow: auto; padding: 6px 12px 12px; }
+    .table-viewer-tray {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      width: min(640px, calc(100vw - 28px));
+      max-height: min(75vh, 520px);
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid #DBE4DF;
+      box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+      pointer-events: auto;
+      overflow: hidden;
+      z-index: 8;
+    }
+    .cell-min {
+      color: #09744D !important;
+      background: #E2F4EB !important;
+      font-weight: 700 !important;
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
+    .table-filter-input {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #DBE4DF;
+      background: #FFFFFF;
+      color: inherit;
+      font-size: 12px;
+      min-width: 140px;
+    }
+    .toast-overlay {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: #0F172A;
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+      z-index: 9999;
+      pointer-events: none;
+      animation: fadeInOut 2.5s forwards;
+    }
+    @keyframes fadeInOut {
+      0% { opacity: 0; transform: translate(-50%, 10px); }
+      15% { opacity: 1; transform: translate(-50%, 0); }
+      85% { opacity: 1; transform: translate(-50%, 0); }
+      100% { opacity: 0; transform: translate(-50%, -8px); }
+    }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid rgba(128,128,128,0.16); }
     th { cursor: pointer; user-select: none; }
@@ -422,6 +496,17 @@
         mutObs.observe(document.body, { childList: true, subtree: true, attributes: false });
       }
     }
+  }
+
+  function showOverlayToast(text) {
+    if (!rootEl) return;
+    const existing = rootEl.querySelector(".toast-overlay");
+    if (existing) existing.remove();
+    const toast = document.createElement("div");
+    toast.className = "toast-overlay";
+    toast.textContent = text;
+    rootEl.appendChild(toast);
+    setTimeout(() => { if (toast.isConnected) toast.remove(); }, 2500);
   }
 
   function renderContent() {
@@ -652,6 +737,31 @@
       rankPill.className = "pill pill-rank";
       rankPill.textContent = currentData.rankLabel;
       rootEl.appendChild(rankPill);
+    }
+
+    // 3b. Subtle floating "×" dismiss pill on on-page overlay
+    const hasAnyContent = Boolean(
+      (Array.isArray(currentData.cards) && currentData.cards.length) ||
+      (Array.isArray(currentData.trapBadges) && currentData.trapBadges.length) ||
+      (Array.isArray(currentData.evidenceBoxes) && currentData.evidenceBoxes.length) ||
+      (Array.isArray(currentData.healedTargets) && currentData.healedTargets.length) ||
+      (Array.isArray(currentData.draftedTargets) && currentData.draftedTargets.length) ||
+      currentData.rankLabel ||
+      currentData.tableViewer
+    );
+    if (hasAnyContent) {
+      const dismissPill = document.createElement("button");
+      dismissPill.type = "button";
+      dismissPill.className = "pill pill-dismiss";
+      dismissPill.setAttribute("aria-label", "Dismiss overlay");
+      dismissPill.setAttribute("title", "Dismiss overlay (Esc)");
+      dismissPill.textContent = "×";
+      dismissPill.addEventListener("click", destroy);
+      if (currentData.rankLabel) {
+        const rEl = rootEl.querySelector(".pill-rank");
+        if (rEl) rEl.style.right = "56px";
+      }
+      rootEl.appendChild(dismissPill);
     }
 
     // 4. Surface B: Docked comparison tray
@@ -892,6 +1002,159 @@
         rootEl.appendChild(card);
       }
     }
+
+    // 6. Interactive Table Ripper Viewer
+    if (currentData.tableViewer) {
+      const tvData = currentData.tableViewer;
+      const tray = document.createElement("section");
+      tray.className = "table-viewer-tray";
+      tray.setAttribute("aria-label", "Webx Table Ripper");
+
+      const head = document.createElement("div");
+      head.className = "tray-head";
+      const title = document.createElement("span");
+      const rCount = tvData.rowCount || (tvData.rows ? tvData.rows.length : 0);
+      const cCount = tvData.colCount || (tvData.headers ? tvData.headers.length : 0);
+      title.textContent = `Table Ripper (${rCount} rows, ${cCount} cols)`;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "btn";
+      closeBtn.textContent = "✕ Close";
+      closeBtn.addEventListener("click", destroy);
+      head.appendChild(title);
+      head.appendChild(closeBtn);
+      tray.appendChild(head);
+
+      const controls = document.createElement("div");
+      controls.className = "tray-controls";
+
+      const filterInput = document.createElement("input");
+      filterInput.type = "text";
+      filterInput.className = "table-filter-input";
+      filterInput.placeholder = "Filter rows…";
+      controls.appendChild(filterInput);
+
+      const sheetsBtn = document.createElement("button");
+      sheetsBtn.type = "button";
+      sheetsBtn.className = "btn";
+      sheetsBtn.style.color = "#09744D";
+      sheetsBtn.style.borderColor = "#0D9462";
+      sheetsBtn.textContent = "Open in Google Sheets";
+      sheetsBtn.addEventListener("click", async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(tvData.tsv || "");
+          }
+        } catch (_e) {}
+        try {
+          chrome.runtime.sendMessage({ __webx: true, type: "table:openSheets", tsv: tvData.tsv });
+        } catch (_e) {}
+        showOverlayToast("Table copied — press Ctrl+V in Google Sheets");
+      });
+      controls.appendChild(sheetsBtn);
+
+      const mdBtn = document.createElement("button");
+      mdBtn.type = "button";
+      mdBtn.className = "btn";
+      mdBtn.textContent = "Copy Markdown";
+      mdBtn.addEventListener("click", async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(tvData.markdown || "");
+          }
+        } catch (_e) {}
+        showOverlayToast("Markdown table copied to clipboard");
+      });
+      controls.appendChild(mdBtn);
+      tray.appendChild(controls);
+
+      const body = document.createElement("div");
+      body.className = "tray-body";
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const trHead = document.createElement("tr");
+
+      let currentSortCol = -1;
+      let sortAsc = true;
+      let filterText = "";
+
+      const thEls = (tvData.headers || []).map((h, cIdx) => {
+        const th = document.createElement("th");
+        th.style.cursor = "pointer";
+        th.style.userSelect = "none";
+        th.textContent = h;
+        th.addEventListener("click", () => {
+          if (currentSortCol === cIdx) {
+            sortAsc = !sortAsc;
+          } else {
+            currentSortCol = cIdx;
+            sortAsc = true;
+          }
+          updateTable();
+        });
+        trHead.appendChild(th);
+        return th;
+      });
+      thead.appendChild(trHead);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      table.appendChild(tbody);
+      body.appendChild(table);
+      tray.appendChild(body);
+
+      function updateTable() {
+        tbody.innerHTML = "";
+        thEls.forEach((th, cIdx) => {
+          const baseName = tvData.headers[cIdx];
+          th.textContent = cIdx === currentSortCol ? `${baseName} ${sortAsc ? "▲" : "▼"}` : baseName;
+        });
+
+        let rows = [...(tvData.rows || [])];
+        if (filterText) {
+          const q = filterText.toLowerCase();
+          rows = rows.filter((r) => r.some((cell) => String(cell || "").toLowerCase().includes(q)));
+        }
+
+        if (currentSortCol >= 0) {
+          const isNum = (tvData.numericCols || []).includes(currentSortCol);
+          rows.sort((a, b) => {
+            const va = a[currentSortCol] || "";
+            const vb = b[currentSortCol] || "";
+            if (isNum) {
+              const na = parseFloat(va.replace(/[^0-9.-]/g, "")) || 0;
+              const nb = parseFloat(vb.replace(/[^0-9.-]/g, "")) || 0;
+              return sortAsc ? na - nb : nb - na;
+            }
+            return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+          });
+        }
+
+        const minSet = new Set((tvData.minCells || []).map((m) => `${m.value}::${m.col}`));
+
+        for (const row of rows) {
+          const tr = document.createElement("tr");
+          row.forEach((cell, cIdx) => {
+            const td = document.createElement("td");
+            td.textContent = cell;
+            if (minSet.has(`${cell}::${cIdx}`)) {
+              td.className = "cell-min";
+              td.title = "Lowest numeric value in column";
+            }
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        }
+      }
+
+      filterInput.addEventListener("input", (e) => {
+        filterText = e.target.value.trim();
+        updateTable();
+      });
+
+      updateTable();
+      rootEl.appendChild(tray);
+    }
   }
 
   function render(data) {
@@ -1040,6 +1303,21 @@
       rootEl
         ? Array.from(rootEl.querySelectorAll(".healed-badge-wrap")).map((el) => el.textContent || "")
         : [],
+    renderTableViewer: (tableData) => {
+      if (!tableData) return false;
+      render({ tableViewer: tableData, reason: `Table Ripper (${tableData.rowCount || (tableData.rows ? tableData.rows.length : 0)} rows)` });
+      return true;
+    },
+    getTableViewer: () => {
+      if (!rootEl) return null;
+      const tv = rootEl.querySelector(".table-viewer-tray");
+      if (!tv) return null;
+      return {
+        title: (tv.querySelector(".tray-head span") || {}).textContent || "",
+        headers: Array.from(tv.querySelectorAll("thead th")).map((th) => th.textContent || ""),
+        rowCount: tv.querySelectorAll("tbody tr").length,
+      };
+    },
   };
 
   const isLocalTestHost = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost");

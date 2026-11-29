@@ -262,6 +262,29 @@ def _detect_pre_ticked(
     return traps
 
 
+def _is_excluded_container(node: LexborNode) -> bool:
+    """Return True if node is inside an editable or chat container unless in form/checkout."""
+    cur: LexborNode | None = node
+    in_excluded = False
+    while cur is not None and (cur.tag or "").lower() != "-document":
+        tag = (cur.tag or "").lower()
+        attrs = cur.attributes
+        # Allowed containers: form, or id/class containing checkout/cart
+        if tag == "form":
+            return False
+        classes = (attrs.get("class") or "").lower()
+        id_val = (attrs.get("id") or "").lower()
+        if "checkout" in classes or "checkout" in id_val or "cart" in classes or "cart" in id_val:
+            return False
+
+        if tag in {"textarea", "pre", "code"} or (attrs.get("contenteditable") or "").lower() == "true":
+            in_excluded = True
+
+        cur = cur.parent
+
+    return in_excluded
+
+
 def _has_ancestor_in(node: LexborNode, id_set: set[int]) -> bool:
     cur = node.parent
     while cur is not None and (cur.tag or "").lower() != "-document":
@@ -275,7 +298,7 @@ def _detect_clauses(tree: LexborHTMLParser) -> list[dict[str, Any]]:
     selector = ", ".join(_CLAUSE_TAGS)
     visible_nodes: list[tuple[LexborNode, str]] = []
     for node in tree.css(selector):
-        if not _is_visible(node):
+        if not _is_visible(node) or _is_excluded_container(node):
             continue
         txt = _node_text(node)
         if txt:
@@ -294,7 +317,7 @@ def _detect_clauses(tree: LexborHTMLParser) -> list[dict[str, Any]]:
         if not matched:
             continue
 
-        # Identify which matched nodes have a matched descendant so wrappers are not double-counted.
+        # Identify which matched nodes have a matched descendant so wrappers are suppressed.
         has_matched_descendant: dict[int, list[LexborNode]] = {nid: [] for nid in matched_ids}
         for node, _, _ in matched:
             cur = node.parent
@@ -304,22 +327,12 @@ def _detect_clauses(tree: LexborHTMLParser) -> list[dict[str, Any]]:
                     has_matched_descendant[pid].append(node)
                 cur = cur.parent
 
+        # Deduplicate: if both ancestor and descendant match, keep ONLY innermost leaf block.
         suppressed_ids: set[int] = set()
-        for node, txt, _ in matched:
+        for node, _, _ in matched:
             nid = _node_id(node)
             desc = has_matched_descendant.get(nid, [])
-            if not desc:
-                continue
-            tag = (node.tag or "").lower()
-            # Keep concise semantic text containers (<p>, <small>, <label>, <li>) over inline <span> highlights.
-            if (
-                tag in {"p", "small", "label", "li"}
-                and len(txt) <= 400
-                and all((d.tag or "").lower() == "span" for d in desc)
-            ):
-                for d in desc:
-                    suppressed_ids.add(_node_id(d))
-            else:
+            if desc:
                 suppressed_ids.add(nid)
 
         for node, txt, matched_phrase in matched:
@@ -343,7 +356,7 @@ def _detect_confirmshaming(tree: LexborHTMLParser) -> list[dict[str, Any]]:
     matched_ids: set[int] = set()
 
     for node in tree.css(selector):
-        if not _is_visible(node):
+        if not _is_visible(node) or _is_excluded_container(node):
             continue
         txt = _node_text(node)
         if not txt:
@@ -355,9 +368,20 @@ def _detect_confirmshaming(tree: LexborHTMLParser) -> list[dict[str, Any]]:
                 matched.append((node, txt, m.group(0)))
                 matched_ids.add(nid)
 
+    # Suppress ancestor wrapper when child button/span matches
+    has_matched_descendant: dict[int, list[LexborNode]] = {nid: [] for nid in matched_ids}
+    for node, _, _ in matched:
+        cur = node.parent
+        while cur is not None and (cur.tag or "").lower() != "-document":
+            pid = _node_id(cur)
+            if pid in has_matched_descendant:
+                has_matched_descendant[pid].append(node)
+            cur = cur.parent
+
     traps: list[dict[str, Any]] = []
     for node, txt, matched_phrase in matched:
-        if _has_ancestor_in(node, matched_ids):
+        nid = _node_id(node)
+        if has_matched_descendant.get(nid):
             continue
         traps.append(
             {

@@ -302,6 +302,31 @@ button,
   color: var(--text);
 }
 
+#site-pause-toggle-btn[aria-pressed="true"] {
+  color: var(--am, #b45309);
+  background: var(--amw, #fdf1dc);
+  border-radius: var(--r-pill);
+  padding: 0 10px;
+}
+
+#brief-price-history {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  background: var(--emw, #e2f4eb);
+  border: 1px solid var(--line);
+  color: var(--emi, #09744d);
+  font-size: 12px;
+  font-weight: 600;
+  width: fit-content;
+}
+
+#brief-price-history svg {
+  display: block;
+}
+
 .text-button.danger {
   color: var(--stop);
 }

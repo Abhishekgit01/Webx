@@ -29,12 +29,17 @@
           <button class="btn-icon" id="theme-toggle-btn" type="button" aria-pressed="false"
             aria-label="Toggle dark theme" title="Toggle theme">
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linejoin="round" />
             </svg>
           </button>
           <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true"
             aria-label="Toggle spoken voice narration" title="Voice narration">
             Voice on
+          </button>
+          <button class="text-button" id="site-pause-toggle-btn" type="button" aria-pressed="false"
+            aria-label="Pause Webx on this site" title="Pause on this site">
+            Pause site
           </button>
           <button class="btn-icon" id="settings-button" type="button" aria-label="Open settings" title="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -43,6 +48,12 @@
               <path
                 d="M19.4 13.3a7.8 7.8 0 0 0 0-2.6l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.2-1.3L14.3 3h-4l-.4 2.5a8 8 0 0 0-2.2 1.3l-2.5-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.6l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 2.2 1.3l.4 2.5h4l.4-2.5a8 8 0 0 0 2.2-1.3l2.5 1 2-3.4-2-1.5Z"
                 fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button class="btn-icon" id="close-sidepanel-btn" type="button" aria-label="Close side panel"
+            title="Close side panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
           </button>
         </div>
@@ -61,291 +72,292 @@
 
     <main class="content">
       <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live">
-      <section class="empty-state" id="empty-state" aria-labelledby="empty-title">
-        <h1 id="empty-title">What should I do on this page?</h1>
-        <p class="empty-copy" id="status-copy">Pick a task below or ask Webx in the bar.</p>
-        <div class="example-list" role="group" aria-label="Example tasks">
-          <button class="example-btn" type="button" data-example="Compare this search across tabs">Compare this search
-            across tabs</button>
-          <button class="example-btn" type="button" data-example="Find best value and pre-fill form">Find best value
-            &amp; pre-fill form</button>
-          <button class="example-btn" type="button" data-example="Fix page accessibility">Fix page
-            accessibility</button>
-        </div>
-      </section>
-
-      <section class="approval-sheet glass" id="approval-sheet" hidden role="alertdialog" aria-modal="true"
-        aria-labelledby="approval-title">
-        <div class="approval-head">
-          <span class="approval-badge" aria-hidden="true">!</span>
-          <h2 id="approval-title">Needs your approval</h2>
-        </div>
-        <p class="approval-message" id="approval-message">Review this action before continuing.</p>
-        <div class="approval-actions">
-          <button class="btn-secondary" id="approval-cancel" type="button">Stop</button>
-          <button class="btn-primary" id="approval-approve" type="button">Approve &amp; continue</button>
-        </div>
-      </section>
-
-      <section class="card" id="page-brief-card" aria-labelledby="page-brief-title">
-        <div class="card-head">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h2 id="page-brief-title">Page Brief</h2>
-            <span class="tag" id="page-brief-type">Web Page</span>
+        <section class="empty-state" id="empty-state" aria-labelledby="empty-title">
+          <h1 id="empty-title">What should I do on this page?</h1>
+          <p class="empty-copy" id="status-copy">Pick a task below or ask Webx in the bar.</p>
+          <div class="example-list" role="group" aria-label="Example tasks">
+            <button class="example-btn" type="button" data-example="Compare this search across tabs">Compare this search
+              across tabs</button>
+            <button class="example-btn" type="button" data-example="Find best value and pre-fill form">Find best value
+              &amp; pre-fill form</button>
+            <button class="example-btn" type="button" data-example="Fix page accessibility">Fix page
+              accessibility</button>
           </div>
-          <button class="text-button" id="refresh-brief-btn" type="button">Refresh Brief</button>
-        </div>
-        <ul class="brief-lines" id="page-brief-lines"></ul>
-        <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
-      </section>
+        </section>
 
-      <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
-        <div class="card-head">
-          <h2 id="search-compare-title">Search Compare</h2>
-          <button class="text-button" id="detect-search-btn" type="button">Detect</button>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-          <label class="sr-only" for="search-query-input">Search query</label>
-          <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)"
-            style="flex:1 1 160px;" />
-          <button class="btn-primary" id="compare-search-btn" type="button">Compare Search</button>
-        </div>
-        <details id="search-tabs-toggle" style="margin-bottom:8px;">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-2);">+ Search on another open tab</summary>
-          <div id="search-tabs-list" style="margin-top:6px;"></div>
-        </details>
-        <div id="search-compare-results" hidden></div>
-      </section>
-
-      <section class="card" id="task-mode-card" aria-labelledby="task-mode-title">
-        <div class="card-head">
-          <h2 id="task-mode-title">Find What Matters</h2>
-          <button class="text-button" id="focus-mode-toggle" type="button" aria-pressed="false">Focus mode</button>
-        </div>
-        <div class="action-row">
-          <input id="task-question-input" type="text" placeholder="Ask about deadlines, fees, requirements…" />
-          <button class="btn-primary" id="task-ask-btn" type="button">Find answer</button>
-        </div>
-        <p class="field-note" id="task-scan-status" hidden></p>
-        <div id="task-answers-list" hidden></div>
-      </section>
-
-      <section class="card" id="trap-shield-card" aria-labelledby="trap-shield-title">
-        <div class="card-head">
-          <h2 id="trap-shield-title">Trap &amp; GPC Shield</h2>
-          <span class="tag" id="gpc-status-pill">Sec-GPC: 1 active</span>
-        </div>
-        <p class="field-note" id="gpc-observation">Global Privacy Control header &amp; navigator signal enabled.</p>
-        <div class="action-row">
-          <button class="btn-secondary" id="scan-traps-btn" type="button">Scan traps</button>
-          <button class="btn-primary" id="disarm-traps-btn" type="button">Disarm traps</button>
-        </div>
-        <div id="trap-list" hidden></div>
-      </section>
-
-      <section class="card" id="plan-card" hidden aria-labelledby="plan-title">
-        <div class="card-head">
-          <h2 id="plan-title">Execution Plan</h2>
-          <span class="tag" id="plan-source">template</span>
-        </div>
-        <ol class="timeline" id="plan-steps"></ol>
-        <div class="approval-actions">
-          <button class="btn-primary" id="approve-run-btn" type="button">Approve &amp; Run</button>
-        </div>
-      </section>
-
-      <section class="card runbook" aria-labelledby="runbook-title">
-        <div class="card-head">
-          <h2 id="runbook-title">Task &amp; steps</h2>
-          <span class="mono" id="run-time">—</span>
-        </div>
-        <p class="task-text" id="transcript" aria-live="polite">No active task yet.</p>
-        <ol class="timeline" id="timeline">
-          <li class="step" data-phase="consent" data-state="idle">
-            <span class="step-index">1</span>
-            <span class="step-copy"><strong>Privacy sentinel</strong><small id="phase-consent">Waiting</small></span>
-            <span class="step-mark" aria-hidden="true"></span>
-          </li>
-          <li class="step" data-phase="capture" data-state="idle">
-            <span class="step-index">2</span>
-            <span class="step-copy"><strong>Context capture</strong><small id="phase-capture">Waiting</small></span>
-            <span class="step-mark" aria-hidden="true"></span>
-          </li>
-          <li class="step" data-phase="handoff" data-state="idle">
-            <span class="step-index">3</span>
-            <span class="step-copy"><strong>Cross-tab handoff</strong><small id="phase-handoff">Waiting</small></span>
-            <span class="step-mark" aria-hidden="true"></span>
-          </li>
-          <li class="step" data-phase="fill" data-state="idle">
-            <span class="step-index">4</span>
-            <span class="step-copy"><strong>Form fill</strong><small id="phase-fill">Waiting</small></span>
-            <span class="step-mark" aria-hidden="true"></span>
-          </li>
-          <li class="step" data-phase="verify" data-state="idle">
-            <span class="step-index">5</span>
-            <span class="step-copy"><strong>Receipt verify</strong><small id="phase-verify">Waiting</small></span>
-            <span class="step-mark" aria-hidden="true"></span>
-          </li>
-        </ol>
-      </section>
-
-      <section class="card capture" aria-labelledby="capture-title">
-        <div class="card-head">
-          <h2 id="capture-title">Results</h2>
-          <span class="tag" id="capture-method">No data</span>
-        </div>
-        <p class="empty" id="capture-empty">No price captured yet.</p>
-        <div class="capture-body" id="capture-body" hidden>
-          <p class="capture-price" id="capture-price">$0.00</p>
-          <p id="capture-product" class="task-text"></p>
-          <p id="capture-source" class="field-note"></p>
-          <p id="capture-note" class="field-note"></p>
-        </div>
-        <div id="compare-list" hidden>
-          <p id="compare-summary" class="field-note"></p>
-          <button class="text-button" id="show-overlay" type="button">Show overlay</button>
-          <div class="table-wrap">
-            <table id="compare-table">
-              <thead>
-                <tr>
-                  <th data-sort="host">Site</th>
-                  <th data-sort="priceValue">Price</th>
-                  <th data-sort="availability">Stock</th>
-                  <th data-sort="confidence">Conf</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="compare-body"></tbody>
-            </table>
+        <section class="approval-sheet glass" id="approval-sheet" hidden role="alertdialog" aria-modal="true"
+          aria-labelledby="approval-title">
+          <div class="approval-head">
+            <span class="approval-badge" aria-hidden="true">!</span>
+            <h2 id="approval-title">Needs your approval</h2>
           </div>
-        </div>
-      </section>
-
-      <section class="receipt-ticket" id="receipt-ticket-card" aria-labelledby="receipt-ticket-title">
-        <div class="card-head">
-          <h2 id="receipt-ticket-title">Signed Receipt</h2>
-          <span class="receipt-sig-ok" id="receipt-sig-status">Ready to sign</span>
-        </div>
-        <p class="receipt-meta" id="receipt-digest">sha256:pending</p>
-        <p class="receipt-meta" id="receipt-provider-log">TTS: Underdog-Woof (Juno) · Local</p>
-        <div class="approval-actions">
-          <button class="btn-secondary" id="play-receipt" type="button">Speak receipt</button>
-          <button class="btn-secondary" id="export-receipt-btn" type="button" hidden>Export receipt.json</button>
-        </div>
-      </section>
-
-      <section class="card" aria-labelledby="activity-title">
-        <div class="card-head">
-          <h2 id="activity-title">Activity</h2>
-          <div>
-            <button class="text-button" id="cloud-sync" type="button">Sync</button>
-            <button class="text-button" id="clear-log" type="button">Clear</button>
+          <p class="approval-message" id="approval-message">Review this action before continuing.</p>
+          <div class="approval-actions">
+            <button class="btn-secondary" id="approval-cancel" type="button">Stop</button>
+            <button class="btn-primary" id="approval-approve" type="button">Approve &amp; continue</button>
           </div>
-        </div>
-        <ul class="log-list" id="log-list"></ul>
-      </section>
+        </section>
 
-      <section class="card" id="history-card" hidden aria-labelledby="history-title">
-        <div class="card-head">
-          <h2 id="history-title">Run history <span class="tag" id="history-count">0</span></h2>
-          <button class="text-button" id="refresh-history" type="button">Refresh</button>
-        </div>
-        <ul class="log-list" id="history-list"></ul>
-      </section>
+        <section class="card" id="page-brief-card" aria-labelledby="page-brief-title">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 id="page-brief-title">Page Brief</h2>
+              <span class="tag" id="page-brief-type">Web Page</span>
+            </div>
+            <button class="text-button" id="refresh-brief-btn" type="button">Refresh Brief</button>
+          </div>
+          <ul class="brief-lines" id="page-brief-lines"></ul>
+          <div id="brief-price-history" style="margin: 8px 0;" hidden></div>
+          <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
+        </section>
+
+        <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
+          <div class="card-head">
+            <h2 id="search-compare-title">Search Compare</h2>
+            <button class="text-button" id="detect-search-btn" type="button">Detect</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+            <label class="sr-only" for="search-query-input">Search query</label>
+            <input id="search-query-input" type="text" placeholder="Search query (e.g. washing machine 7kg)"
+              style="flex:1 1 160px;" />
+            <button class="btn-primary" id="compare-search-btn" type="button">Compare Search</button>
+          </div>
+          <details id="search-tabs-toggle" style="margin-bottom:8px;">
+            <summary style="cursor:pointer;font-size:12px;color:var(--text-2);">+ Search on another open tab</summary>
+            <div id="search-tabs-list" style="margin-top:6px;"></div>
+          </details>
+          <div id="search-compare-results" hidden></div>
+        </section>
+
+        <section class="card" id="task-mode-card" aria-labelledby="task-mode-title">
+          <div class="card-head">
+            <h2 id="task-mode-title">Find What Matters</h2>
+            <button class="text-button" id="focus-mode-toggle" type="button" aria-pressed="false">Focus mode</button>
+          </div>
+          <div class="action-row">
+            <input id="task-question-input" type="text" placeholder="Ask about deadlines, fees, requirements…" />
+            <button class="btn-primary" id="task-ask-btn" type="button">Find answer</button>
+          </div>
+          <p class="field-note" id="task-scan-status" hidden></p>
+          <div id="task-answers-list" hidden></div>
+        </section>
+
+        <section class="card" id="trap-shield-card" aria-labelledby="trap-shield-title">
+          <div class="card-head">
+            <h2 id="trap-shield-title">Trap &amp; GPC Shield</h2>
+            <span class="tag" id="gpc-status-pill">Sec-GPC: 1 active</span>
+          </div>
+          <p class="field-note" id="gpc-observation">Global Privacy Control header &amp; navigator signal enabled.</p>
+          <div class="action-row">
+            <button class="btn-secondary" id="scan-traps-btn" type="button">Scan traps</button>
+            <button class="btn-primary" id="disarm-traps-btn" type="button">Disarm traps</button>
+          </div>
+          <div id="trap-list" hidden></div>
+        </section>
+
+        <section class="card" id="plan-card" hidden aria-labelledby="plan-title">
+          <div class="card-head">
+            <h2 id="plan-title">Execution Plan</h2>
+            <span class="tag" id="plan-source">template</span>
+          </div>
+          <ol class="timeline" id="plan-steps"></ol>
+          <div class="approval-actions">
+            <button class="btn-primary" id="approve-run-btn" type="button">Approve &amp; Run</button>
+          </div>
+        </section>
+
+        <section class="card runbook" aria-labelledby="runbook-title">
+          <div class="card-head">
+            <h2 id="runbook-title">Task &amp; steps</h2>
+            <span class="mono" id="run-time">—</span>
+          </div>
+          <p class="task-text" id="transcript" aria-live="polite">No active task yet.</p>
+          <ol class="timeline" id="timeline">
+            <li class="step" data-phase="consent" data-state="idle">
+              <span class="step-index">1</span>
+              <span class="step-copy"><strong>Privacy sentinel</strong><small id="phase-consent">Waiting</small></span>
+              <span class="step-mark" aria-hidden="true"></span>
+            </li>
+            <li class="step" data-phase="capture" data-state="idle">
+              <span class="step-index">2</span>
+              <span class="step-copy"><strong>Context capture</strong><small id="phase-capture">Waiting</small></span>
+              <span class="step-mark" aria-hidden="true"></span>
+            </li>
+            <li class="step" data-phase="handoff" data-state="idle">
+              <span class="step-index">3</span>
+              <span class="step-copy"><strong>Cross-tab handoff</strong><small id="phase-handoff">Waiting</small></span>
+              <span class="step-mark" aria-hidden="true"></span>
+            </li>
+            <li class="step" data-phase="fill" data-state="idle">
+              <span class="step-index">4</span>
+              <span class="step-copy"><strong>Form fill</strong><small id="phase-fill">Waiting</small></span>
+              <span class="step-mark" aria-hidden="true"></span>
+            </li>
+            <li class="step" data-phase="verify" data-state="idle">
+              <span class="step-index">5</span>
+              <span class="step-copy"><strong>Receipt verify</strong><small id="phase-verify">Waiting</small></span>
+              <span class="step-mark" aria-hidden="true"></span>
+            </li>
+          </ol>
+        </section>
+
+        <section class="card capture" aria-labelledby="capture-title">
+          <div class="card-head">
+            <h2 id="capture-title">Results</h2>
+            <span class="tag" id="capture-method">No data</span>
+          </div>
+          <p class="empty" id="capture-empty">No price captured yet.</p>
+          <div class="capture-body" id="capture-body" hidden>
+            <p class="capture-price" id="capture-price">$0.00</p>
+            <p id="capture-product" class="task-text"></p>
+            <p id="capture-source" class="field-note"></p>
+            <p id="capture-note" class="field-note"></p>
+          </div>
+          <div id="compare-list" hidden>
+            <p id="compare-summary" class="field-note"></p>
+            <button class="text-button" id="show-overlay" type="button">Show overlay</button>
+            <div class="table-wrap">
+              <table id="compare-table">
+                <thead>
+                  <tr>
+                    <th data-sort="host">Site</th>
+                    <th data-sort="priceValue">Price</th>
+                    <th data-sort="availability">Stock</th>
+                    <th data-sort="confidence">Conf</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="compare-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="receipt-ticket" id="receipt-ticket-card" aria-labelledby="receipt-ticket-title">
+          <div class="card-head">
+            <h2 id="receipt-ticket-title">Signed Receipt</h2>
+            <span class="receipt-sig-ok" id="receipt-sig-status">Ready to sign</span>
+          </div>
+          <p class="receipt-meta" id="receipt-digest">sha256:pending</p>
+          <p class="receipt-meta" id="receipt-provider-log">TTS: Underdog-Woof (Juno) · Local</p>
+          <div class="approval-actions">
+            <button class="btn-secondary" id="play-receipt" type="button">Speak receipt</button>
+            <button class="btn-secondary" id="export-receipt-btn" type="button" hidden>Export receipt.json</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="activity-title">
+          <div class="card-head">
+            <h2 id="activity-title">Activity</h2>
+            <div>
+              <button class="text-button" id="cloud-sync" type="button">Sync</button>
+              <button class="text-button" id="clear-log" type="button">Clear</button>
+            </div>
+          </div>
+          <ul class="log-list" id="log-list"></ul>
+        </section>
+
+        <section class="card" id="history-card" hidden aria-labelledby="history-title">
+          <div class="card-head">
+            <h2 id="history-title">Run history <span class="tag" id="history-count">0</span></h2>
+            <button class="text-button" id="refresh-history" type="button">Refresh</button>
+          </div>
+          <ul class="log-list" id="history-list"></ul>
+        </section>
       </div>
 
       <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault" hidden>
-      <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
-        <div class="card-head">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h2 id="form-autopilot-title">Form Autopilot</h2>
-            <span class="tag" id="vault-lock-badge">Unlocked</span>
+        <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 id="form-autopilot-title">Form Autopilot</h2>
+              <span class="tag" id="vault-lock-badge">Unlocked</span>
+            </div>
+            <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
           </div>
-          <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
-        </div>
-        <div class="action-row" style="margin-bottom:8px;">
-          <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase (e.g. demo1234)"
-            aria-label="Vault passphrase" />
-          <button class="btn-secondary" id="vault-unlock-btn" type="button">Lock</button>
-          <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load Demo Vault</button>
-        </div>
-        <div class="action-row" style="margin-bottom:8px;">
-          <label for="vault-persona-select" class="field-note">Persona:</label>
-          <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
-            <option value="Student / Hackathon">Student / Hackathon</option>
-            <option value="Job Seeker">Job Seeker</option>
-            <option value="Shopping">Shopping</option>
-          </select>
-          <button class="text-button" id="firewall-inspect-btn" type="button">Check Fields</button>
-        </div>
-        <div id="field-firewall-box" class="firewall-box" hidden>
-          <div class="field-note" style="margin-bottom:4px;">Per-Site Field Firewall (uncheck to block):</div>
-          <div id="firewall-fields-list" class="firewall-list"></div>
-        </div>
-        <details id="profile-vault-details">
-          <summary
-            style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-            Local Profile Vault (AES-256-GCM)</summary>
-          <div class="action-row" style="margin:8px 0;">
-            <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
-            <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
+          <div class="action-row" style="margin-bottom:8px;">
+            <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase (e.g. demo1234)"
+              aria-label="Vault passphrase" />
+            <button class="btn-secondary" id="vault-unlock-btn" type="button">Lock</button>
+            <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load Demo Vault</button>
           </div>
-          <div class="vault-grid">
-            <label class="vault-field"><span>Full name</span><input id="pv-full_name" type="text" /></label>
-            <label class="vault-field"><span>First name</span><input id="pv-first_name" type="text" /></label>
-            <label class="vault-field"><span>Last name</span><input id="pv-last_name" type="text" /></label>
-            <label class="vault-field"><span>Email</span><input id="pv-email" type="email" /></label>
-            <label class="vault-field"><span>Phone</span><input id="pv-phone" type="tel" /></label>
-            <label class="vault-field"><span>Organization</span><input id="pv-organization" type="text" /></label>
-            <label class="vault-field"><span>Role</span><input id="pv-role" type="text" /></label>
-            <label class="vault-field"><span>City</span><input id="pv-city" type="text" /></label>
-            <label class="vault-field"><span>Postal / Pin code</span><input id="pv-postal_code" type="text" /></label>
-            <label class="vault-field"><span>Country</span><input id="pv-country" type="text" /></label>
-            <label class="vault-field"><span>Website</span><input id="pv-website" type="url" /></label>
-            <label class="vault-field"><span>GitHub</span><input id="pv-github" type="url" /></label>
-            <label class="vault-field"><span>LinkedIn</span><input id="pv-linkedin" type="url" /></label>
-            <label class="vault-field vault-field-full"><span>Projects</span><textarea id="pv-projects"
-                rows="2"></textarea></label>
-            <label class="vault-field vault-field-full"><span>Highlights</span><textarea id="pv-highlights"
-                rows="2"></textarea></label>
-            <label class="vault-field vault-field-full"><span>Bio / Notes</span><textarea id="pv-bio_notes"
-                rows="2"></textarea></label>
+          <div class="action-row" style="margin-bottom:8px;">
+            <label for="vault-persona-select" class="field-note">Persona:</label>
+            <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
+              <option value="Student / Hackathon">Student / Hackathon</option>
+              <option value="Job Seeker">Job Seeker</option>
+              <option value="Shopping">Shopping</option>
+            </select>
+            <button class="text-button" id="firewall-inspect-btn" type="button">Check Fields</button>
           </div>
-        </details>
-        <details id="data-ledger-details" style="margin-top:6px;">
-          <summary
-            style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-            Where My Data Went (Ledger)</summary>
-          <div id="data-ledger-list"></div>
-        </details>
-        <div id="autopilot-mapping" hidden></div>
-      </section>
+          <div id="field-firewall-box" class="firewall-box" hidden>
+            <div class="field-note" style="margin-bottom:4px;">Per-Site Field Firewall (uncheck to block):</div>
+            <div id="firewall-fields-list" class="firewall-list"></div>
+          </div>
+          <details id="profile-vault-details">
+            <summary
+              style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
+              Local Profile Vault (AES-256-GCM)</summary>
+            <div class="action-row" style="margin:8px 0;">
+              <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
+              <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
+            </div>
+            <div class="vault-grid">
+              <label class="vault-field"><span>Full name</span><input id="pv-full_name" type="text" /></label>
+              <label class="vault-field"><span>First name</span><input id="pv-first_name" type="text" /></label>
+              <label class="vault-field"><span>Last name</span><input id="pv-last_name" type="text" /></label>
+              <label class="vault-field"><span>Email</span><input id="pv-email" type="email" /></label>
+              <label class="vault-field"><span>Phone</span><input id="pv-phone" type="tel" /></label>
+              <label class="vault-field"><span>Organization</span><input id="pv-organization" type="text" /></label>
+              <label class="vault-field"><span>Role</span><input id="pv-role" type="text" /></label>
+              <label class="vault-field"><span>City</span><input id="pv-city" type="text" /></label>
+              <label class="vault-field"><span>Postal / Pin code</span><input id="pv-postal_code" type="text" /></label>
+              <label class="vault-field"><span>Country</span><input id="pv-country" type="text" /></label>
+              <label class="vault-field"><span>Website</span><input id="pv-website" type="url" /></label>
+              <label class="vault-field"><span>GitHub</span><input id="pv-github" type="url" /></label>
+              <label class="vault-field"><span>LinkedIn</span><input id="pv-linkedin" type="url" /></label>
+              <label class="vault-field vault-field-full"><span>Projects</span><textarea id="pv-projects"
+                  rows="2"></textarea></label>
+              <label class="vault-field vault-field-full"><span>Highlights</span><textarea id="pv-highlights"
+                  rows="2"></textarea></label>
+              <label class="vault-field vault-field-full"><span>Bio / Notes</span><textarea id="pv-bio_notes"
+                  rows="2"></textarea></label>
+            </div>
+          </details>
+          <details id="data-ledger-details" style="margin-top:6px;">
+            <summary
+              style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
+              Where My Data Went (Ledger)</summary>
+            <div id="data-ledger-list"></div>
+          </details>
+          <div id="autopilot-mapping" hidden></div>
+        </section>
       </div>
 
       <div id="panel-skills" class="tab-panel" role="tabpanel" aria-labelledby="tab-skills" hidden>
-      <section class="card" id="skills-card" aria-labelledby="skills-title">
-        <div class="card-head">
-          <h2 id="skills-title">Skills (Teach-It-Once)</h2>
-          <button class="btn-secondary" id="skill-record-btn" type="button">Record Skill</button>
-        </div>
-        <div id="skill-record-controls" class="action-row" hidden>
-          <input id="skill-name-input" type="text" placeholder="Skill name (e.g. Quick Apply)" />
-          <button class="btn-primary" id="skill-stop-save-btn" type="button">Stop &amp; Save</button>
-        </div>
-        <ol id="skill-draft-steps" class="timeline" hidden></ol>
-        <div id="skills-saved-list"></div>
-        <p class="field-note" id="skill-replay-status" hidden></p>
-      </section>
+        <section class="card" id="skills-card" aria-labelledby="skills-title">
+          <div class="card-head">
+            <h2 id="skills-title">Skills (Teach-It-Once)</h2>
+            <button class="btn-secondary" id="skill-record-btn" type="button">Record Skill</button>
+          </div>
+          <div id="skill-record-controls" class="action-row" hidden>
+            <input id="skill-name-input" type="text" placeholder="Skill name (e.g. Quick Apply)" />
+            <button class="btn-primary" id="skill-stop-save-btn" type="button">Stop &amp; Save</button>
+          </div>
+          <ol id="skill-draft-steps" class="timeline" hidden></ol>
+          <div id="skills-saved-list"></div>
+          <p class="field-note" id="skill-replay-status" hidden></p>
+        </section>
 
-      <section class="card" id="skills-toggles-card" aria-labelledby="skills-toggles-title">
-        <div class="card-head">
-          <h2 id="skills-toggles-title">Quick Shields &amp; Explain</h2>
-          <span class="tag">Sec-GPC: 1 active</span>
-        </div>
-        <div class="action-row">
-          <button class="btn-secondary" id="skills-explain-toggle" type="button">Cursor Explain (Alt+Shift+E)</button>
-        </div>
-      </section>
+        <section class="card" id="skills-toggles-card" aria-labelledby="skills-toggles-title">
+          <div class="card-head">
+            <h2 id="skills-toggles-title">Quick Shields &amp; Explain</h2>
+            <span class="tag">Sec-GPC: 1 active</span>
+          </div>
+          <div class="action-row">
+            <button class="btn-secondary" id="skills-explain-toggle" type="button">Cursor Explain (Alt+Shift+E)</button>
+          </div>
+        </section>
       </div>
     </main>
 

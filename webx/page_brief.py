@@ -16,6 +16,8 @@ import trafilatura
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from webx.form_autopilot import is_sensitive_control
+from webx.price_history import supports_price_history
+from webx.table_ripper import extract_tables
 from webx.trap_shield import scan_page_traps
 
 
@@ -160,6 +162,11 @@ def build_action_pills(counts: dict[str, int]) -> list[dict[str, Any]]:
     if counts.get("traps", 0) >= 1:
         n = counts["traps"]
         pills.append({"id": "disarm_traps", "label": f"Disarm {n} page traps", "count": n})
+    if counts.get("table_rows", 0) >= 3:
+        n = counts["table_rows"]
+        pills.append({"id": "inspect_table", "label": f"Inspect table ({n} rows)", "count": n})
+    if counts.get("has_price_history", 0) >= 1:
+        pills.append({"id": "price_history", "label": "Check price history", "count": 0})
     if counts.get("unlabeled_controls", 0) >= 1:
         n = counts["unlabeled_controls"]
         pills.append({"id": "heal_a11y", "label": f"Heal {n} unlabeled controls", "count": n})
@@ -174,6 +181,9 @@ def generate_page_brief(url: str, html: str, title: str = "") -> dict[str, Any]:
     form_fields = _count_fillable_fields(tree)
     unlabeled = _count_unlabeled_controls(tree)
 
+    tables = extract_tables(html or "")
+    table_rows = tables[0]["row_count"] if tables else 0
+
     trap_scan = scan_page_traps(html, url)
     traps_count = len(trap_scan.get("traps", []))
     if trap_scan.get("cookie_banner", {}).get("present") and traps_count == 0:
@@ -181,6 +191,7 @@ def generate_page_brief(url: str, html: str, title: str = "") -> dict[str, Any]:
 
     body_text = _clean_text(tree.body.text()) if tree.body else ""
     has_price = bool(re.search(r"(?:\$|€|£|₹)\s*\d[\d,]*(?:\.\d{2})?", body_text))
+    has_ph = supports_price_history(url) or (has_price and any(store in (url or "").lower() for store in ("amazon", "flipkart", "myntra", "croma")))
 
     page_type = _detect_page_type(
         url,
@@ -196,6 +207,8 @@ def generate_page_brief(url: str, html: str, title: str = "") -> dict[str, Any]:
         "form_fields": form_fields,
         "traps": traps_count,
         "unlabeled_controls": unlabeled,
+        "table_rows": table_rows,
+        "has_price_history": 1 if has_ph else 0,
     }
     pills = build_action_pills(counts)
 
@@ -205,4 +218,5 @@ def generate_page_brief(url: str, html: str, title: str = "") -> dict[str, Any]:
         "tldr_lines": tldr_lines,
         "counts": counts,
         "pills": pills,
+        "tables": tables,
     }

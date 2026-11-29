@@ -4,8 +4,7 @@
     "evidence_boxes": 1,
     "focus_mode_active": true,
     "receipt_actions": [
-      "task_mode_answer",
-      "tts_speak"
+      "task_mode_answer"
     ]
   },
   "form_autopilot": {

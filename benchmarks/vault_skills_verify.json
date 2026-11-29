@@ -23,8 +23,7 @@
     "receipt_actions": [
       "skill_step_healed",
       "skill_change",
-      "skill_step_healed",
-      "tts_speak"
+      "skill_step_healed"
     ],
     "receipt_verified": true
   }

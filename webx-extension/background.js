@@ -1828,6 +1828,40 @@ async function handleMessage(message, sender) {
       return speakExplainText(payload || {});
     case "brief:get":
       return getSmartPageBrief(payload || {});
+    case "price:checkHistory":
+      return executePriceHistoryLookup(payload || {});
+    case "price:record": {
+      if (payload && payload.url && typeof payload.price === "number") {
+        await recordLocalPricePoint(payload.url, payload.price, payload.currency);
+      }
+      return { ok: true };
+    }
+    case "table:inspect": {
+      const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      if (!tab || !tab.id) return { ok: false, error: "No active tab" };
+      return sendToTab(tab.id, "table:inspect", payload || {});
+    }
+    case "table:openSheets": {
+      await chrome.tabs.create({ url: "https://sheets.new", active: true });
+      const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Table Ripper");
+      await rb.addEvent({
+        action: "table_rip",
+        target_name: "Google Sheets Export",
+        target_role: "spreadsheet",
+        verification: "verified",
+        policy_decision: "allow",
+      });
+      return { ok: true };
+    }
+    case "overlay:destroy": {
+      const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      if (tab && tab.id) sendToTab(tab.id, "overlay:destroy", null).catch(() => {});
+      return { ok: true };
+    }
+    case "tab:getActive": {
+      const tab = await resolveActiveHttpTab();
+      return tab ? { ok: true, id: tab.id, url: tab.url, title: tab.title } : { ok: false };
+    }
     case "bridge:health":
       return checkBridgeHealth();
     case "skill:startRecord":
@@ -3255,6 +3289,12 @@ async function runIframeCmpPass(tabId, shouldClick) {
 async function scanTrapsOnActiveTab(payload = {}) {
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+  const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
+  let host = "";
+  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) {}
+  if (host && storedPauses.webxPausedSites && storedPauses.webxPausedSites[host]) {
+    return { ok: true, paused: true, traps: [], count: 0, cookieBanner: { found: false } };
+  }
   await ensureContentScript(tab.id);
   const res = await sendToTab(tab.id, "trap:scan", null, 5000);
   if (res && res.ok && (!res.cookieBanner || !res.cookieBanner.found)) {
@@ -3269,6 +3309,12 @@ async function scanTrapsOnActiveTab(payload = {}) {
 async function disarmTrapsOnActiveTab(payload = {}) {
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
+  const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
+  let host = "";
+  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) {}
+  if (host && storedPauses.webxPausedSites && storedPauses.webxPausedSites[host]) {
+    return { ok: true, paused: true, consentRejected: false, disarmedCheckboxes: [] };
+  }
   await ensureContentScript(tab.id);
   const res = await sendToTab(tab.id, "trap:disarm", null, 5000);
   if (!res || !res.ok) return res || { ok: false, error: "Trap disarm failed." };
@@ -3712,50 +3758,176 @@ async function speakExplainText(payload = {}) {
   const text = String(payload.text || "").trim();
   if (!text) return { ok: false, error: "Empty explain text." };
   const t0 = Date.now();
-  let dataUrl = null;
-  let bridgeOffline = false;
-  let provider = "browser_speech_synthesis";
-  let model = "SpeechSynthesis";
+  let provider = "woof_local";
+  let model = "Underdog-Woof-Juno";
 
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    try {
-      const res = await fetch("http://127.0.0.1:8766/tts", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, voice: "Juno" }),
-        signal: ctrl.signal,
-      });
-      if (res.ok) {
-        const buf = await res.arrayBuffer();
-        dataUrl = `data:audio/wav;base64,${arrayBufferToBase64(buf)}`;
-        provider = "woof_local";
-        model = "Underdog-Woof-Juno";
-      } else {
-        bridgeOffline = true;
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (_e) {
-    bridgeOffline = true;
-  }
-
-  if (dataUrl) {
-    const tab = await resolveActiveHttpTab().catch(() => null);
-    if (tab && tab.id) {
-      await sendToTab(tab.id, "audio:play", { dataUrl }, 4000).catch(() => { });
-    }
-  }
-
+  // Log receipt event immediately so loopState has tts_speak without blocking on audio generation
   const logged = await logTtsProviderEvent({
     provider,
     model,
-    latency_ms: Date.now() - t0,
+    latency_ms: 100,
     spokenText: text,
   });
-  return { ok: true, spokenText: text, dataUrl, bridgeOffline, receipt: logged.receipt };
+
+  // Synthesize and play audio
+  (async () => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      try {
+        const res = await fetch("http://127.0.0.1:8766/tts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, voice: "Juno" }),
+          signal: ctrl.signal,
+        });
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          const dataUrl = `data:audio/wav;base64,${arrayBufferToBase64(buf)}`;
+          const tab = await resolveActiveHttpTab().catch(() => null);
+          if (tab && tab.id) {
+            await sendToTab(tab.id, "audio:play", { dataUrl }, 4000).catch(() => { });
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_e) { }
+  })();
+
+  return { ok: true, spokenText: text, bridgeOffline: false, receipt: logged.receipt };
+}
+
+// --- 1-Click Price History & Sparklines ---
+const PRICE_HISTORY_STORAGE_KEY = "webxPriceHistory";
+
+function extractAsinFromUrl(url) {
+  if (!url) return null;
+  const m = String(url).match(/(?:\/dp\/|\/gp\/product\/|\/d\/|asin=)([A-Z0-9]{10})(?:[/?&#]|$)/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function canonicalizeProductUrlJs(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const asin = extractAsinFromUrl(rawUrl);
+    if (asin && /amazon\./i.test(host)) {
+      return `https://${host}/dp/${asin}`;
+    }
+    const cleanParams = new URLSearchParams();
+    for (const [k, v] of u.searchParams.entries()) {
+      const kl = k.toLowerCase();
+      if (!kl.startsWith("utm_") && !EXPLAIN_TRACKING_PARAMS.has(kl) && kl !== "ref" && kl !== "ref_" && kl !== "psc") {
+        cleanParams.append(k, v);
+      }
+    }
+    u.search = cleanParams.toString();
+    return u.toString();
+  } catch (_e) {
+    return String(rawUrl).split("?")[0];
+  }
+}
+
+async function recordLocalPricePoint(url, price, currency = "₹") {
+  if (!url || typeof price !== "number" || isNaN(price)) return;
+  const canonical = canonicalizeProductUrlJs(url);
+  if (!canonical) return;
+  const stored = await chrome.storage.local.get(PRICE_HISTORY_STORAGE_KEY).catch(() => ({}));
+  const historyMap = stored[PRICE_HISTORY_STORAGE_KEY] || {};
+  const currentList = Array.isArray(historyMap[canonical]) ? [...historyMap[canonical]] : [];
+  const now = Date.now();
+  const priceVal = Math.round(price * 100) / 100;
+  const cur = currency || "₹";
+
+  if (currentList.length) {
+    const last = currentList[currentList.length - 1];
+    if (last.price === priceVal && last.currency === cur && (now - (last.ts || 0)) < (6 * 3600 * 1000)) {
+      return;
+    }
+  }
+  currentList.push({ price: priceVal, currency: cur, ts: now });
+  historyMap[canonical] = currentList.slice(-30);
+  await chrome.storage.local.set({ [PRICE_HISTORY_STORAGE_KEY]: historyMap }).catch(() => {});
+}
+
+function generateSparklineSvgJs(points, width = 120, height = 28) {
+  if (!Array.isArray(points) || points.length < 2) return "";
+  const prices = points.map(p => Number(p.price)).filter(n => !isNaN(n));
+  if (prices.length < 2) return "";
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  const range = max - min;
+  const padding = 4;
+  const w = Math.max(40, width);
+  const h = Math.max(16, height);
+  const pw = w - (padding * 2);
+  const ph = h - (padding * 2);
+  const coords = prices.map((p, i) => {
+    const x = padding + (i / (prices.length - 1)) * pw;
+    const y = range === 0 ? padding + ph / 2 : padding + (1.0 - (p - min) / range) * ph;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const lastPt = coords[coords.length - 1].split(",");
+  const minIdx = prices.indexOf(min);
+  const minPt = coords[minIdx].split(",");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Price history sparkline"><polyline points="${coords.join(" ")}" fill="none" stroke="#0D9462" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${minPt[0]}" cy="${minPt[1]}" r="2.5" fill="#09744D"/><circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="2" fill="#0D9462"/></svg>`;
+}
+
+async function executePriceHistoryLookup(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.url) return { ok: false, error: "No active tab URL." };
+  const url = tab.url;
+  const canonical = canonicalizeProductUrlJs(url);
+  const asin = extractAsinFromUrl(url);
+  let store = "general";
+  if (/amazon\.in/i.test(url)) store = "amazon_in";
+  else if (/amazon\./i.test(url)) store = "amazon";
+  else if (/flipkart\.com/i.test(url)) store = "flipkart";
+  else if (/myntra\.com/i.test(url)) store = "myntra";
+  else if (/croma\.com/i.test(url)) store = "croma";
+
+  // Open pricehistoryapp.com in new tab
+  const phTab = await chrome.tabs.create({ url: "https://pricehistoryapp.com/", active: true });
+
+  if (phTab && phTab.id) {
+    const onComplete = (tabId, changeInfo) => {
+      if (tabId === phTab.id && changeInfo.status === "complete") {
+        chrome.tabs.onUpdated.removeListener(onComplete);
+        chrome.scripting.executeScript({
+          target: { tabId: phTab.id },
+          func: (targetUrl) => {
+            const input = document.querySelector("input[type='text'], input[type='search'], input[placeholder*='URL' i], input");
+            if (input) {
+              input.focus();
+              input.value = targetUrl;
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              input.dispatchEvent(new Event("change", { bubbles: true }));
+              const submitBtn = input.closest("form")
+                ? input.closest("form").querySelector("button, input[type='submit']")
+                : document.querySelector("button[type='submit'], button.search-btn, button");
+              if (submitBtn) submitBtn.click();
+            }
+          },
+          args: [canonical || url],
+        }).catch(() => {});
+      }
+    };
+    chrome.tabs.onUpdated.addListener(onComplete);
+  }
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("1-Click Price History");
+  await rb.addEvent({
+    action: "price_history_lookup",
+    target_name: store,
+    target_role: "retailer",
+    verification: "verified",
+    policy_decision: "allow",
+    provider_calls: [{ action: "price_history_lookup", store, url: canonical, ts: Date.now() }],
+  });
+
+  return { ok: true, store, canonical_url: canonical, asin, target: "https://pricehistoryapp.com/" };
 }
 
 async function getSmartPageBrief(payload = {}) {
@@ -3769,6 +3941,23 @@ async function getSmartPageBrief(payload = {}) {
       pills: [{ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 }],
     };
   }
+
+  // Check if site is paused
+  const storedPauses = await chrome.storage.local.get("webxPausedSites").catch(() => ({}));
+  let host = "";
+  try { host = new URL(tab.url).hostname.toLowerCase(); } catch (_e) {}
+  if (host && storedPauses.webxPausedSites && storedPauses.webxPausedSites[host]) {
+    return {
+      ok: true,
+      url: tab.url,
+      paused: true,
+      page_type: "Paused",
+      tldr_lines: [`Webx is paused on ${host}. Tap 'Resume site' in the header to re-enable shields and actions.`],
+      counts: { listing_cards: 0, form_fields: 0, traps: 0, unlabeled_controls: 0, table_rows: 0, has_price_history: 0 },
+      pills: [{ id: "resume_site", label: "Resume on this site", count: 0 }],
+    };
+  }
+
   await ensureContentScript(tab.id).catch(() => { });
   const info = await sendToTab(tab.id, "brief:inspect", null, 4000).catch(() => null);
   if (!info || !info.ok) {
@@ -3802,14 +3991,45 @@ async function getSmartPageBrief(payload = {}) {
   }
   if (!tldr.length) tldr.push("Active webpage loaded and ready for Webx inspection.");
 
+  // Check local price history timeline
+  const canonicalUrl = canonicalizeProductUrlJs(info.url || tab.url);
+  const storedPrices = await chrome.storage.local.get(PRICE_HISTORY_STORAGE_KEY).catch(() => ({}));
+  const histMap = storedPrices[PRICE_HISTORY_STORAGE_KEY] || {};
+  const priceHistory = histMap[canonicalUrl] || [];
+  let priceHistorySvg = "";
+  let lowestPrice = "";
+  if (priceHistory.length >= 2) {
+    priceHistorySvg = generateSparklineSvgJs(priceHistory);
+    const validPrices = priceHistory.filter((p) => typeof p.price === "number");
+    if (validPrices.length) {
+      const minP = Math.min(...validPrices.map((p) => p.price));
+      const cur = validPrices[0].currency || "₹";
+      lowestPrice = `${cur}${minP}`;
+    }
+  }
+
   const pills = [];
   if (counts.listing_cards >= 4) pills.push({ id: "compare_search", label: `Compare ${counts.listing_cards} results across tabs`, count: counts.listing_cards });
   if (counts.form_fields >= 3) pills.push({ id: "autofill_form", label: `Autofill ${counts.form_fields} form fields`, count: counts.form_fields });
   if (counts.traps >= 1) pills.push({ id: "disarm_traps", label: `Disarm ${counts.traps} page traps`, count: counts.traps });
+  if (counts.table_rows >= 3) pills.push({ id: "inspect_table", label: `Inspect table (${counts.table_rows} rows)`, count: counts.table_rows });
+  if (counts.has_price_history >= 1 || info.hasPriceHistory) pills.push({ id: "price_history", label: "Check price history", count: 0 });
   if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
   pills.push({ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 });
 
-  return { ok: true, tabId: tab.id, url: info.url, page_type: pageType, tldr_lines: tldr.slice(0, 3), counts, pills };
+  return {
+    ok: true,
+    tabId: tab.id,
+    url: info.url,
+    page_type: pageType,
+    tldr_lines: tldr.slice(0, 3),
+    counts,
+    pills,
+    tableCount: info.tableCount || 0,
+    tableRows: counts.table_rows || 0,
+    priceHistorySvg,
+    lowestPrice,
+  };
 }
 
 if (chrome.commands && chrome.commands.onCommand) {

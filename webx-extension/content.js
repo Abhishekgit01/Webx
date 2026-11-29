@@ -2299,12 +2299,21 @@
   // --- Step 4 Feature C: Trap & Cookie/GPC Shield ---
   let lastTrapEntries = [];
 
+  function isInsideExcludedContainer(el) {
+    if (!el || !el.closest) return false;
+    const excluded = el.closest("[contenteditable='true'], textarea, pre, code");
+    if (!excluded) return false;
+    const allowed = el.closest("form, [class*='checkout' i], [id*='checkout' i], [class*='cart' i], [id*='cart' i]");
+    return !allowed;
+  }
+
   function scanPageTraps({ silent = false } = {}) {
     lastTrapEntries = [];
     const seenEls = new Set();
 
     // 1. Pre-ticked checkboxes / opt-in radios
     for (const el of document.querySelectorAll("input[type='checkbox'], [role='checkbox'], input[type='radio']")) {
+      if (isInsideExcludedContainer(el)) continue;
       const checked = el.checked === true || el.getAttribute("aria-checked") === "true";
       if (!checked) continue;
       if (!isVisible(el) && !(el.parentElement && isVisible(el.parentElement))) continue;
@@ -2323,6 +2332,7 @@
     const renewRe = /\b(?:auto[-\s]?renew|automatically\s+billed|charged\s+after|recurring\s+charge|subscription\s+renews|agree\s+to\s+recurring)\b/i;
     const feeRe = /\b(?:convenience\s+fee|processing\s+fee|service\s+fee|non-refundable|restocking\s+fee)\b/i;
     for (const el of document.querySelectorAll("p, span, label, small, li, div")) {
+      if (isInsideExcludedContainer(el)) continue;
       if (!isVisible(el) || seenEls.has(el)) continue;
       if (el.tagName.toLowerCase() === "div" && el.querySelector("p, div")) continue;
       const txt = clampText(el.innerText || el.textContent || "", 500);
@@ -2351,6 +2361,7 @@
     // 3. Confirmshaming controls
     const shameRe = /\b(?:no\s+thanks,?\s+i\s+hate|prefer\s+paying\s+full|don't\s+want\s+to\s+save|hate\s+saving\s+money|i'll\s+risk)\b/i;
     for (const el of document.querySelectorAll("button, a, [role='button'], span")) {
+      if (isInsideExcludedContainer(el)) continue;
       if (!isVisible(el) || seenEls.has(el)) continue;
       const txt = clampText(buttonText(el) || el.innerText || el.textContent || "", 160);
       if (shameRe.test(txt)) {
@@ -2364,6 +2375,25 @@
         });
       }
     }
+
+    // Deduplicate: if both ancestor and descendant match same trap category, keep ONLY innermost leaf block
+    const dedupedEntries = [];
+    for (let i = 0; i < lastTrapEntries.length; i++) {
+      const a = lastTrapEntries[i];
+      let hasDescendantSameCat = false;
+      for (let j = 0; j < lastTrapEntries.length; j++) {
+        if (i === j) continue;
+        const b = lastTrapEntries[j];
+        if (a.kind === b.kind && a.element && b.element && a.element.contains(b.element) && a.element !== b.element) {
+          hasDescendantSameCat = true;
+          break;
+        }
+      }
+      if (!hasDescendantSameCat) {
+        dedupedEntries.push(a);
+      }
+    }
+    lastTrapEntries = dedupedEntries;
 
     const banner = findConsentBanner();
     const rejectBtn = banner ? findRejectButton(banner) : null;
@@ -2594,6 +2624,19 @@
         return { ok: true, enabled: explainModeActive };
       case "brief:inspect":
         return inspectPageForBrief();
+      case "table:inspect": {
+        const tables = extractPageTables();
+        const selected = (payload && payload.index !== undefined) ? tables[payload.index] : tables[0];
+        if (selected && window.__webxOverlay && typeof window.__webxOverlay.renderTableViewer === "function") {
+          window.__webxOverlay.renderTableViewer(selected);
+        }
+        return { ok: true, count: tables.length, table: selected, tables };
+      }
+      case "overlay:destroy":
+        if (window.__webxOverlay && typeof window.__webxOverlay.destroy === "function") {
+          window.__webxOverlay.destroy();
+        }
+        return { ok: true };
       case "skill:startRecord":
         skillRecordingActive = true;
         return { ok: true, recording: true };
@@ -2754,6 +2797,114 @@
     return { ok: true, enabled: explainModeActive };
   }
 
+  function extractAsin(url) {
+    if (!url) return null;
+    const m = url.match(/(?:\/dp\/|\/gp\/product\/|\/d\/|asin=)([A-Z0-9]{10})(?:[/?&#]|$)/i);
+    return m ? m[1].toUpperCase() : null;
+  }
+
+  function supportsPriceHistory(url) {
+    if (!url) return false;
+    const host = (location && location.hostname ? location.hostname : "").toLowerCase();
+    return /amazon\.(in|com|co\.uk|de|fr|it|es|ca|co\.jp)$/i.test(host) ||
+           /flipkart\.com$/i.test(host) ||
+           /myntra\.com$/i.test(host) ||
+           /croma\.com$/i.test(host);
+  }
+
+  function extractPageTables(minRows = 3, minCols = 2) {
+    const tables = [];
+    const tableEls = document.querySelectorAll("table");
+    let idx = 0;
+    for (const table of tableEls) {
+      if (!isVisible(table)) continue;
+      const captionEl = table.querySelector("caption");
+      const caption = captionEl ? clampText(captionEl.innerText || captionEl.textContent || "", 100) : "";
+
+      let headers = [];
+      const ths = table.querySelectorAll("thead th, thead td");
+      if (ths.length) {
+        headers = Array.from(ths).map(th => clampText(th.innerText || th.textContent || "", 80));
+      } else {
+        const firstTr = table.querySelector("tr");
+        if (firstTr) {
+          headers = Array.from(firstTr.querySelectorAll("th, td")).map(c => clampText(c.innerText || c.textContent || "", 80));
+        }
+      }
+
+      let rowEls = table.querySelectorAll("tbody tr");
+      if (!rowEls.length) {
+        const allTrs = Array.from(table.querySelectorAll("tr"));
+        rowEls = headers.length && allTrs.length > 1 ? allTrs.slice(1) : allTrs;
+      }
+
+      const rows = [];
+      for (const tr of rowEls) {
+        const cells = Array.from(tr.querySelectorAll("td, th")).map(td => clampText(td.innerText || td.textContent || "", 120));
+        if (cells.length && cells.some(c => c.length > 0)) {
+          rows.push(cells);
+        }
+      }
+
+      const maxCols = Math.max(headers.length, ...rows.map(r => r.length), 0);
+      if (rows.length < minRows || maxCols < minCols) continue;
+
+      while (headers.length < maxCols) {
+        headers.push(`Column ${headers.length + 1}`);
+      }
+      const normRows = rows.map(r => {
+        const copy = [...r];
+        while (copy.length < maxCols) copy.push("");
+        return copy.slice(0, maxCols);
+      });
+
+      // Find numeric columns and min cells
+      const numericCols = [];
+      const minCells = [];
+      for (let c = 0; c < maxCols; c++) {
+        const colVals = normRows.map(r => r[c]);
+        const parsed = colVals.map(v => {
+          if (!v) return null;
+          const m = v.replace(/,/g, "").match(/[+-]?\d+(?:\.\d+)?/);
+          return m ? parseFloat(m[0]) : null;
+        });
+        const validNums = parsed.filter(n => n !== null);
+        const nonEmpty = colVals.filter(v => v.trim().length > 0).length;
+        if (nonEmpty >= 2 && validNums.length >= (0.6 * nonEmpty)) {
+          numericCols.push(c);
+          const minVal = Math.min(...validNums);
+          for (let r = 0; r < parsed.length; r++) {
+            if (parsed[r] === minVal) {
+              minCells.push({ row: r, col: c, value: normRows[r][c], num: minVal });
+            }
+          }
+        }
+      }
+
+      // Convert to TSV and Markdown
+      const tsv = [headers.join("\t"), ...normRows.map(r => r.join("\t"))].join("\n");
+      const mdHeaders = "| " + headers.join(" | ") + " |";
+      const mdSep = "| " + headers.map(() => "---").join(" | ") + " |";
+      const mdRows = normRows.map(r => "| " + r.join(" | ") + " |").join("\n");
+      const markdown = `${mdHeaders}\n${mdSep}\n${mdRows}`;
+
+      idx++;
+      tables.push({
+        id: table.id || `table-${idx}`,
+        caption,
+        headers,
+        rows: normRows,
+        rowCount: normRows.length,
+        colCount: maxCols,
+        numericCols,
+        minCells,
+        tsv,
+        markdown,
+      });
+    }
+    return tables;
+  }
+
   function inspectPageForBrief() {
     const listingSelectors = [
       "[data-component-type='s-search-result']",
@@ -2807,6 +2958,10 @@
     }
     const bodyText = clampText((document.body && document.body.innerText) || "", 2000);
     const hasPrice = /(?:\$|€|£|₹)\s*\d[\d,]*(?:\.\d{2})?/.test(bodyText);
+    const pageTables = extractPageTables();
+    const tableRows = pageTables.length ? pageTables[0].rowCount : 0;
+    const hasPriceHistory = supportsPriceHistory(location.href) || (hasPrice && /(amazon|flipkart|myntra|croma)/i.test(location.href));
+    const asin = extractAsin(location.href);
 
     return {
       ok: true,
@@ -2815,11 +2970,18 @@
       h1,
       leadSentences,
       hasPrice,
+      hasPriceHistory,
+      asin,
+      tableCount: pageTables.length,
+      tableRows,
+      tables: pageTables,
       counts: {
         listing_cards: listingCards,
         form_fields: formFields,
         traps,
         unlabeled_controls: unlabeledControls,
+        table_rows: tableRows,
+        has_price_history: hasPriceHistory ? 1 : 0,
       },
     };
   }

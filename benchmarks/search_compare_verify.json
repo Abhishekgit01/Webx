@@ -1,16 +1,15 @@
 {
   "scenario1_local_two_retailer": {
     "detected_query": "washing machine 7kg",
-    "tab2_auto_searched_url": "http://127.0.0.1:52717/search?q=washing+machine+7kg",
+    "tab2_auto_searched_url": "http://127.0.0.1:59217/search?q=washing+machine+7kg",
     "switch_button_count": 4,
-    "tab2_scroll_y": 996,
+    "tab2_scroll_y": 1000,
     "has_shopb_winner_in_results": true,
     "has_why_filtered": true,
     "receipt_events": [
       "search_extract",
       "search_auto",
-      "search_compare",
-      "tts_speak"
+      "search_compare"
     ],
     "receipt_verified": true,
     "passed": true

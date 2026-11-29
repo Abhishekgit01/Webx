@@ -45,7 +45,7 @@
       "scrollWidth": 320,
       "clientWidth": 320,
       "smallTargets": [],
-      "minButtonContrast": 11.75,
+      "minButtonContrast": 8.65,
       "passed": true
     },
     {
@@ -153,7 +153,7 @@
       "scrollWidth": 320,
       "clientWidth": 320,
       "smallTargets": [],
-      "minButtonContrast": 10.61,
+      "minButtonContrast": 7.81,
       "passed": true
     },
     {
