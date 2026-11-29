@@ -1,0 +1,88 @@
+# Ground-truth template for Step 1 (12 real public product pages across 6 sites).
+# IMPORTANT: truth_price and truth_currency are intentionally null.
+# Inspect benchmarks/review_shots/*.png and confirm each true price by eye.
+
+pages:
+  - id: 1
+    site: IKEA US
+    title: FADO Table Lamp
+    url: https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/
+    truth_price: null
+    truth_currency: null
+
+  - id: 2
+    site: IKEA US
+    title: LAMPAN Table Lamp
+    url: https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/
+    truth_price: null
+    truth_currency: null
+
+  - id: 3
+    site: Books to Scrape
+    title: A Light in the Attic
+    url: https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html
+    truth_price: null
+    truth_currency: null
+
+  - id: 4
+    site: Books to Scrape
+    title: Tipping the Velvet
+    url: https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html
+    truth_price: null
+    truth_currency: null
+
+  - id: 5
+    site: ScrapeMe
+    title: Bulbasaur
+    url: https://scrapeme.live/shop/Bulbasaur/
+    truth_price: null
+    truth_currency: null
+
+  - id: 6
+    site: ScrapeMe
+    title: Ivysaur
+    url: https://scrapeme.live/shop/Ivysaur/
+    truth_price: null
+    truth_currency: null
+
+  - id: 7
+    site: WebScraper.io
+    title: Product 60
+    url: https://webscraper.io/test-sites/e-commerce/allinone/product/60
+    truth_price: null
+    truth_currency: null
+
+  - id: 8
+    site: WebScraper.io
+    title: Product 61
+    url: https://webscraper.io/test-sites/e-commerce/allinone/product/61
+    truth_price: null
+    truth_currency: null
+
+  - id: 9
+    site: DemoBlaze
+    title: Samsung Galaxy S6
+    url: https://www.demoblaze.com/prod.html?idp_=1
+    truth_price: null
+    truth_currency: null
+
+  - id: 10
+    site: DemoBlaze
+    title: Nokia Lumia 1520
+    url: https://www.demoblaze.com/prod.html?idp_=2
+    truth_price: null
+    truth_currency: null
+
+  - id: 11
+    site: AutomationExercise
+    title: Blue Top
+    url: https://automationexercise.com/product_details/1
+    truth_price: null
+    truth_currency: null
+
+  - id: 12
+    site: AutomationExercise
+    title: Men Tshirt
+    url: https://automationexercise.com/product_details/2
+    truth_price: null
+    truth_currency: null

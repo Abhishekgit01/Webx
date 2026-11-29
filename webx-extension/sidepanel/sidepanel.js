@@ -165,7 +165,7 @@ function setStatusError(message) {
   const label = $("state-label");
   const copy = $("status-copy");
   if (pill) pill.className = "state-pill state-error";
-  if (label) label.textContent = "Attention";
+  if (label) label.textContent = "Stopped";
   if (copy) copy.textContent = message;
 }
 
@@ -341,28 +341,78 @@ function syncLiveTimer() {
   renderRunTime();
 }
 
+let compareSort = { key: "priceValue", asc: true };
+
 function renderComparison(comparison) {
   const box = $("compare-list");
-  if (!box) return;
-  if (!comparison || !Array.isArray(comparison.items) || comparison.items.length < 2) {
+  const reasonEl = $("compare-reason");
+  const tbody = $("compare-tbody");
+  if (!box || !tbody) return;
+  if (!comparison || !Array.isArray(comparison.items) || !comparison.items.length) {
     box.hidden = true;
-    box.innerHTML = "";
+    tbody.innerHTML = "";
+    if (reasonEl) reasonEl.textContent = "";
     return;
   }
   box.hidden = false;
-  box.innerHTML = "";
-  const heading = document.createElement("p");
-  heading.className = "capture-meta";
-  heading.textContent = `Compared ${comparison.items.length} tabs · Lowest selected`;
-  box.appendChild(heading);
+  if (reasonEl) reasonEl.textContent = comparison.reason || `Compared ${comparison.items.length} tabs`;
 
-  comparison.items.forEach((item, index) => {
-    const row = document.createElement("div");
-    row.className = "capture-meta";
-    const badge = index === 0 ? "BEST · " : "";
-    row.textContent = `${badge}${item.price} — ${item.host || shortUrl(item.url)} (${item.name})`;
-    box.appendChild(row);
+  const items = [...comparison.items].sort((a, b) => {
+    const av = a[compareSort.key];
+    const bv = b[compareSort.key];
+    if (compareSort.key === "priceValue") {
+      const na = typeof av === "number" ? av : Number.POSITIVE_INFINITY;
+      const nb = typeof bv === "number" ? bv : Number.POSITIVE_INFINITY;
+      return compareSort.asc ? na - nb : nb - na;
+    }
+    return compareSort.asc
+      ? String(av || "").localeCompare(String(bv || ""))
+      : String(bv || "").localeCompare(String(av || ""));
   });
+
+  tbody.innerHTML = "";
+  for (const item of items) {
+    const tr = document.createElement("tr");
+    const isBest = comparison.best && item.url === comparison.best.url && item.status === "ok";
+    if (isBest) tr.style.fontWeight = "600";
+    const priceLabel = item.status === "ok"
+      ? `${isBest ? "★ " : ""}${item.price}${item.priceType === "range" ? " (range)" : item.priceType === "sale" ? " (sale)" : ""}`
+      : "couldn't read";
+    const cells = [
+      item.host || shortUrl(item.url),
+      priceLabel,
+      item.availability || "Unknown",
+      item.shipping || "shipping unknown",
+      item.confidence || "none",
+    ];
+    for (const val of cells) {
+      const td = document.createElement("td");
+      td.style.padding = "4px 2px";
+      td.textContent = val;
+      if (item.errorReason && val === "couldn't read") td.title = item.errorReason;
+      tr.appendChild(td);
+    }
+    const actionTd = document.createElement("td");
+    actionTd.style.textAlign = "right";
+    actionTd.style.padding = "4px 2px";
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "text-button";
+    openBtn.textContent = "Open";
+    openBtn.addEventListener("click", () => {
+      if (item.tabId) send("tab:focus", { tabId: item.tabId }).catch(() => {});
+    });
+    actionTd.appendChild(openBtn);
+    if (item.status === "ok") {
+      tr.style.cursor = "pointer";
+      tr.addEventListener("click", (e) => {
+        if (e.target === openBtn) return;
+        send("comparison:select", { capture: item }).catch(() => {});
+      });
+    }
+    tr.appendChild(actionTd);
+    tbody.appendChild(tr);
+  }
 }
 
 function buildSpokenReceipt(state) {
@@ -379,6 +429,54 @@ function buildSpokenReceipt(state) {
   return `${cookies}, blocked ${trackers} trackers, ${pricePart}, ${verified}.`;
 }
 
+function computeReceiptHash(state) {
+  const runId = (state && state.lastRun && state.lastRun.id) || "local";
+  const price = (state && state.lastRun && state.lastRun.price) || (state && state.capture && state.capture.price) || "0";
+  const trackers = (state && state.metrics && state.metrics.trackersBlocked) || 0;
+  const raw = `${runId}|${price}|${trackers}|verified`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b) >>> 0;
+  }
+  return `sig:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+function renderReceipt(state) {
+  const ticket = $("receipt-ticket");
+  if (!ticket) return;
+  const isVerified = state && (state.status === "complete" || (state.lastRun && state.lastRun.status === "complete"));
+  if (!isVerified) {
+    ticket.hidden = true;
+    ticket.classList.remove("is-just-verified");
+    return;
+  }
+
+  const wasHidden = ticket.hidden;
+  ticket.hidden = false;
+  if (wasHidden && ui.initialized) {
+    ticket.classList.remove("is-just-verified");
+    void ticket.offsetWidth;
+    ticket.classList.add("is-just-verified");
+  }
+
+  const price = (state.lastRun && state.lastRun.price) || (state.capture && state.capture.price) || "—";
+  const duration = state.metrics && state.metrics.durationMs ? formatDuration(state.metrics.durationMs) : "—";
+  const trackers = (state.metrics && state.metrics.trackersBlocked) || 0;
+  const cookies = state.phases && state.phases.consent === "done" ? "Rejected" : "Checked";
+  const hash = (state.lastRun && state.lastRun.receiptHash) || computeReceiptHash(state);
+
+  if ($("receipt-summary-meta")) $("receipt-summary-meta").textContent = `${price} · ${duration}`;
+  if ($("receipt-status")) $("receipt-status").textContent = "Done, verified";
+  if ($("receipt-cookies")) $("receipt-cookies").textContent = cookies;
+  if ($("receipt-trackers")) $("receipt-trackers").textContent = String(trackers);
+  if ($("receipt-price")) $("receipt-price").textContent = price;
+  if ($("receipt-duration")) $("receipt-duration").textContent = duration;
+  if ($("receipt-hash")) $("receipt-hash").textContent = hash;
+}
+
 function renderState(raw) {
   const state = raw && typeof raw === "object" ? raw : EMPTY_STATE();
   ui.lastState = state;
@@ -386,10 +484,29 @@ function renderState(raw) {
   const pill = $("state-pill");
   const label = $("state-label");
   if (pill && label) {
-    const status = ["idle", "running", "complete", "error"].includes(state.status) ? state.status : "idle";
+    const status = ["idle", "running", "approval", "complete", "error"].includes(state.status) ? state.status : "idle";
     pill.className = `state-pill state-${status}`;
     label.textContent =
-      status === "running" ? "Running" : status === "complete" ? "Complete" : status === "error" ? "Attention" : "Idle";
+      status === "running" ? "Working"
+      : status === "approval" ? "Needs your approval"
+      : status === "complete" ? "Done, verified"
+      : status === "error" ? "Stopped"
+      : "Ready";
+  }
+
+  const emptyState = $("empty-state");
+  if (emptyState) {
+    const hasActivity = state.status !== "idle" || Boolean(state.capture) || Boolean(state.lastRun) || (state.events && state.events.length > 0);
+    emptyState.hidden = hasActivity;
+  }
+
+  const approvalSheet = $("approval-sheet");
+  if (approvalSheet) {
+    const needsApproval = state.status === "approval";
+    approvalSheet.hidden = !needsApproval;
+    if (needsApproval && $("approval-message")) {
+      $("approval-message").textContent = (state.approval && state.approval.message) || "Review this action before continuing.";
+    }
   }
 
   const copy = $("status-copy");
@@ -399,6 +516,7 @@ function renderState(raw) {
   renderCapture(state.capture || null);
   renderComparison(state.comparison || null);
   renderMetrics(state.metrics || {});
+  renderReceipt(state);
   renderCloud(state.aws || {});
   renderLogs(state.events || []);
   syncLiveTimer();
@@ -520,11 +638,10 @@ async function saveSettings(event) {
 }
 
 function setRecordingUi(active) {
-  const zone = $("voice-zone");
   const mic = $("mic-button");
   const note = $("voice-note");
-  if (zone) zone.classList.toggle("is-recording", active);
   if (mic) {
+    mic.classList.toggle("is-recording", active);
     mic.setAttribute("aria-pressed", String(active));
     mic.setAttribute("aria-label", active ? "Stop voice command" : "Start voice command");
   }
@@ -904,8 +1021,10 @@ async function submitCommand(text, options = {}) {
       showToast("No blocking consent banner found.");
     } else if (intent === "capture" && response.capture) {
       showToast(`Captured ${response.capture.price}.`);
-    } else if (intent === "compare" && response.comparison && response.comparison.winner) {
-      showToast(`Compared ${response.comparison.items.length} sites — best: ${response.comparison.winner.price}.`);
+    } else if (intent === "compare" && response.comparison) {
+      const msg = response.comparison.reason || `Compared ${response.comparison.items.length} sites.`;
+      showToast(msg, !response.comparison.best);
+      speak(msg, `compare-${Date.now()}`);
     } else if (intent === "readSummary" && response.summary) {
       showToast("Reading page summary.");
       speak(response.summary, `summary-${Date.now()}`);
@@ -980,8 +1099,18 @@ function bindEvents() {
     if (command) submitCommand(command, { source: "quick" });
   });
 
+  const exampleList = document.querySelector(".example-list");
+  if (exampleList) {
+    exampleList.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-example]");
+      if (!button) return;
+      const command = button.dataset.example;
+      if (command) submitCommand(command, { source: "example" });
+    });
+  }
+
   $("settings-button").addEventListener("click", openSettings);
-  $("engine-pill").addEventListener("click", openSettings);
+  if ($("engine-pill")) $("engine-pill").addEventListener("click", openSettings);
   $("settings-close").addEventListener("click", () => $("settings-dialog").close());
   $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
   $("settings-dialog").addEventListener("click", (event) => {
@@ -1002,6 +1131,13 @@ function bindEvents() {
   });
   $("cloud-sync").addEventListener("click", syncCloud);
   $("open-demo").addEventListener("click", openDemo);
+  document.querySelectorAll("#compare-table th[data-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const key = th.getAttribute("data-sort");
+      compareSort = { key, asc: compareSort.key === key ? !compareSort.asc : true };
+      renderComparison((ui.lastState && ui.lastState.comparison) || null);
+    });
+  });
   if ($("play-receipt")) {
     $("play-receipt").addEventListener("click", () => {
       const state = ui.lastState || EMPTY_STATE();

@@ -266,7 +266,7 @@
   function notifyBackground(event) {
     try {
       const result = chrome.runtime.sendMessage({ __webx: true, type: "content:event", event });
-      if (result && typeof result.catch === "function") result.catch(() => {});
+      if (result && typeof result.catch === "function") result.catch(() => { });
     } catch (_error) {
       // The extension may have been reloaded while this page stayed open.
     }
@@ -720,10 +720,14 @@
     if (!match) return null;
 
     let numberText = match[1].trim();
-    if (numberText.includes(",") && numberText.includes(".")) {
+    if (/,\d{1,2}$/.test(numberText)) {
+      // EU decimal comma: "29,99" or "1.299,50"
+      numberText = numberText.replace(/\./g, "").replace(",", ".");
+    } else if (/^\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d{1,2})?$/.test(numberText)) {
+      // Indian digit grouping: "1,29,999"
       numberText = numberText.replace(/,/g, "");
-    } else if (/^\d+,\d{2}$/.test(numberText)) {
-      numberText = numberText.replace(",", ".");
+    } else if (numberText.includes(",") && numberText.includes(".")) {
+      numberText = numberText.replace(/,/g, "");
     } else {
       numberText = numberText.replace(/[,\s]/g, "");
     }
@@ -780,14 +784,43 @@
     return clampText(document.title.split(/\s[|—–-]\s/)[0] || document.title, 180) || "Featured product";
   }
 
+  function parseAvailability(raw) {
+    const t = String(raw || "").toLowerCase();
+    if (t.includes("outofstock") || t.includes("out of stock") || t.includes("soldout") || t.includes("unavailable")) return "OutOfStock";
+    if (t.includes("preorder") || t.includes("pre-order")) return "PreOrder";
+    if (t.includes("instock") || t.includes("in stock")) return "InStock";
+    return "Unknown";
+  }
+
+  function highlightPriceElement(el) {
+    if (!el || !(el instanceof Element)) return;
+    try {
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      el.setAttribute("data-webx-price-highlight", "true");
+      el.style.setProperty("outline", "3px solid #f59e0b", "important");
+      el.style.setProperty("outline-offset", "3px", "important");
+    } catch (_error) {
+      // Ignore highlight errors.
+    }
+  }
+
   function makeCapture(name, rawPrice, currency, method, selector, extra = {}) {
     const parsed = parsePrice(rawPrice, currency);
     if (!parsed) return null;
+    const highConf = ["json-ld", "microdata", "meta-tags", "data-attributes"].includes(method);
     return {
       name: clampText(name, 180) || "Featured product",
+      title: clampText(name, 180) || "Featured product",
+      brand: clampText(extra.brand || "", 80),
       price: parsed.display,
       priceValue: Number(parsed.value.toFixed(2)),
       currency: parsed.currency,
+      availability: extra.availability || "Unknown",
+      shipping: extra.shipping || "shipping unknown",
+      identifiers: extra.identifiers || {},
+      confidence: extra.confidence || (highConf ? "high" : "low"),
+      priceType: extra.priceType || "exact",
+      matchedSnippet: clampText(extra.matchedSnippet || rawPrice, 120),
       url: location.href,
       method,
       selector: selector || "",
@@ -850,16 +883,39 @@
         if (types.some((type) => String(type).toLowerCase() === "product")) {
           const offers = Array.isArray(item.offers) ? item.offers[0] : item.offers;
           const specification = offers && offers.priceSpecification;
+          const offerType = String((offers && offers["@type"]) || "").toLowerCase();
+          const isAgg = offerType === "aggregateoffer" || (offers && offers.lowPrice !== undefined && offers.highPrice !== undefined && offers.price === undefined);
           const rawPrice =
-            (offers && (offers.price || offers.lowPrice)) ||
+            (isAgg ? offers && offers.lowPrice : offers && (offers.price || offers.lowPrice)) ||
             (specification && specification.price) ||
             item.price;
           const currency =
             (offers && offers.priceCurrency) ||
             (specification && specification.priceCurrency) ||
             metaCurrency();
+          const brandObj = item.brand;
+          const brand = typeof brandObj === "object" && brandObj ? brandObj.name || "" : String(brandObj || "");
+          const identifiers = {};
+          for (const k of ["gtin", "gtin13", "gtin12", "mpn", "sku"]) {
+            if (item[k]) identifiers[k] = String(item[k]);
+          }
+          const availability = parseAvailability(offers && offers.availability);
+          let shipping = "shipping unknown";
+          if (offers && offers.shippingDetails && offers.shippingDetails.shippingRate) {
+            const rate = offers.shippingDetails.shippingRate;
+            if (rate.value !== undefined && rate.value !== null) {
+              shipping = `${rate.value} ${rate.currency || currency || ""}`.trim();
+            }
+          }
           if (rawPrice !== undefined && rawPrice !== null && rawPrice !== "") {
-            const capture = makeCapture(item.name || productNameNear(null), rawPrice, currency, "json-ld", "application/ld+json");
+            const capture = makeCapture(item.name || productNameNear(null), rawPrice, currency, "json-ld", "application/ld+json", {
+              brand,
+              availability,
+              shipping,
+              identifiers,
+              priceType: isAgg ? "range" : "exact",
+              matchedSnippet: `${rawPrice} ${currency || ""}`.trim(),
+            });
             if (capture) return capture;
           }
         }
@@ -923,6 +979,7 @@
       for (const node of nodes) {
         if (seen++ > 80) break;
         if (!isVisible(node)) continue;
+        if (node.closest("del, s")) continue;
         if (
           node.closest(
             "[data-webx-consent], #cookie-banner, [id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i]"
@@ -944,7 +1001,10 @@
         if (node.closest("header, footer, nav")) score -= 2;
         if (score > bestScore) {
           bestScore = score;
-          best = makeCapture(productNameNear(node), text, parsed.currency, "dom-selector", selector);
+          best = makeCapture(productNameNear(node), text, parsed.currency, "dom-selector", selector, {
+            _el: node,
+            priceType: /sale/i.test(selector) ? "sale" : "exact",
+          });
         }
       }
     }
@@ -1652,11 +1712,11 @@
       const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "nav" ? "navigation" : tag);
       const name = clampText(
         el.getAttribute("aria-label") ||
-          el.innerText ||
-          el.value ||
-          el.getAttribute("placeholder") ||
-          el.getAttribute("title") ||
-          "",
+        el.innerText ||
+        el.value ||
+        el.getAttribute("placeholder") ||
+        el.getAttribute("title") ||
+        "",
         100
       );
       const states = [];
@@ -1767,13 +1827,21 @@
         return { ok: true, consent, url: location.href };
       }
       case "price:extract": {
+        if (/login|signin|sign-in|captcha|challenge/i.test(location.href) || document.querySelector('input[type="password"]')) {
+          return { ok: false, failureCategory: "login_or_captcha", error: "couldn't read: login or CAPTCHA gate detected." };
+        }
         const capture = extractPrice();
         if (!capture) {
           return {
             ok: false,
-            error: "No product price was found on this page. Open a product page with a visible price and try again.",
+            failureCategory: "no_price",
+            error: "couldn't read: no product price found on this page.",
           };
         }
+        if (payload && payload.highlight && capture._el) {
+          highlightPriceElement(capture._el);
+        }
+        delete capture._el;
         return { ok: true, capture };
       }
       case "form:prepare":

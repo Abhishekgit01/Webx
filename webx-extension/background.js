@@ -1229,27 +1229,140 @@ async function captureFromActiveTab() {
   return { ok: true, capture, trackers, tabId: tab.id, url: tab.url };
 }
 
-async function comparePrices() {
-  if (missionInFlight) return { ok: false, error: "Wait for the current mission to finish." };
-  const settings = await getSettings();
-  const tabs = await allTabs();
-  const candidates = tabs.filter(
-    (tab) => tab.id && isHttpUrl(tab.url) && !documentsMatch(tab.url, settings.targetFormUrl)
+function normTokens(text) {
+  return new Set(
+    String(text || "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length > 1)
   );
+}
 
-  for (const fallbackUrl of DEFAULT_COMPARE_URLS) {
-    if (candidates.length >= 2) break;
-    if (candidates.some((tab) => documentsMatch(tab.url, fallbackUrl))) continue;
-    await emit("Navigation", `Opening comparison site (${hostOf(fallbackUrl)})`);
-    const opened = await openOrFocus(fallbackUrl);
-    if (opened && opened.id) candidates.push(opened);
+function sameProduct(a, b) {
+  const idsA = (a && a.identifiers) || {};
+  const idsB = (b && b.identifiers) || {};
+  for (const key of ["gtin", "gtin13", "gtin12", "mpn", "sku"]) {
+    const va = String(idsA[key] || "").trim().toLowerCase();
+    const vb = String(idsB[key] || "").trim().toLowerCase();
+    if (va && vb) {
+      return va === vb ? [true, `matched ${key}`] : [false, `different ${key}`];
+    }
+  }
+  const brandA = String((a && a.brand) || "").trim().toLowerCase();
+  const brandB = String((b && b.brand) || "").trim().toLowerCase();
+  if (brandA && brandB && brandA !== brandB) {
+    return [false, `different brands (${brandA} vs ${brandB})`];
+  }
+  const ta = normTokens((a && (a.title || a.name)) || "");
+  const tb = normTokens((b && (b.title || b.name)) || "");
+  if (!ta.size || !tb.size) return [false, "missing product title"];
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter += 1;
+  const union = new Set([...ta, ...tb]).size;
+  const sim = union ? inter / union : 0;
+  return sim >= 0.4 ? [true, `title similarity ${sim.toFixed(2)}`] : [false, `different products (${sim.toFixed(2)})`];
+}
+
+function rankComparison(rows, exchangeRates = null) {
+  const readable = rows.filter((r) => r.status === "ok" && typeof r.priceValue === "number");
+  const unreadable = rows.filter((r) => r.status !== "ok" || typeof r.priceValue !== "number");
+
+  if (!readable.length) {
+    return { comparable: false, best: null, winner: null, reason: "Best unclear: couldn't read a valid price from any tab.", items: rows };
   }
 
-  const targets = candidates.slice(0, 4);
-  const items = [];
+  const anchor = readable[0];
+  const mismatches = [];
+  for (const other of readable.slice(1)) {
+    const [ok, why] = sameProduct(anchor, other);
+    if (!ok) mismatches.push(why);
+  }
+  if (mismatches.length) {
+    return {
+      comparable: false,
+      best: null,
+      winner: null,
+      reason: `Best unclear: different products (${mismatches.slice(0, 2).join("; ")}) — not ranked as equals.`,
+      items: rows,
+    };
+  }
+
+  const currencies = new Set(readable.map((r) => String(r.currency || "USD").toUpperCase()));
+  if (currencies.size > 1 && !exchangeRates) {
+    return {
+      comparable: false,
+      best: null,
+      winner: null,
+      reason: `Best unclear: multiple currencies (${[...currencies].sort().join(", ")}) without user exchange rate.`,
+      items: rows,
+    };
+  }
+
+  const eff = (r) => {
+    const rate = exchangeRates && exchangeRates[String(r.currency || "USD").toUpperCase()];
+    return Number(r.priceValue) * (typeof rate === "number" ? rate : 1);
+  };
+
+  const sortedReadable = [...readable].sort((a, b) => eff(a) - eff(b));
+  const eligible = sortedReadable.filter(
+    (r) => r.availability !== "OutOfStock" && r.priceType !== "range" && r.confidence === "high"
+  );
+
+  if (!eligible.length) {
+    const why = [];
+    if (sortedReadable.every((r) => r.availability === "OutOfStock")) why.push("all items out of stock");
+    if (sortedReadable.some((r) => r.priceType === "range")) why.push("price range (AggregateOffer)");
+    if (!sortedReadable.some((r) => r.confidence === "high")) why.push("no structured-data confidence");
+    return {
+      comparable: true,
+      best: null,
+      winner: null,
+      reason: `Best unclear: ${why.join(", ") || "insufficient structured confidence"}.`,
+      items: [...sortedReadable, ...unreadable],
+    };
+  }
+
+  const best = eligible[0];
+  return {
+    comparable: true,
+    best,
+    winner: best,
+    reason: `Best: ${best.price} at ${best.host || hostOf(best.url)} (${best.method}, ${best.availability}).`,
+    items: [...sortedReadable, ...unreadable],
+  };
+}
+
+async function comparePrices(payload = {}) {
+  if (missionInFlight) return { ok: false, error: "Wait for the current mission to finish." };
+  const settings = await getSettings();
+  let candidates = [];
+
+  if (Array.isArray(payload.urls) && payload.urls.length) {
+    for (const u of payload.urls) {
+      if (!isHttpUrl(u)) continue;
+      const opened = await openOrFocus(u);
+      if (opened && opened.id) candidates.push(opened);
+    }
+  } else {
+    const tabs = await allTabs();
+    candidates = tabs.filter(
+      (tab) => tab.id && isHttpUrl(tab.url) && !documentsMatch(tab.url, settings.targetFormUrl)
+    );
+    for (const fallbackUrl of DEFAULT_COMPARE_URLS) {
+      if (candidates.length >= 2) break;
+      if (candidates.some((tab) => documentsMatch(tab.url, fallbackUrl))) continue;
+      await emit("Navigation", `Opening comparison site (${hostOf(fallbackUrl)})`);
+      const opened = await openOrFocus(fallbackUrl);
+      if (opened && opened.id) candidates.push(opened);
+    }
+  }
+
+  const targets = candidates.slice(0, 6);
+  const rows = [];
   let totalTrackers = 0;
 
   for (const tab of targets) {
+    const host = hostOf(tab.url);
     try {
       const readyTab = tab.status === "complete" ? tab : await waitForTabReady(tab.id);
       await ensureContentScript(readyTab.id);
@@ -1258,49 +1371,77 @@ async function comparePrices() {
         await sendToTab(readyTab.id, "consent:reject", null, 10000);
         scan = await sendToTab(readyTab.id, "page:scan", null, 10000);
       }
-      totalTrackers += clampNumber(scan && scan.trackers && scan.trackers.blocked);
-      const response = await sendToTab(readyTab.id, "price:extract", null, 10000);
+      const tr = await getTabTrackerReport(readyTab.id, clampNumber(scan && scan.trackers && scan.trackers.blocked));
+      totalTrackers += tr.count;
+      const response = await sendToTab(readyTab.id, "price:extract", { highlight: true }, 10000);
       if (response && response.ok && response.capture) {
-        items.push({
+        let screenshotDataUrl = "";
+        try {
+          await chrome.tabs.update(readyTab.id, { active: true });
+          await sleep(120);
+          screenshotDataUrl = await chrome.tabs.captureVisibleTab(readyTab.windowId, { format: "png" });
+        } catch (_err) {
+          // Screenshot optional if tab cannot be focused.
+        }
+        rows.push({
           ...response.capture,
+          status: "ok",
           host: hostOf(readyTab.url || response.capture.url),
           tabId: readyTab.id,
+          screenshotDataUrl,
+        });
+      } else {
+        rows.push({
+          status: "unreadable",
+          host,
+          url: readyTab.url || tab.url,
+          tabId: readyTab.id,
+          title: readyTab.title || host,
+          price: "couldn't read",
+          availability: "Unknown",
+          shipping: "shipping unknown",
+          confidence: "none",
+          errorReason: (response && response.error) || "couldn't read",
         });
       }
     } catch (error) {
-      log("warn", `Comparison capture skipped for ${tab.url}`, error);
+      rows.push({
+        status: "unreadable",
+        host,
+        url: tab.url,
+        tabId: tab.id,
+        title: tab.title || host,
+        price: "couldn't read",
+        availability: "Unknown",
+        shipping: "shipping unknown",
+        confidence: "none",
+        errorReason: `couldn't read (${messageOf(error, 80)})`,
+      });
     }
   }
 
-  if (items.length === 0) {
-    throw new Error("Could not extract a price from the open tabs.");
-  }
-
-  items.sort((a, b) => Number(a.priceValue) - Number(b.priceValue));
-  const winner = items[0];
+  const ranked = rankComparison(rows, (payload && payload.exchangeRates) || null);
   const comparison = {
-    items,
-    winner,
+    ...ranked,
     comparedAt: new Date().toISOString(),
   };
 
   await updateState((state) => {
-    state.capture = winner;
+    if (ranked.best) state.capture = ranked.best;
     state.comparison = comparison;
-    state.metrics.tabs = items.length;
+    state.metrics.tabs = rows.length;
     state.metrics.trackersBlocked = Math.max(state.metrics.trackersBlocked || 0, totalTrackers);
-    state.phases.capture = "done";
+    state.phases.capture = ranked.best ? "done" : "error";
   });
-  await saveCapture(winner, winner.url);
+  if (ranked.best) await saveCapture(ranked.best, ranked.best.url);
 
-  const summary = items.map((item) => `${item.price} (${item.host})`).join(" vs ");
-  await emit("Compare", `Best: ${winner.price} — ${summary}`, {
+  await emit("Compare", ranked.reason, {
     phase: "capture",
-    phaseStatus: "done",
-    data: { count: items.length, winner: winner.price, host: winner.host },
+    phaseStatus: ranked.best ? "done" : "warn",
+    data: { count: rows.length, comparable: ranked.comparable, best: ranked.best && ranked.best.price },
   });
 
-  return { ok: true, comparison, capture: winner };
+  return { ok: true, comparison, capture: ranked.best || null };
 }
 
 function toCloudPayload(run) {
@@ -1603,7 +1744,20 @@ async function handleMessage(message, sender) {
     case "price:capture":
       return captureFromActiveTab();
     case "price:compare":
-      return comparePrices();
+      return comparePrices(payload);
+    case "comparison:select": {
+      if (!payload || !payload.capture) return { ok: false, error: "No row provided." };
+      await updateState((state) => {
+        state.capture = payload.capture;
+      });
+      await saveCapture(payload.capture, payload.capture.url || "");
+      return { ok: true, capture: payload.capture };
+    }
+    case "tab:focus": {
+      if (!payload || !payload.tabId) return { ok: false, error: "No tabId provided." };
+      await chrome.tabs.update(payload.tabId, { active: true });
+      return { ok: true };
+    }
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
