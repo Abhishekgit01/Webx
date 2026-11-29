@@ -72,6 +72,18 @@
         </div>
       </section>
 
+      <section class="card" id="page-brief-card" aria-labelledby="page-brief-title">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 id="page-brief-title">Page Brief</h2>
+            <span class="tag" id="page-brief-type">Web Page</span>
+          </div>
+          <button class="text-button" id="refresh-brief-btn" type="button">Refresh Brief</button>
+        </div>
+        <ul class="brief-lines" id="page-brief-lines"></ul>
+        <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
+      </section>
+
       <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
         <div class="card-head">
           <h2 id="search-compare-title">Search Compare</h2>
@@ -281,6 +293,7 @@
       </form>
 
       <div class="quick-actions" role="group" aria-label="Quick actions">
+        <button class="chip" id="explain-mode-toggle" type="button" aria-pressed="false">Explain Mode</button>
         <button class="chip" type="button" data-action="compare">Compare search</button>
         <button class="chip" type="button" data-action="healA11y">Heal a11y</button>
         <button class="chip" id="open-demo" type="button">Open target form</button>

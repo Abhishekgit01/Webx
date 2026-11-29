@@ -105,6 +105,13 @@
         "mac": "Alt+Shift+W"
       },
       "description": "Hide or show the Webx on-screen overlay"
+    },
+    "toggle-explain": {
+      "suggested_key": {
+        "default": "Alt+Shift+E",
+        "mac": "Alt+Shift+E"
+      },
+      "description": "Toggle Webx Cursor Explain mode"
     }
   }
 }

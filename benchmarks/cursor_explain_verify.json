@@ -1,0 +1,44 @@
+{
+  "cursor_explain": {
+    "passed": true,
+    "link_badges": [
+      "Link X-Ray",
+      "Domain mismatch"
+    ],
+    "link_has_clean_url": true,
+    "button_badges": [
+      "Button X-Ray",
+      "Irreversible action"
+    ],
+    "clause_badges": [
+      "Term",
+      "Caution"
+    ],
+    "dismissed_on_esc": true,
+    "dom_untouched": true,
+    "tts_logged": true
+  },
+  "smart_page_brief": {
+    "passed": true,
+    "form_page_type": "Checkout / Traps",
+    "form_brief_lines": 2,
+    "form_pills": [
+      "autofill_form",
+      "disarm_traps",
+      "heal_a11y",
+      "toggle_explain"
+    ],
+    "disarm_pill_executed": true,
+    "search_page_type": "Product Search",
+    "search_pills": [
+      "compare_search",
+      "toggle_explain"
+    ]
+  },
+  "security_bridge_guard": {
+    "passed": true,
+    "localhost_has_bridge": true,
+    "external_has_bridge": false,
+    "external_gpc": true
+  }
+}

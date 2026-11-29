@@ -393,6 +393,40 @@ textarea {
 .answer-quote {
   margin: 4px 0;
   color: var(--text);
+}
+
+.brief-lines {
+  margin: 0 0 10px;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.brief-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.brief-pill {
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.brief-pill:hover {
+  border-color: var(--accent, #2563eb);
+}
   line-height: 1.4;
 }
 

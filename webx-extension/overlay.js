@@ -9,7 +9,7 @@
   if (window.__webxOverlay) return;
 
   const STYLES = `
-    :host { all: initial; }
+    :host { all: initial; pointer-events: none; }
     .webx-root {
       font-family: "Webx Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
       color: #111113;
@@ -120,6 +120,44 @@
       pointer-events: auto;
       z-index: 4;
     }
+    .explain-card {
+      position: fixed;
+      max-width: min(340px, calc(100vw - 16px));
+      padding: 10px 12px;
+      border-radius: 14px;
+      font-size: 12px;
+      line-height: 1.4;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: #111113;
+      border: 1.5px solid rgba(17, 17, 19, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+      pointer-events: auto;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .explain-card-caution { border-color: #d97706; }
+    .explain-card-danger { border-color: #dc2626; }
+    .explain-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .explain-badge {
+      display: inline-flex; align-items: center; padding: 2px 8px;
+      border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(17, 17, 19, 0.08); color: inherit;
+    }
+    .explain-badge-caution { background: #d97706; color: #ffffff; }
+    .explain-badge-danger { background: #dc2626; color: #ffffff; }
+    .explain-line { margin: 0; font-size: 12px; line-height: 1.35; word-break: break-word; }
+    .explain-line1 { font-weight: 600; }
+    .explain-line2 { opacity: 0.88; }
+    .explain-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .explain-btn {
+      min-height: 32px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid rgba(17, 17, 19, 0.18); background: transparent;
+      color: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
     .tray {
       position: fixed;
       right: 14px;
@@ -139,7 +177,11 @@
     }
     @media (prefers-color-scheme: dark) {
       .pill { background: rgba(18, 19, 22, 0.86); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
-      .tray, .why-pop { background: rgba(18, 19, 22, 0.90); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
+      .tray, .why-pop, .explain-card { background: rgba(18, 19, 22, 0.92); color: #f4f4f6; border-color: rgba(244, 244, 246, 0.16); }
+      .explain-card-caution { border-color: #f59e0b; }
+      .explain-card-danger { border-color: #ef4444; }
+      .explain-badge { background: rgba(244, 244, 246, 0.12); }
+      .explain-btn { border-color: rgba(244, 244, 246, 0.22); }
     }
     .tray-head {
       display: flex;
@@ -663,10 +705,117 @@
       tray.appendChild(document.createTextNode(""));
       rootEl.appendChild(tray);
     }
+
+    // 5. Cursor Explain glass tooltip (viewport-clamped, <= 2 lines)
+    if (currentData.explainTooltip) {
+      const tip = currentData.explainTooltip;
+      const anchorEl = tip.element;
+      let anchorRect = tip.rect || null;
+      if (anchorEl && anchorEl.isConnected) {
+        anchorRect = anchorEl.getBoundingClientRect();
+      }
+      if (anchorRect) {
+        const card = document.createElement("aside");
+        card.className = "explain-card";
+        if (tip.mismatchWarning) card.classList.add("explain-card-danger");
+        else if (tip.risk === "caution") card.classList.add("explain-card-caution");
+        card.setAttribute("role", "status");
+        card.setAttribute("aria-label", "Webx Cursor Explain");
+
+        const cardW = 320;
+        const cardH = 112;
+        const left = Math.max(8, Math.min(window.innerWidth - cardW - 8, anchorRect.left));
+        const belowTop = anchorRect.bottom + 8;
+        const top = belowTop + cardH <= window.innerHeight - 8
+          ? belowTop
+          : Math.max(8, anchorRect.top - cardH - 8);
+        card.style.left = `${left}px`;
+        card.style.top = `${top}px`;
+
+        const head = document.createElement("div");
+        head.className = "explain-head";
+        const typeBadge = document.createElement("span");
+        typeBadge.className = "explain-badge";
+        typeBadge.textContent = tip.typeLabel || "Explain";
+        head.appendChild(typeBadge);
+
+        if (tip.mismatchWarning) {
+          const warnBadge = document.createElement("span");
+          warnBadge.className = "explain-badge explain-badge-danger";
+          warnBadge.textContent = "Domain mismatch";
+          head.appendChild(warnBadge);
+        } else if (tip.irreversible) {
+          const warnBadge = document.createElement("span");
+          warnBadge.className = "explain-badge explain-badge-caution";
+          warnBadge.textContent = "Irreversible action";
+          head.appendChild(warnBadge);
+        } else if (tip.risk === "caution") {
+          const warnBadge = document.createElement("span");
+          warnBadge.className = "explain-badge explain-badge-caution";
+          warnBadge.textContent = "Caution";
+          head.appendChild(warnBadge);
+        }
+        card.appendChild(head);
+
+        const p1 = document.createElement("p");
+        p1.className = "explain-line explain-line1";
+        p1.textContent = tip.line1 || "";
+        card.appendChild(p1);
+
+        if (tip.line2) {
+          const p2 = document.createElement("p");
+          p2.className = "explain-line explain-line2";
+          p2.textContent = tip.line2;
+          card.appendChild(p2);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "explain-actions";
+        const speakBtn = document.createElement("button");
+        speakBtn.type = "button";
+        speakBtn.className = "explain-btn explain-speak-btn";
+        speakBtn.setAttribute("aria-label", "Read explanation aloud");
+        speakBtn.textContent = "🔊 Read aloud";
+        speakBtn.addEventListener("click", () => {
+          const spoken = [tip.line1, tip.line2].filter(Boolean).join(". ");
+          if (typeof tip.onSpeak === "function") {
+            tip.onSpeak(spoken);
+          } else {
+            try {
+              chrome.runtime.sendMessage({ __webx: true, type: "explain:speak", payload: { text: spoken } });
+            } catch (_e) { }
+          }
+        });
+        actions.appendChild(speakBtn);
+
+        if (tip.cleanUrl) {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "explain-btn explain-copy-btn";
+          copyBtn.textContent = "Copy clean link";
+          copyBtn.addEventListener("click", () => {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+              navigator.clipboard.writeText(tip.cleanUrl).catch(() => { });
+            }
+            copyBtn.textContent = "Copied clean link";
+          });
+          actions.appendChild(copyBtn);
+        }
+
+        card.appendChild(actions);
+        card.addEventListener("mouseenter", () => {
+          if (typeof tip.onCardEnter === "function") tip.onCardEnter();
+        });
+        card.addEventListener("mouseleave", () => {
+          if (typeof tip.onCardLeave === "function") tip.onCardLeave();
+        });
+        rootEl.appendChild(card);
+      }
+    }
   }
 
   function render(data) {
-    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.evidenceHighlights));
+    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.evidenceHighlights || data.explainTooltip));
     if (isSensitiveField(document.activeElement) || (!isSuperpower && /login|signin|checkout|payment/i.test(location.href))) {
       return;
     }
@@ -755,19 +904,70 @@
           return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
         })
         : [],
+    setExplainTooltip: (tip) => {
+      const nextData = Object.assign({}, currentData || {}, { explainTooltip: tip || null });
+      if (tip && (!host || !host.isConnected)) {
+        render(nextData);
+      } else {
+        currentData = nextData;
+        lastRenderedData = currentData;
+        if (host && host.isConnected) renderContent();
+      }
+      if (tip) {
+        announce([tip.typeLabel, tip.line1, tip.line2].filter(Boolean).join(". "));
+      }
+      return Boolean(tip);
+    },
+    clearExplainTooltip: () => {
+      if (!currentData || !currentData.explainTooltip) return false;
+      currentData = Object.assign({}, currentData, { explainTooltip: null });
+      lastRenderedData = currentData;
+      if (host && host.isConnected) renderContent();
+      return true;
+    },
+    getExplainTooltip: () => {
+      if (!rootEl) return null;
+      const card = rootEl.querySelector(".explain-card");
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      return {
+        text: card.textContent || "",
+        line1: (card.querySelector(".explain-line1") || {}).textContent || "",
+        line2: (card.querySelector(".explain-line2") || {}).textContent || "",
+        badges: Array.from(card.querySelectorAll(".explain-badge")).map((b) => b.textContent || ""),
+        hasCleanLinkButton: Boolean(card.querySelector(".explain-copy-btn")),
+        hasSpeakButton: Boolean(card.querySelector(".explain-speak-btn")),
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      };
+    },
+    clickExplainSpeak: () => {
+      if (!rootEl) return false;
+      const btn = rootEl.querySelector(".explain-speak-btn");
+      if (!btn) return false;
+      btn.click();
+      return true;
+    },
   };
 
-  document.addEventListener("__webx_overlay_req", () => {
-    const method = document.documentElement.getAttribute("data-webx-method");
-    const argsRaw = document.documentElement.getAttribute("data-webx-args");
-    let args;
-    if (argsRaw) {
-      try { args = JSON.parse(argsRaw); } catch (_e) { args = argsRaw; }
-    }
-    const api = window.__webxOverlay;
-    if (api && typeof api[method] === "function") {
-      const res = args !== undefined ? api[method](args) : api[method]();
-      document.documentElement.setAttribute("data-webx-res", JSON.stringify(res !== undefined ? res : null));
-    }
-  });
+  const isLocalTestHost = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost");
+  if (isLocalTestHost) {
+    document.addEventListener("__webx_overlay_req", () => {
+      const method = document.documentElement.getAttribute("data-webx-method");
+      const argsRaw = document.documentElement.getAttribute("data-webx-args");
+      let args;
+      if (argsRaw) {
+        try { args = JSON.parse(argsRaw); } catch (_e) { args = argsRaw; }
+      }
+      const api = window.__webxOverlay;
+      if (api && typeof api[method] === "function") {
+        const res = args !== undefined ? api[method](args) : api[method]();
+        document.documentElement.setAttribute("data-webx-res", JSON.stringify(res !== undefined ? res : null));
+      }
+    });
+  }
 })();

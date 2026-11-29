@@ -1737,7 +1737,8 @@ async function handleMessage(message, sender) {
   const isExtensionSidePanel = Boolean(sender && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel/")));
   const fromContentScript = Boolean(sender.tab) && !isExtensionSidePanel;
 
-  if (fromContentScript && type !== "content:event") {
+  const ALLOWED_CONTENT_TYPES = new Set(["content:event", "explain:element", "explain:speak"]);
+  if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
   }
   if (!fromContentScript && type === "content:event") {
@@ -1819,6 +1820,14 @@ async function handleMessage(message, sender) {
       return scanTrapsOnActiveTab(payload || {});
     case "trap:disarm":
       return disarmTrapsOnActiveTab(payload || {});
+    case "explain:element":
+      return explainElement(payload || {});
+    case "explain:toggle":
+      return toggleExplainMode(payload || {});
+    case "explain:speak":
+      return speakExplainText(payload || {});
+    case "brief:get":
+      return getSmartPageBrief(payload || {});
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -2647,6 +2656,11 @@ async function logTtsProviderEvent(payload = {}) {
       rb.events.push(ev);
     }
   }
+  const spokenSnippet = String(payload.spokenText || "").slice(0, 140);
+  const prevEv = rb.events.length ? rb.events[rb.events.length - 1] : null;
+  if (prevEv && prevEv.action === "tts_speak" && prevEv.details && prevEv.details.spokenText === spokenSnippet) {
+    return { ok: true, receipt: loopState.lastReceipt, entry, deduplicated: true };
+  }
   await rb.addEvent({
     action: "tts_speak",
     targetRole: "audio",
@@ -2654,7 +2668,7 @@ async function logTtsProviderEvent(payload = {}) {
     verification: "verified",
     policyDecision: "allow",
     providerCalls: [entry],
-    details: { spokenText: String(payload.spokenText || "").slice(0, 140) },
+    details: { spokenText: spokenSnippet },
   });
   const receipt = await rb.finalize();
   loopState.receiptBuilder = rb;
@@ -3151,6 +3165,348 @@ if (chrome.tabs && chrome.tabs.onRemoved) {
 
 if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => { });
+}
+
+// --- Step 5: Cursor Explain & Smart Page Brief ---
+const EXPLAIN_CACHE = new Map();
+const EXPLAIN_TRACKING_PARAMS = new Set(["fbclid", "gclid", "ref", "mc_cid", "mc_eid"]);
+const EXPLAIN_IRREVERSIBLE_RE = /\b(submit|pay|purchase|place\s+order|buy\s+now|checkout|delete|remove\s+account|subscribe|accept\s+all|agree\s+and\s+pay|confirm\s+payment|confirm\s+order)\b/i;
+const EXPLAIN_DOMAIN_RE = /\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|org|net|edu|gov|io|co|in|uk|de|app|dev|bank|example))\b/i;
+const EXPLAIN_PRICE_RE = /(?:USD|EUR|GBP|INR|Rs\.?|\$|€|£|₹)\s*[\d,]+(?:\.\d{1,2})?(?:\s*\/\s*(?:mo|month|yr|year|kg|g|l|unit|pc))?/i;
+
+const EXPLAIN_GLOSSARY = {
+  apr: ["Annual Percentage Rate (yearly borrowing cost)", "Includes interest rate plus standard loan fees.", "info"],
+  emi: ["Equated Monthly Installment", "Fixed monthly payment splitting principal + interest.", "info"],
+  gpc: ["Global Privacy Control signal", "Tells sites not to sell or share your personal data.", "none"],
+  ccpa: ["California Consumer Privacy Act", "Gives residents rights to know, delete & opt out of data sale.", "none"],
+  dpdp: ["Digital Personal Data Protection Act", "Requires clear consent and limits unnecessary data use.", "none"],
+  gdpr: ["General Data Protection Regulation", "EU privacy law requiring lawful basis and easy opt-out.", "none"],
+  "auto-renew": ["Automatic recurring billing", "Renews & charges automatically unless canceled beforehand.", "caution"],
+  "auto renew": ["Automatic recurring billing", "Renews & charges automatically unless canceled beforehand.", "caution"],
+  "restocking fee": ["Return deduction fee", "Seller deducts a percentage when you return an item.", "caution"],
+  arbitration: ["Mandatory private dispute resolution", "Waives your right to sue in court or join class actions.", "caution"],
+  indemnify: ["Financial liability shift", "You agree to cover the company's legal losses or claims.", "caution"],
+  "non-refundable": ["No money back after purchase", "Payments cannot be refunded once charged or activated.", "caution"],
+  "third-party cookies": ["Cross-site tracking cookies", "Track your browsing across different websites for ads.", "info"],
+  sso: ["Single Sign-On", "Sign in using an existing account instead of a new password.", "none"],
+  oauth: ["Delegated account authorization", "Lets an app access limited data without sharing your password.", "none"],
+  "2fa": ["Two-Factor Authentication", "Adds a second verification step beyond your password.", "none"],
+  sku: ["Stock Keeping Unit", "Store-specific product identifier for exact variant/model.", "none"],
+  mrp: ["Maximum Retail Price", "Highest legal retail price set by the manufacturer.", "none"],
+  cvv: ["Card Verification Value", "3- or 4-digit security code on your payment card.", "info"],
+  binding: ["Legally enforceable agreement", "Creates obligations you cannot unilaterally undo.", "caution"],
+};
+
+function clipExplain(str, limit) {
+  const s = String(str || "").replace(/\s+/g, " ").trim();
+  if (s.length <= limit) return s;
+  return s.slice(0, Math.max(1, limit - 1)).trimEnd() + "…";
+}
+
+function capTwoLines(raw1, raw2) {
+  const l1 = clipExplain(raw1, 88);
+  const rem = Math.max(24, 160 - l1.length);
+  const l2 = clipExplain(raw2, Math.min(88, rem));
+  return [l1, l2];
+}
+
+function stripExplainTracking(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const kept = [];
+    const stripped = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      const kl = k.toLowerCase();
+      if (kl.startsWith("utm_") || EXPLAIN_TRACKING_PARAMS.has(kl)) {
+        stripped.push(k);
+      } else {
+        kept.push([k, v]);
+      }
+    }
+    if (!stripped.length) return { cleanUrl: null, stripped: [] };
+    u.search = "";
+    for (const [k, v] of kept) u.searchParams.append(k, v);
+    return { cleanUrl: u.toString(), stripped };
+  } catch (_e) {
+    return { cleanUrl: null, stripped: [] };
+  }
+}
+
+async function explainElement(payload = {}) {
+  const tag = String(payload.tag || "").toLowerCase();
+  const role = String(payload.role || "").toLowerCase();
+  const text = String(payload.text || "").trim();
+  const href = String(payload.href || "").trim();
+  const pageUrl = String(payload.pageUrl || "");
+  const formContext = String(payload.formContext || "");
+  const titleAttr = String(payload.titleAttr || "");
+  const inputType = String(payload.inputType || "").toLowerCase();
+
+  if (inputType === "password") {
+    const [line1, line2] = capTwoLines("Protected password field", "Cursor Explain stays hidden on sensitive inputs.");
+    return { ok: true, explanation: { type_label: "Protected", line1, line2, risk: "none", tier: 1, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false } };
+  }
+
+  // Tier 1a: Link X-Ray
+  if (tag === "a" && href) {
+    let resolved = href;
+    try { resolved = new URL(href, pageUrl || undefined).toString(); } catch (_e) { }
+    let destHost = "";
+    let pageHost = "";
+    let pathHint = "";
+    try {
+      const uh = new URL(resolved);
+      destHost = (uh.hostname || "").toLowerCase();
+      pathHint = uh.pathname && uh.pathname !== "/" ? uh.pathname : "";
+    } catch (_e) { }
+    try {
+      if (pageUrl) pageHost = (new URL(pageUrl).hostname || "").toLowerCase();
+    } catch (_e) { }
+
+    const { cleanUrl, stripped } = stripExplainTracking(resolved);
+    const sameSite = Boolean(pageHost && (destHost === pageHost || destHost.endsWith("." + pageHost)));
+    const domainMatch = text.match(EXPLAIN_DOMAIN_RE);
+    let mismatchWarning = false;
+    if (domainMatch && destHost) {
+      const claimed = domainMatch[1].toLowerCase().replace(/^www\./, "");
+      const actual = destHost.replace(/^www\./, "");
+      if (actual !== claimed && !actual.endsWith("." + claimed)) {
+        mismatchWarning = true;
+      }
+    }
+    let raw1 = sameSite ? "Same site" : `External site: ${destHost || "unknown"}`;
+    let raw2 = stripped.length
+      ? `Stripped ${stripped.length} tracker(s) (${stripped.slice(0, 3).join(", ")})`
+      : `Opens ${destHost || resolved}${pathHint}`;
+    let risk = sameSite ? "none" : "info";
+    if (mismatchWarning) {
+      raw1 = `Warning: Text says ${domainMatch[1]}, goes to ${destHost}`;
+      raw2 = "Possible spoof/phishing mismatch — verify before clicking.";
+      risk = "caution";
+    } else if (stripped.length) {
+      risk = "info";
+    }
+    const [line1, line2] = capTwoLines(raw1, raw2);
+    return {
+      ok: true,
+      explanation: {
+        type_label: "Link X-Ray",
+        line1,
+        line2,
+        risk,
+        tier: 1,
+        cached: false,
+        clean_url: cleanUrl,
+        stripped_params: stripped,
+        irreversible: false,
+        mismatch_warning: mismatchWarning,
+      },
+    };
+  }
+
+  // Tier 1b: Button / Control X-Ray
+  if (tag === "button" || role === "button" || (tag === "input" && ["submit", "button", "reset"].includes(inputType))) {
+    const label = clipExplain(text || "Unnamed control", 55);
+    const irreversible = EXPLAIN_IRREVERSIBLE_RE.test(`${label} ${formContext}`);
+    const [line1, line2] = irreversible
+      ? capTwoLines(`Triggers '${label}'`, "Irreversible action — asks before submitting")
+      : capTwoLines(`Activates '${label}'${formContext ? ` in ${formContext}` : ""}`, "Safe UI/navigation action (reversible).");
+    return {
+      ok: true,
+      explanation: {
+        type_label: "Button X-Ray",
+        line1,
+        line2,
+        risk: irreversible ? "caution" : "none",
+        tier: 1,
+        cached: false,
+        clean_url: null,
+        stripped_params: [],
+        irreversible,
+        mismatch_warning: false,
+      },
+    };
+  }
+
+  // Tier 1c: Price X-Ray
+  const pm = text.match(EXPLAIN_PRICE_RE);
+  if (pm && text.length <= 64) {
+    const note = /₹|Rs/i.test(pm[0])
+      ? "Indian Rupee amount (check GST/shipping at checkout)."
+      : (/€|EUR/i.test(pm[0]) ? "Euro amount (check VAT & delivery fees)." : "Listed price (verify tax, shipping, or recurring billing).");
+    const [line1, line2] = capTwoLines(`Price: ${pm[0]}`, note);
+    return {
+      ok: true,
+      explanation: { type_label: "Price X-Ray", line1, line2, risk: "info", tier: 1, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false },
+    };
+  }
+
+  // Tier 1d: Glossary / <abbr>
+  const lower = text.toLowerCase();
+  if (text.length <= 240) {
+    for (const [term, [l1Raw, l2Raw, risk]] of Object.entries(EXPLAIN_GLOSSARY)) {
+      const re = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+      if (re.test(lower)) {
+        const prefix = term.length <= 5 ? term.toUpperCase() : term.replace(/\b\w/g, (c) => c.toUpperCase());
+        const [line1, line2] = capTwoLines(`${prefix}: ${l1Raw}`, l2Raw);
+        return {
+          ok: true,
+          explanation: { type_label: "Term", line1, line2, risk, tier: 1, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false },
+        };
+      }
+    }
+  }
+  if (titleAttr && text.length <= 32) {
+    const [line1, line2] = capTwoLines(`${text}: ${titleAttr}`, "Expanded abbreviation from page markup.");
+    return {
+      ok: true,
+      explanation: { type_label: "Term", line1, line2, risk: "none", tier: 1, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false },
+    };
+  }
+
+  // Tier 2: Cached or Local LLM fallback with fail-soft summary
+  let origin = "local";
+  try { if (pageUrl) origin = new URL(pageUrl).origin; } catch (_e) { }
+  const norm = text.replace(/\s+/g, " ").trim();
+  const cacheKey = `${origin}::${norm.slice(0, 200)}`;
+  if (EXPLAIN_CACHE.has(cacheKey)) {
+    const hit = Object.assign({}, EXPLAIN_CACHE.get(cacheKey), { cached: true });
+    return { ok: true, explanation: hit };
+  }
+
+  let explanation = null;
+  try {
+    if (typeof WebxProviders !== "undefined" && norm) {
+      const settings = await getSettings();
+      const router = new WebxProviders.ProviderRouter({ settings });
+      const res = await router.generateStructured(
+        [
+          { role: "system", content: "Explain the web snippet in 2 ultra-short plain-language lines (total <= 150 chars). Flag traps/fees/waivers as risk=caution." },
+          { role: "user", content: norm.slice(0, 600) },
+        ],
+        {
+          type: "object",
+          properties: { line1: { type: "string" }, line2: { type: "string" }, risk: { type: "string", enum: ["none", "info", "caution"] } },
+          required: ["line1", "line2", "risk"],
+        },
+        { maxTokens: 80, timeoutMs: 4000 }
+      );
+      if (res && res.output && res.output.line1) {
+        const [line1, line2] = capTwoLines(res.output.line1, res.output.line2 || "");
+        const risk = ["none", "info", "caution"].includes(res.output.risk) ? res.output.risk : "info";
+        explanation = { type_label: "Clause Explain", line1, line2, risk, tier: 2, cached: false, clean_url: null, stripped_params: [], irreversible: false, mismatch_warning: false };
+      }
+    }
+  } catch (_e) {
+    // Fail soft to deterministic extractive summary below.
+  }
+
+  if (!explanation) {
+    const sentences = norm.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+    const [line1, line2] = sentences.length >= 2
+      ? capTwoLines(sentences[0], sentences[1])
+      : capTwoLines(norm.slice(0, 78) || `Page ${role || tag || "element"}`, norm.slice(78) || "Plain-language summary.");
+    const cautionHit = /\b(fee|penalty|auto-?renew|waive|arbitration|cancel|binding)\b/i.test(norm);
+    explanation = {
+      type_label: "Clause Explain",
+      line1,
+      line2,
+      risk: cautionHit ? "caution" : "info",
+      tier: 2,
+      cached: false,
+      clean_url: null,
+      stripped_params: [],
+      irreversible: false,
+      mismatch_warning: false,
+    };
+  }
+
+  EXPLAIN_CACHE.set(cacheKey, explanation);
+  return { ok: true, explanation };
+}
+
+async function toggleExplainMode(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab for Cursor Explain." };
+  await ensureContentScript(tab.id).catch(() => { });
+  const cur = await sendToTab(tab.id, "explain:getState", null, 3000).catch(() => ({ enabled: false }));
+  const next = typeof payload.enabled === "boolean" ? payload.enabled : !(cur && cur.enabled);
+  const res = await sendToTab(tab.id, "explain:setMode", { enabled: next }, 3000).catch(() => ({ ok: false }));
+  return { ok: true, tabId: tab.id, enabled: Boolean(res && res.enabled) };
+}
+
+async function speakExplainText(payload = {}) {
+  const text = String(payload.text || "").trim();
+  if (!text) return { ok: false, error: "Empty explain text." };
+  const logged = await logTtsProviderEvent({
+    provider: "woof_local",
+    model: "Underdog-Woof-Juno",
+    latency_ms: 0,
+    spokenText: text,
+  });
+  return { ok: true, spokenText: text, receipt: logged.receipt };
+}
+
+async function getSmartPageBrief(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id) {
+    return {
+      ok: true,
+      page_type: "Web Page",
+      tldr_lines: ["Open any webpage to see a live brief and quick actions."],
+      counts: { listing_cards: 0, form_fields: 0, traps: 0, unlabeled_controls: 0 },
+      pills: [{ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 }],
+    };
+  }
+  await ensureContentScript(tab.id).catch(() => { });
+  const info = await sendToTab(tab.id, "brief:inspect", null, 4000).catch(() => null);
+  if (!info || !info.ok) {
+    return {
+      ok: true,
+      url: tab.url,
+      page_type: "Web Page",
+      tldr_lines: [tab.title || tab.url || "Active page"],
+      counts: { listing_cards: 0, form_fields: 0, traps: 0, unlabeled_controls: 0 },
+      pills: [{ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 }],
+    };
+  }
+  const counts = info.counts || { listing_cards: 0, form_fields: 0, traps: 0, unlabeled_controls: 0 };
+  const u = (info.url || "").toLowerCase();
+  const t = (info.title || "").toLowerCase();
+  let pageType = "Web Page";
+  if (counts.traps >= 1 && /(checkout|cart|subscribe|billing|payment)/.test(u + " " + t)) pageType = "Checkout / Traps";
+  else if (counts.listing_cards >= 4 || /(\/search|\?k=|\?q=|_nkw=)/.test(u)) pageType = "Product Search";
+  else if (counts.form_fields >= 3 || /(apply|register|signup|form|application)/.test(u + " " + t)) pageType = "Form / Application";
+  else if (/(policy|terms|privacy|faq|help|article|guide|docs)/.test(u + " " + t)) pageType = "Article / Policy";
+  else if (info.hasPrice) pageType = "Product Page";
+  else if (counts.traps >= 1) pageType = "Checkout / Traps";
+
+  const tldr = [];
+  const headline = info.h1 || info.title;
+  if (headline) tldr.push(clipExplain(headline, 120));
+  for (const s of info.leadSentences || []) {
+    if (headline && s.toLowerCase() === headline.toLowerCase()) continue;
+    tldr.push(clipExplain(s, 130));
+    if (tldr.length >= 3) break;
+  }
+  if (!tldr.length) tldr.push("Active webpage loaded and ready for Webx inspection.");
+
+  const pills = [];
+  if (counts.listing_cards >= 4) pills.push({ id: "compare_search", label: `Compare ${counts.listing_cards} results across tabs`, count: counts.listing_cards });
+  if (counts.form_fields >= 3) pills.push({ id: "autofill_form", label: `Autofill ${counts.form_fields} form fields`, count: counts.form_fields });
+  if (counts.traps >= 1) pills.push({ id: "disarm_traps", label: `Disarm ${counts.traps} page traps`, count: counts.traps });
+  if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
+  pills.push({ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 });
+
+  return { ok: true, tabId: tab.id, url: info.url, page_type: pageType, tldr_lines: tldr.slice(0, 3), counts, pills };
+}
+
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener((command) => {
+    if (command === "toggle-explain") {
+      toggleExplainMode({}).catch(() => { });
+    }
+  });
 }
 
 log("info", "Service worker ready");

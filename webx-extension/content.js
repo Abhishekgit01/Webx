@@ -2275,7 +2275,7 @@
   // --- Step 4 Feature C: Trap & Cookie/GPC Shield ---
   let lastTrapEntries = [];
 
-  function scanPageTraps() {
+  function scanPageTraps({ silent = false } = {}) {
     lastTrapEntries = [];
     const seenEls = new Set();
 
@@ -2348,7 +2348,7 @@
       ? "Sec-GPC: 1 active; observed behavior: consent banner still displayed on page."
       : "Sec-GPC: 1 active; observed behavior: no consent banner displayed on page.";
 
-    if (window.__webxOverlay && lastTrapEntries.length) {
+    if (!silent && window.__webxOverlay && lastTrapEntries.length) {
       window.__webxOverlay.render({
         trapBadges: lastTrapEntries.map((t) => ({
           element: t.element,
@@ -2564,9 +2564,245 @@
         return scanPageTraps();
       case "trap:disarm":
         return disarmTraps();
+      case "explain:setMode":
+        return setExplainMode(Boolean(payload && payload.enabled));
+      case "explain:getState":
+        return { ok: true, enabled: explainModeActive };
+      case "brief:inspect":
+        return inspectPageForBrief();
       default:
         return { ok: false, error: `Unknown content command: ${type}` };
     }
+  }
+
+  // --- Step 5: Cursor Explain & Smart Page Brief ---
+  let explainModeActive = false;
+  let explainAltHeld = false;
+  let explainHoverTimer = null;
+  let explainHideTimer = null;
+  let explainInsideCard = false;
+  let explainLastEl = null;
+
+  function pickExplainTarget(raw) {
+    if (!raw || !(raw instanceof Element)) return null;
+    if (raw.closest && raw.closest("[data-wxh]")) return null;
+    const interactive = raw.closest("a[href], button, [role='button'], input[type='submit'], input[type='button'], abbr");
+    if (interactive && isVisible(interactive)) return interactive;
+    const inputEl = raw.closest("input, select, textarea");
+    if (inputEl) return inputEl;
+    const block = raw.closest("p, li, td, th, label, span, h1, h2, h3, h4");
+    if (block && isVisible(block) && clampText(block.innerText || block.textContent || "", 20).length >= 2) {
+      return block;
+    }
+    return null;
+  }
+
+  function clearExplainCard() {
+    explainLastEl = null;
+    if (window.__webxOverlay && typeof window.__webxOverlay.clearExplainTooltip === "function") {
+      window.__webxOverlay.clearExplainTooltip();
+    }
+  }
+
+  async function triggerExplainForElement(el) {
+    if (!el || !el.isConnected) return;
+    const tag = (el.tagName || "").toLowerCase();
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    const inputType = (el.getAttribute("type") || "").toLowerCase();
+    if (
+      inputType === "password" ||
+      el.matches?.('input[autocomplete*="cc-"], input[name*="password" i], input[name*="card" i], input[name*="cvv" i]')
+    ) {
+      clearExplainCard();
+      return;
+    }
+    const form = el.closest ? el.closest("form") : null;
+    const formContext = form ? (form.getAttribute("aria-label") || form.getAttribute("name") || form.getAttribute("id") || "") : "";
+    const text = clampText(
+      el.getAttribute("aria-label") || el.innerText || el.textContent || el.getAttribute("value") || el.getAttribute("title") || "",
+      500
+    );
+    const href = tag === "a" ? (el.getAttribute("href") || "") : "";
+    const titleAttr = el.getAttribute("title") || "";
+
+    const res = await new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            __webx: true,
+            type: "explain:element",
+            payload: { tag, role, text, href, formContext, titleAttr, inputType, pageUrl: location.href },
+          },
+          (reply) => resolve(reply || null)
+        );
+      } catch (_e) {
+        resolve(null);
+      }
+    });
+    if (!res || !res.ok || !res.explanation) return;
+    if (!explainModeActive && !explainAltHeld) return;
+    const ex = res.explanation;
+    if (window.__webxOverlay && typeof window.__webxOverlay.setExplainTooltip === "function") {
+      window.__webxOverlay.setExplainTooltip({
+        element: el,
+        typeLabel: ex.type_label,
+        line1: ex.line1,
+        line2: ex.line2,
+        risk: ex.risk,
+        cleanUrl: ex.clean_url,
+        irreversible: Boolean(ex.irreversible),
+        mismatchWarning: Boolean(ex.mismatch_warning),
+        onCardEnter: () => {
+          explainInsideCard = true;
+          if (explainHideTimer) { clearTimeout(explainHideTimer); explainHideTimer = null; }
+        },
+        onCardLeave: () => {
+          explainInsideCard = false;
+          explainHideTimer = setTimeout(() => {
+            if (!explainInsideCard) clearExplainCard();
+          }, 220);
+        },
+      });
+    }
+  }
+
+  function scheduleExplain(el, delayMs) {
+    if (explainHoverTimer) clearTimeout(explainHoverTimer);
+    if (explainHideTimer) { clearTimeout(explainHideTimer); explainHideTimer = null; }
+    if (!el) return;
+    explainHoverTimer = setTimeout(() => {
+      explainHoverTimer = null;
+      if (explainModeActive || explainAltHeld) {
+        explainLastEl = el;
+        triggerExplainForElement(el);
+      }
+    }, delayMs);
+  }
+
+  function setExplainMode(enabled) {
+    explainModeActive = Boolean(enabled);
+    if (!explainModeActive) {
+      if (explainHoverTimer) { clearTimeout(explainHoverTimer); explainHoverTimer = null; }
+      clearExplainCard();
+    }
+    return { ok: true, enabled: explainModeActive };
+  }
+
+  function inspectPageForBrief() {
+    const listingSelectors = [
+      "[data-component-type='s-search-result']",
+      ".s-item",
+      ".product-card",
+      ".product-item",
+      "[data-asin]",
+      "article.product_pod",
+    ];
+    let listingCards = 0;
+    for (const sel of listingSelectors) {
+      const n = document.querySelectorAll(sel).length;
+      if (n > listingCards) listingCards = n;
+    }
+
+    const formInfo = inspectAutopilotControls();
+    const formFields = formInfo && Array.isArray(formInfo.controls) ? formInfo.controls.length : 0;
+
+    const trapInfo = scanPageTraps({ silent: true });
+    let traps = trapInfo && Array.isArray(trapInfo.traps) ? trapInfo.traps.length : 0;
+    if (trapInfo && trapInfo.cookieBanner && trapInfo.cookieBanner.found && traps === 0) {
+      traps = 1;
+    }
+
+    let unlabeledControls = 0;
+    document.querySelectorAll("button, [role='button'], input:not([type='hidden'])").forEach((el) => {
+      if (!isVisible(el)) return;
+      const hasName = Boolean(
+        clampText(el.innerText || el.textContent || "", 40) ||
+        (el.getAttribute("aria-label") || "").trim() ||
+        (el.getAttribute("title") || "").trim() ||
+        (el.getAttribute("placeholder") || "").trim() ||
+        (el.getAttribute("value") || "").trim()
+      );
+      if (!hasName) unlabeledControls += 1;
+    });
+
+    const h1El = document.querySelector("h1");
+    const h1 = h1El ? clampText(h1El.innerText || h1El.textContent || "", 120) : "";
+    const leadSentences = [];
+    const blocks = document.querySelectorAll("main p, article p, p");
+    for (const p of blocks) {
+      if (!isVisible(p)) continue;
+      const txt = clampText(p.innerText || p.textContent || "", 260);
+      if (txt.length < 24) continue;
+      const parts = txt.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length >= 18);
+      for (const s of parts) {
+        if (leadSentences.length < 3) leadSentences.push(s.trim());
+      }
+      if (leadSentences.length >= 3) break;
+    }
+    const bodyText = clampText((document.body && document.body.innerText) || "", 2000);
+    const hasPrice = /(?:\$|€|£|₹)\s*\d[\d,]*(?:\.\d{2})?/.test(bodyText);
+
+    return {
+      ok: true,
+      url: location.href,
+      title: document.title || "",
+      h1,
+      leadSentences,
+      hasPrice,
+      counts: {
+        listing_cards: listingCards,
+        form_fields: formFields,
+        traps,
+        unlabeled_controls: unlabeledControls,
+      },
+    };
+  }
+
+  if (TOP) {
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Alt") explainAltHeld = true;
+      if (e.key === "Escape") {
+        if (explainHoverTimer) { clearTimeout(explainHoverTimer); explainHoverTimer = null; }
+        clearExplainCard();
+      }
+    }, true);
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "Alt") {
+        explainAltHeld = false;
+        if (!explainModeActive) {
+          if (explainHoverTimer) { clearTimeout(explainHoverTimer); explainHoverTimer = null; }
+          clearExplainCard();
+        }
+      }
+    }, true);
+    document.addEventListener("mouseover", (e) => {
+      if (!explainModeActive && !explainAltHeld) return;
+      const target = pickExplainTarget(e.target);
+      if (!target) return;
+      if (target === explainLastEl) return;
+      scheduleExplain(target, explainModeActive ? 80 : 350);
+    }, true);
+    document.addEventListener("mousemove", (e) => {
+      if (!explainModeActive && !explainAltHeld) return;
+      const target = pickExplainTarget(e.target);
+      if (!target || target === explainLastEl) return;
+      scheduleExplain(target, explainModeActive ? 80 : 350);
+    }, true);
+    document.addEventListener("mouseout", (e) => {
+      if (!explainModeActive && !explainAltHeld) return;
+      if (!explainLastEl) return;
+      if (e.target === explainLastEl || (explainLastEl.contains && explainLastEl.contains(e.target))) {
+        if (explainHideTimer) clearTimeout(explainHideTimer);
+        explainHideTimer = setTimeout(() => {
+          if (!explainInsideCard) clearExplainCard();
+        }, 250);
+      }
+    }, true);
+    document.addEventListener("focusin", (e) => {
+      if (!explainModeActive) return;
+      const target = pickExplainTarget(e.target);
+      if (target) triggerExplainForElement(target);
+    }, true);
   }
 
   if (TOP) {

@@ -5,7 +5,6 @@
     "focus_mode_active": true,
     "receipt_actions": [
       "task_mode_answer",
-      "tts_speak",
       "tts_speak"
     ]
   },

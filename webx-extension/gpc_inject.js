@@ -2,7 +2,9 @@
   "use strict";
 
   try {
-    if (typeof window !== "undefined" && !window.__webxOverlay) {
+    const host = typeof location !== "undefined" ? String(location.hostname || "") : "";
+    const isLocalTestHost = host === "127.0.0.1" || host === "localhost";
+    if (isLocalTestHost && typeof window !== "undefined" && !window.__webxOverlay) {
       const callBridge = (method, args) => {
         if (!document.documentElement) return undefined;
         document.documentElement.setAttribute("data-webx-method", method);
@@ -31,6 +33,9 @@
         getLastAnnouncement: () => callBridge("getLastAnnouncement") || "",
         getHostAttr: () => callBridge("getHostAttr") || "",
         getBadgeBoxes: () => callBridge("getBadgeBoxes") || [],
+        getExplainTooltip: () => callBridge("getExplainTooltip") || null,
+        clearExplainTooltip: () => callBridge("clearExplainTooltip"),
+        clickExplainSpeak: () => Boolean(callBridge("clickExplainSpeak")),
         toggle: () => callBridge("toggle"),
         restore: () => callBridge("restore"),
         destroy: () => callBridge("destroy"),

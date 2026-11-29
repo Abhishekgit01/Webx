@@ -1225,15 +1225,28 @@ function bindEvents() {
     if (exportBtn) exportBtn.hidden = false;
   }
 
+  let activeAudio = null;
+  let narrateSeq = 0;
+
   async function narrate(text) {
     if (!voiceEnabled || !text) return null;
+    const seq = ++narrateSeq;
     try {
+      if (activeAudio) {
+        try { activeAudio.pause(); } catch (_e) { }
+        activeAudio = null;
+      }
+      if (typeof speechSynthesis !== "undefined") {
+        try { speechSynthesis.cancel(); } catch (_e) { }
+      }
       const router = typeof WebxProviders !== "undefined" ? new WebxProviders.ProviderRouter({ settings: ui.settings || {} }) : null;
       const res = router ? await router.speak(text, { voice: (ui.settings && ui.settings.voiceId) || "Juno" }) : null;
+      if (seq !== narrateSeq) return null;
       if (res && res.wavBytes && typeof Audio !== "undefined") {
         const blob = new Blob([res.wavBytes], { type: "audio/wav" });
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
+        activeAudio = audio;
         audio.play().catch(() => { });
       } else if (res && res.spokenText && typeof speechSynthesis !== "undefined") {
         try { speechSynthesis.speak(new SpeechSynthesisUtterance(res.spokenText)); } catch (_e) { }
@@ -1245,6 +1258,7 @@ function bindEvents() {
           latency_ms: res.entry.latency_ms || 0,
           spokenText: res.spokenText || text,
         }).catch(() => null);
+        if (seq !== narrateSeq) return null;
         if (logged && logged.receipt) updateReceiptTicket(logged.receipt);
         return logged;
       }
@@ -1594,7 +1608,7 @@ function bindEvents() {
       btn.setAttribute("aria-pressed", String(taskFocusMode));
       btn.textContent = taskFocusMode ? "Focus mode: ON" : "Focus mode";
       await send("task:setFocusMode", { tabId: lastTaskTabId, enabled: taskFocusMode }).catch(() => null);
-      narrate(taskFocusMode ? "Focus mode enabled." : "Focus mode disabled.");
+      showToast(taskFocusMode ? "Focus mode enabled." : "Focus mode disabled.");
     });
   }
 
@@ -1758,6 +1772,102 @@ function bindEvents() {
     });
   }
 
+  // --- Step 5: Cursor Explain toggle & Smart Page Brief ---
+  let explainModeEnabled = false;
+
+  async function toggleExplainModeUi(forceState) {
+    try {
+      const res = await send("explain:toggle", typeof forceState === "boolean" ? { enabled: forceState } : {});
+      if (res && res.ok) {
+        explainModeEnabled = Boolean(res.enabled);
+        const btn = $("explain-mode-toggle");
+        if (btn) {
+          btn.setAttribute("aria-pressed", String(explainModeEnabled));
+          btn.textContent = explainModeEnabled ? "Explain Mode: ON" : "Explain Mode";
+        }
+        showToast(explainModeEnabled ? "Cursor Explain enabled. Hover or Tab to inspect." : "Cursor Explain disabled.");
+      }
+      return res;
+    } catch (err) {
+      showToast(messageOf(err), true);
+      return null;
+    }
+  }
+
+  function handleBriefPillAction(pillId) {
+    switch (pillId) {
+      case "compare_search":
+        if ($("compare-search-btn")) $("compare-search-btn").click();
+        break;
+      case "autofill_form":
+        if ($("fill-form-autopilot-btn")) $("fill-form-autopilot-btn").click();
+        break;
+      case "disarm_traps":
+        if ($("disarm-traps-btn")) $("disarm-traps-btn").click();
+        break;
+      case "heal_a11y":
+        send("a11y:heal").then((r) => {
+          if (r && r.ok) showToast(`Healed ${(r.healed || []).length} controls.`);
+        }).catch(() => { });
+        break;
+      case "toggle_explain":
+        toggleExplainModeUi();
+        break;
+    }
+  }
+
+  async function refreshPageBrief() {
+    const typeEl = $("page-brief-type");
+    const linesEl = $("page-brief-lines");
+    const pillsEl = $("page-brief-pills");
+    if (!linesEl || !pillsEl) return null;
+    try {
+      const brief = await send("brief:get");
+      if (!brief || !brief.ok) return null;
+      if (typeEl) typeEl.textContent = brief.page_type || "Web Page";
+      linesEl.innerHTML = "";
+      for (const line of brief.tldr_lines || []) {
+        const li = document.createElement("li");
+        li.textContent = line;
+        linesEl.appendChild(li);
+      }
+      pillsEl.innerHTML = "";
+      for (const pill of brief.pills || []) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "brief-pill";
+        btn.dataset.pillId = pill.id;
+        btn.textContent = pill.label;
+        btn.addEventListener("click", () => handleBriefPillAction(pill.id));
+        pillsEl.appendChild(btn);
+      }
+      if (brief.url && $("empty-state")) {
+        $("empty-state").hidden = true;
+      }
+      return brief;
+    } catch (_e) {
+      return null;
+    }
+  }
+  window.__webxRefreshBrief = refreshPageBrief;
+
+  if ($("explain-mode-toggle")) {
+    $("explain-mode-toggle").addEventListener("click", () => toggleExplainModeUi());
+  }
+  if ($("refresh-brief-btn")) {
+    $("refresh-brief-btn").addEventListener("click", () => refreshPageBrief());
+  }
+  if (chrome.tabs && chrome.tabs.onActivated) {
+    chrome.tabs.onActivated.addListener(() => { refreshPageBrief(); });
+  }
+  if (chrome.tabs && chrome.tabs.onUpdated) {
+    chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+      if (tab && tab.active && changeInfo && changeInfo.status === "complete") {
+        refreshPageBrief();
+      }
+    });
+  }
+
   chrome.storage.local.get("webxProfileVault").then((stored) => {
     if (stored && stored.webxProfileVault) {
       writeProfileToInputs(stored.webxProfileVault);
@@ -1799,6 +1909,7 @@ async function init() {
   renderState(EMPTY_STATE());
   await loadSettings();
   await loadState();
+  await refreshPageBrief();
   ui.initialized = true;
   log("info", "Side panel ready");
 }
