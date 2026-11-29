@@ -461,7 +461,7 @@
       rootEl.appendChild(box);
     }
 
-    // 1b. Form Autopilot filled input highlights
+    // 1b. Form Autopilot filled input highlights (and amber badge for drafted textareas)
     for (const target of currentData.filledHighlights || []) {
       const el = target && target.element;
       if (!el || !el.isConnected) continue;
@@ -474,6 +474,42 @@
       box.style.width = `${rect.width + 6}px`;
       box.style.height = `${rect.height + 6}px`;
       rootEl.appendChild(box);
+      if (target.drafted) {
+        const wrap = document.createElement("div");
+        wrap.className = "card-badge-wrap draft-badge-wrap";
+        wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 240, rect.left))}px`;
+        wrap.style.top = `${Math.max(4, rect.top - 38)}px`;
+        const pill = document.createElement("span");
+        pill.className = "pill pill-warn";
+        pill.textContent = target.label || "Drafted from Vault — review";
+        wrap.appendChild(pill);
+        rootEl.appendChild(wrap);
+      }
+    }
+
+    // 1b-2. Self-Healed Skill element highlights
+    for (const target of currentData.healedHighlights || []) {
+      const el = target && target.element;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      const box = document.createElement("div");
+      box.className = "filled-box";
+      box.style.left = `${Math.max(0, rect.left - 4)}px`;
+      box.style.top = `${Math.max(0, rect.top - 4)}px`;
+      box.style.width = `${rect.width + 8}px`;
+      box.style.height = `${rect.height + 8}px`;
+      rootEl.appendChild(box);
+
+      const wrap = document.createElement("div");
+      wrap.className = "card-badge-wrap healed-badge-wrap";
+      wrap.style.left = `${Math.max(4, Math.min(window.innerWidth - 260, rect.left))}px`;
+      wrap.style.top = `${Math.max(4, rect.top - 38)}px`;
+      const pill = document.createElement("span");
+      pill.className = "pill pill-best";
+      pill.textContent = target.label || "✓ Healed via semantic fingerprint";
+      wrap.appendChild(pill);
+      rootEl.appendChild(wrap);
     }
 
     // 1c. Task Mode evidence highlights
@@ -823,7 +859,7 @@
   }
 
   function render(data) {
-    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.evidenceHighlights || data.explainTooltip));
+    const isSuperpower = Boolean(data && (data.trapBadges || data.filledHighlights || data.healedHighlights || data.evidenceHighlights || data.explainTooltip));
     if (isSensitiveField(document.activeElement) || (!isSuperpower && /login|signin|checkout|payment/i.test(location.href))) {
       return;
     }
@@ -960,6 +996,14 @@
       btn.click();
       return true;
     },
+    getDraftBadges: () =>
+      rootEl
+        ? Array.from(rootEl.querySelectorAll(".draft-badge-wrap")).map((el) => el.textContent || "")
+        : [],
+    getHealedBadges: () =>
+      rootEl
+        ? Array.from(rootEl.querySelectorAll(".healed-badge-wrap")).map((el) => el.textContent || "")
+        : [],
   };
 
   const isLocalTestHost = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost");

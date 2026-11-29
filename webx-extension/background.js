@@ -1,7 +1,7 @@
 /* Webx service worker: orchestration, cross-tab state, and run memory. */
 "use strict";
 
-importScripts("providers.js", "policy.js", "receipt.js");
+importScripts("providers.js", "policy.js", "receipt.js", "vault.js", "skills_recorder.js");
 
 const SETTINGS_KEY = "webxSettings";
 const STATE_KEY = "webxState";
@@ -1737,7 +1737,7 @@ async function handleMessage(message, sender) {
   const isExtensionSidePanel = Boolean(sender && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("sidepanel/")));
   const fromContentScript = Boolean(sender.tab) && !isExtensionSidePanel;
 
-  const ALLOWED_CONTENT_TYPES = new Set(["content:event", "explain:element", "explain:speak"]);
+  const ALLOWED_CONTENT_TYPES = new Set(["content:event", "explain:element", "explain:speak", "skill:recordEvent"]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
   }
@@ -1830,6 +1830,26 @@ async function handleMessage(message, sender) {
       return getSmartPageBrief(payload || {});
     case "bridge:health":
       return checkBridgeHealth();
+    case "skill:startRecord":
+      return startSkillRecording(payload || {});
+    case "skill:recordEvent":
+      return handleRecordedSkillEvent(payload || {});
+    case "skill:stopRecord":
+      return stopSkillRecording(payload || {});
+    case "skill:getDraft":
+      return { ok: true, recording: skillRecordState.recording, steps: skillRecordState.steps };
+    case "skill:deleteDraftStep":
+      return deleteDraftSkillStep(payload || {});
+    case "skill:save":
+      return saveRecordedSkill(payload || {});
+    case "skill:list":
+      return listSavedSkills();
+    case "skill:delete":
+      return deleteSavedSkill(payload || {});
+    case "skill:replay":
+      return replaySavedSkill(payload || {});
+    case "skill:resumeReplay":
+      return resumeSkillReplay(payload || {});
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -2129,6 +2149,9 @@ async function runLoopPlan(payload = {}) {
 }
 
 async function resumeLoopPlan(payload = {}) {
+  if (typeof skillReplayState !== "undefined" && skillReplayState && skillReplayState.pending) {
+    return resumeSkillReplay(payload);
+  }
   if (!loopState.plan || !loopState.pendingApproval) {
     return { ok: false, error: "No paused step waiting for approval." };
   }
@@ -2989,14 +3012,34 @@ async function inspectFormAutopilot(payload = {}) {
       continue;
     }
     const m = matchControlToProfile(ctrl, profile);
-    if (m) mappings.push(m);
+    if (m) {
+      mappings.push(m);
+    } else if (ctrl.tag === "textarea" && typeof WebxVault !== "undefined") {
+      const prompt = ctrl.labelText || ctrl.ariaLabel || ctrl.placeholder || ctrl.name || "Open-ended response";
+      const draft = WebxVault.draftCustomResponse(prompt, profile);
+      if (draft) {
+        mappings.push({
+          ref: ctrl.ref,
+          profileField: "custom_draft",
+          label: prompt,
+          value: draft,
+          drafted: true,
+        });
+      }
+    }
   }
+
+  const allowedFields = Array.isArray(payload.allowedFields) ? new Set(payload.allowedFields) : null;
+  const filteredMappings = allowedFields
+    ? mappings.filter((m) => allowedFields.has(m.profileField))
+    : mappings;
 
   return {
     ok: true,
     tabId: tab.id,
     url: inspected.url || tab.url,
-    mappings,
+    mappings: filteredMappings,
+    allMappings: mappings,
     skippedSensitive,
     submitButton: inspected.submitButton || null,
   };
@@ -3090,6 +3133,20 @@ async function runFormAutopilot(payload = {}) {
       skipped_sensitive: allSkipped,
     },
   });
+  await rb.addEvent({
+    action: "vault_fill",
+    targetRole: "form",
+    targetName: targetOrigin,
+    verification: results.every((r) => r.verified) ? "verified" : "partial",
+    policyDecision: "allow",
+    details: {
+      target_origin: targetOrigin,
+      persona: payload.persona || "Default",
+      filled_fields: results.map((r) => r.profileField),
+      drafted_fields: results.filter((r) => mappings.some((m) => m.ref === r.ref && m.drafted)).map((r) => r.label),
+      skipped_sensitive: allSkipped,
+    },
+  });
   loopState.receiptBuilder = rb;
 
   let execRes = { ok: true, status: "completed", plan: loopState.plan };
@@ -3101,6 +3158,8 @@ async function runFormAutopilot(payload = {}) {
 
   return {
     ...execRes,
+    targetOrigin,
+    fieldsShared: results.map((r) => r.profileField),
     fillResults: results,
     skippedSensitive: allSkipped,
     mappings,
@@ -3759,6 +3818,291 @@ if (chrome.commands && chrome.commands.onCommand) {
       toggleExplainMode({}).catch(() => { });
     }
   });
+}
+
+// --- Step 6: Teach-It-Once Self-Healing Skills ---
+const SKILLS_STORAGE_KEY = "webxSavedSkills";
+const skillRecordState = {
+  recording: false,
+  tabId: null,
+  personaFields: {},
+  steps: [],
+};
+const skillReplayState = {
+  pending: false,
+  skill: null,
+  cursor: 0,
+  tabId: null,
+  profile: {},
+  allowedFields: null,
+  healedCount: 0,
+  stepResults: [],
+  receiptBuilder: null,
+};
+
+async function startSkillRecording(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab to record." };
+  await ensureContentScript(tab.id);
+  skillRecordState.recording = true;
+  skillRecordState.tabId = tab.id;
+  skillRecordState.personaFields = payload.profile || {};
+  skillRecordState.steps = [];
+  await sendToTab(tab.id, "skill:startRecord", null, 3000);
+  return { ok: true, recording: true, tabId: tab.id };
+}
+
+async function handleRecordedSkillEvent(payload = {}) {
+  if (!skillRecordState.recording) return { ok: false };
+  const fp = payload.fingerprint || {};
+  const action = String(payload.action || "click");
+  const isSensitive = Boolean(payload.isSensitive);
+  const rawValue = isSensitive ? "" : String(payload.value || "");
+  const param = typeof WebxSkills !== "undefined"
+    ? WebxSkills.parameterizeValue(rawValue, skillRecordState.personaFields, isSensitive)
+    : { value: isSensitive ? null : rawValue, skippedSensitive: isSensitive };
+
+  const label = fp.name || fp.text || (fp.attrs && fp.attrs.id) || fp.tag || "element";
+  const step = {
+    action,
+    fingerprint: fp,
+    value: param.value,
+    skippedSensitive: param.skippedSensitive,
+    label: String(label).slice(0, 80),
+  };
+
+  // Coalesce consecutive input events on the same field
+  const prev = skillRecordState.steps[skillRecordState.steps.length - 1];
+  if (
+    prev &&
+    action === "input" &&
+    prev.action === "input" &&
+    prev.fingerprint &&
+    prev.fingerprint.domPath === fp.domPath &&
+    prev.fingerprint.name === fp.name
+  ) {
+    skillRecordState.steps[skillRecordState.steps.length - 1] = step;
+  } else {
+    skillRecordState.steps.push(step);
+  }
+  return { ok: true, steps: skillRecordState.steps };
+}
+
+async function stopSkillRecording(payload = {}) {
+  skillRecordState.recording = false;
+  if (skillRecordState.tabId) {
+    await sendToTab(skillRecordState.tabId, "skill:stopRecord", null, 3000).catch(() => { });
+  }
+  return { ok: true, recording: false, steps: skillRecordState.steps };
+}
+
+async function deleteDraftSkillStep(payload = {}) {
+  const idx = Number(payload.index);
+  if (Number.isInteger(idx) && idx >= 0 && idx < skillRecordState.steps.length) {
+    skillRecordState.steps.splice(idx, 1);
+  }
+  return { ok: true, steps: skillRecordState.steps };
+}
+
+async function listSavedSkills() {
+  const stored = await chrome.storage.local.get(SKILLS_STORAGE_KEY);
+  const skills = Array.isArray(stored && stored[SKILLS_STORAGE_KEY]) ? stored[SKILLS_STORAGE_KEY] : [];
+  return { ok: true, skills };
+}
+
+async function saveRecordedSkill(payload = {}) {
+  const name = String(payload.name || "Untitled Skill").trim() || "Untitled Skill";
+  const steps = Array.isArray(payload.steps) ? payload.steps : skillRecordState.steps;
+  if (!steps.length) return { ok: false, error: "Record at least one step before saving." };
+  await stopSkillRecording({});
+  const { skills } = await listSavedSkills();
+  const skill = {
+    id: `skill_${Date.now()}`,
+    name,
+    createdAt: new Date().toISOString(),
+    steps,
+  };
+  const updated = [skill, ...skills.filter((s) => s.name !== name)].slice(0, 30);
+  await chrome.storage.local.set({ [SKILLS_STORAGE_KEY]: updated });
+  skillRecordState.steps = [];
+  return { ok: true, skill, skills: updated };
+}
+
+async function deleteSavedSkill(payload = {}) {
+  const { skills } = await listSavedSkills();
+  const updated = skills.filter((s) => s.id !== payload.id);
+  await chrome.storage.local.set({ [SKILLS_STORAGE_KEY]: updated });
+  return { ok: true, skills: updated };
+}
+
+async function replaySavedSkill(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab for skill replay." };
+  await ensureContentScript(tab.id);
+
+  let skill = payload.skill;
+  if (!skill && payload.skillId) {
+    const { skills } = await listSavedSkills();
+    skill = skills.find((s) => s.id === payload.skillId || s.name === payload.skillId);
+  }
+  if (!skill || !Array.isArray(skill.steps) || !skill.steps.length) {
+    return { ok: false, error: "Saved skill not found or empty." };
+  }
+
+  const rb = new WebxReceipt.ReceiptBuilder(`Replay skill: ${skill.name}`);
+  skillReplayState.pending = false;
+  skillReplayState.skill = skill;
+  skillReplayState.cursor = 0;
+  skillReplayState.tabId = tab.id;
+  skillReplayState.profile = payload.profile || {};
+  skillReplayState.allowedFields = Array.isArray(payload.allowedFields) ? payload.allowedFields : null;
+  skillReplayState.healedCount = 0;
+  skillReplayState.stepResults = [];
+  skillReplayState.receiptBuilder = rb;
+
+  return continueSkillReplay();
+}
+
+async function continueSkillReplay() {
+  const st = skillReplayState;
+  const tab = await getTab(st.tabId);
+  const targetOrigin = WebxPolicy.originOf((tab && tab.url) || "");
+
+  while (st.cursor < st.skill.steps.length) {
+    const step = st.skill.steps[st.cursor];
+    if (step.skippedSensitive) {
+      st.cursor += 1;
+      continue;
+    }
+
+    // Policy Gate hard-stop before irreversible actions
+    if (typeof WebxSkills !== "undefined" && WebxSkills.isIrreversibleStep(step)) {
+      st.pending = true;
+      const pendingApproval = {
+        action: "click",
+        url: targetOrigin,
+        fields: [step.label || "Submit"],
+        reason: `Needs your approval (!): irreversible skill step '${step.label || "Submit"}' on ${targetOrigin}.`,
+      };
+      loopState.pendingApproval = pendingApproval;
+      const receipt = await st.receiptBuilder.finalize();
+      loopState.receiptBuilder = st.receiptBuilder;
+      loopState.lastReceipt = receipt;
+      return {
+        ok: true,
+        status: "needs_approval",
+        paused: true,
+        pendingApproval,
+        healedCount: st.healedCount,
+        stepResults: st.stepResults,
+        receipt,
+      };
+    }
+
+    const resolved = typeof WebxSkills !== "undefined"
+      ? WebxSkills.resolveStepValue(step, st.profile, st.allowedFields)
+      : { value: step.value, vaultField: null };
+
+    if (resolved.vaultField && resolved.value === null) {
+      // Blocked by Field Firewall
+      st.stepResults.push({ label: step.label, skippedByFirewall: true });
+      st.cursor += 1;
+      continue;
+    }
+
+    const execRes = await sendToTab(st.tabId, "skill:execStep", { step, resolvedValue: resolved.value }, 5000);
+    if (!execRes || !execRes.ok) {
+      const errMsg = (execRes && execRes.error) || `Step ${st.cursor + 1} failed to relocate target.`;
+      const receipt = await st.receiptBuilder.finalize();
+      loopState.lastReceipt = receipt;
+      return { ok: false, error: errMsg, healedCount: st.healedCount, stepResults: st.stepResults, receipt };
+    }
+
+    if (execRes.healed) {
+      st.healedCount += 1;
+      await st.receiptBuilder.addEvent({
+        action: "skill_step_healed",
+        targetRole: (step.fingerprint && step.fingerprint.role) || "element",
+        targetName: step.label,
+        verification: "verified",
+        policyDecision: "allow",
+        details: {
+          original_selector: execRes.originalSelector || "",
+          healed_match_score: execRes.healedScore || 0,
+        },
+      });
+    } else {
+      await st.receiptBuilder.addEvent({
+        action: `skill_${step.action || "step"}`,
+        targetRole: (step.fingerprint && step.fingerprint.role) || "element",
+        targetName: step.label,
+        verification: execRes.verified ? "verified" : "partial",
+        policyDecision: "allow",
+        details: { observedValue: execRes.observedValue || "" },
+      });
+    }
+
+    st.stepResults.push({ label: step.label, healed: execRes.healed, verified: execRes.verified });
+    st.cursor += 1;
+  }
+
+  st.pending = false;
+  loopState.pendingApproval = null;
+  const receipt = await st.receiptBuilder.finalize();
+  loopState.receiptBuilder = st.receiptBuilder;
+  loopState.lastReceipt = receipt;
+  return {
+    ok: true,
+    status: "completed",
+    paused: false,
+    healedCount: st.healedCount,
+    stepResults: st.stepResults,
+    receipt,
+  };
+}
+
+async function resumeSkillReplay(payload = {}) {
+  const st = skillReplayState;
+  if (!st.pending || !st.skill) return { ok: false, error: "No paused skill step waiting for approval." };
+  st.pending = false;
+  loopState.pendingApproval = null;
+  const step = st.skill.steps[st.cursor];
+
+  if (!payload.approved) {
+    await st.receiptBuilder.addEvent({
+      action: "skill_step_denied",
+      targetRole: "button",
+      targetName: step.label,
+      verification: "skipped",
+      policyDecision: "deny",
+    });
+    const receipt = await st.receiptBuilder.finalize();
+    loopState.lastReceipt = receipt;
+    return { ok: true, status: "cancelled", healedCount: st.healedCount, stepResults: st.stepResults, receipt };
+  }
+
+  const execRes = await sendToTab(st.tabId, "skill:execStep", { step, resolvedValue: "" }, 5000);
+  if (execRes && execRes.healed) {
+    st.healedCount += 1;
+    await st.receiptBuilder.addEvent({
+      action: "skill_step_healed",
+      targetRole: "button",
+      targetName: step.label,
+      verification: "verified",
+      policyDecision: "allow",
+      details: { original_selector: execRes.originalSelector || "", healed_match_score: execRes.healedScore || 0 },
+    });
+  } else {
+    await st.receiptBuilder.addEvent({
+      action: "skill_click_approved",
+      targetRole: "button",
+      targetName: step.label,
+      verification: execRes && execRes.ok ? "verified" : "failed",
+      policyDecision: "allow",
+    });
+  }
+  st.cursor += 1;
+  return continueSkillReplay();
 }
 
 log("info", "Service worker ready");

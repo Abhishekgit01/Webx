@@ -1672,11 +1672,12 @@
     }
     const prev = el.previousElementSibling ? clampText(el.previousElementSibling.innerText || "", 60) : "";
     const next = el.nextElementSibling ? clampText(el.nextElementSibling.innerText || "", 60) : "";
+    const sensitive = isSensitiveControl(el);
     return {
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute("role") || el.tagName.toLowerCase(),
       name: clampText(el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || "", 100),
-      text: clampText(el.innerText || el.value || "", 100),
+      text: sensitive ? "" : clampText(el.innerText || el.value || "", 100),
       attrs,
       domPath: pathParts.join(">"),
       neighbors: [prev, next].filter(Boolean),
@@ -2278,13 +2279,17 @@
         observed,
         verified: observed === valStr || (el.tagName.toLowerCase() === "select" && observed.length > 0),
       });
-      filledEls.push(el);
+      filledEls.push({ element: el, drafted: Boolean(a.drafted) });
     }
 
     const verifiedCount = results.filter((r) => r.verified).length;
     if (window.__webxOverlay && filledEls.length) {
       window.__webxOverlay.render({
-        filledHighlights: filledEls.map((e) => ({ element: e })),
+        filledHighlights: filledEls.map((item) => ({
+          element: item.element,
+          drafted: item.drafted,
+          label: item.drafted ? "Drafted from Vault — review" : undefined,
+        })),
         reason: `Form Autopilot verified ${verifiedCount} field(s)`,
       });
     }
@@ -2589,6 +2594,14 @@
         return { ok: true, enabled: explainModeActive };
       case "brief:inspect":
         return inspectPageForBrief();
+      case "skill:startRecord":
+        skillRecordingActive = true;
+        return { ok: true, recording: true };
+      case "skill:stopRecord":
+        skillRecordingActive = false;
+        return { ok: true, recording: false };
+      case "skill:execStep":
+        return execSkillStep(payload || {});
       case "audio:play": {
         const dataUrl = payload && payload.dataUrl;
         if (!dataUrl || typeof Audio === "undefined") return { ok: false };
@@ -2809,6 +2822,171 @@
         unlabeled_controls: unlabeledControls,
       },
     };
+  }
+
+  // --- Step 6: Teach-It-Once Skill Recording & Self-Healing Execution ---
+  let skillRecordingActive = false;
+  const skillInputTimers = new WeakMap();
+
+  function emitRecordedSkillEvent(action, el, value = "") {
+    if (!skillRecordingActive || !el || !(el instanceof Element)) return;
+    if (el.closest && el.closest("[data-wxh]")) return;
+    const fp = fingerprintElement(el);
+    if (!fp) return;
+    const sensitive = isSensitiveControl(el);
+    try {
+      chrome.runtime.sendMessage({
+        __webx: true,
+        type: "skill:recordEvent",
+        payload: {
+          action,
+          fingerprint: fp,
+          value: sensitive ? "" : String(value == null ? "" : value),
+          isSensitive: sensitive,
+          url: location.href,
+        },
+      });
+    } catch (_e) { }
+  }
+
+  function findDirectByFingerprint(fp) {
+    if (!fp || !fp.attrs) return null;
+    if (fp.attrs.id) {
+      const byId = document.getElementById(fp.attrs.id);
+      if (byId && isVisible(byId)) {
+        const tagOk = !fp.tag || byId.tagName.toLowerCase() === fp.tag;
+        const txt = clampText(byId.innerText || byId.value || "", 100);
+        const textOk = !fp.text || txt === fp.text;
+        if (tagOk && textOk) return byId;
+      }
+      return null;
+    }
+    if (fp.attrs.name) {
+      try {
+        const byName = document.querySelector(`${fp.tag || "*"}[name="${CSS.escape(fp.attrs.name)}"]`);
+        if (byName && isVisible(byName)) return byName;
+      } catch (_e) { }
+    }
+    return null;
+  }
+
+  function execSkillStep(payload = {}) {
+    const step = payload.step || {};
+    const fp = step.fingerprint || {};
+    const resolvedValue = payload.resolvedValue;
+
+    let el = findDirectByFingerprint(fp);
+    let healed = false;
+    let healedScore = 1.0;
+
+    if (!el) {
+      // Invoke E3 semantic relocation
+      const nodes = document.querySelectorAll('button, a, input, select, textarea, [role="button"], [role="textbox"]');
+      let best = null;
+      let bestScore = 0;
+      for (const cand of nodes) {
+        if (!isVisible(cand)) continue;
+        let score = 0;
+        const role = cand.getAttribute("role") || cand.tagName.toLowerCase();
+        if (role === fp.role) score += 0.2;
+        if (cand.tagName.toLowerCase() === fp.tag) score += 0.1;
+        const name = clampText(cand.getAttribute("aria-label") || cand.getAttribute("placeholder") || cand.getAttribute("name") || "", 100).toLowerCase();
+        if (fp.name && name && (name === fp.name.toLowerCase() || name.includes(fp.name.toLowerCase()))) score += 0.3;
+        const text = clampText(cand.innerText || cand.value || "", 100).toLowerCase();
+        if (fp.text && text && (text === fp.text.toLowerCase() || text.includes(fp.text.toLowerCase()))) score += 0.25;
+        for (const [k, v] of Object.entries(fp.attrs || {})) {
+          if (v && cand.getAttribute(k) === v) { score += 0.15; break; }
+        }
+        const prev = cand.previousElementSibling ? clampText(cand.previousElementSibling.innerText || "", 60) : "";
+        if (fp.neighbors && fp.neighbors.length && prev && fp.neighbors.includes(prev)) score += 0.1;
+        if (score > bestScore) { bestScore = score; best = cand; }
+      }
+      if (best && bestScore >= 0.45) {
+        el = best;
+        healed = true;
+        healedScore = Number(bestScore.toFixed(2));
+      }
+    }
+
+    if (!el) {
+      return { ok: false, error: `Could not relocate target "${step.label || fp.name || fp.text || "element"}" safely.` };
+    }
+
+    if (healed && window.__webxOverlay) {
+      window.__webxOverlay.render({
+        healedHighlights: [{ element: el, label: "✓ Healed via semantic fingerprint" }],
+        reason: `Healed "${step.label || fp.name || fp.text}" (${healedScore})`,
+      });
+    }
+
+    const action = step.action || "click";
+    if (action === "input" || action === "change") {
+      if (isSensitiveControl(el)) {
+        return { ok: true, skippedSensitive: true, healed, healedScore };
+      }
+      const valStr = String(resolvedValue == null ? "" : resolvedValue);
+      if (el.tagName.toLowerCase() === "select") {
+        const lower = valStr.toLowerCase();
+        const opt = Array.from(el.options).find(
+          (o) => String(o.value || "").toLowerCase() === lower || String(o.text || "").toLowerCase().includes(lower)
+        );
+        if (opt) {
+          el.value = opt.value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } else {
+        setFieldValue(el, valStr);
+      }
+      const observed = String(el.value || "");
+      return {
+        ok: true,
+        verified: observed === valStr || (el.tagName.toLowerCase() === "select" && observed.length > 0),
+        observedValue: observed,
+        healed,
+        healedScore,
+        originalSelector: (fp.attrs && fp.attrs.id) ? `#${fp.attrs.id}` : (fp.domPath || fp.tag),
+      };
+    }
+
+    // Click action
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    el.click();
+    return {
+      ok: true,
+      verified: true,
+      healed,
+      healedScore,
+      originalSelector: (fp.attrs && fp.attrs.id) ? `#${fp.attrs.id}` : (fp.domPath || fp.tag),
+    };
+  }
+
+  if (TOP) {
+    document.addEventListener("click", (e) => {
+      if (!skillRecordingActive) return;
+      const target = e.target && e.target.closest ? e.target.closest("button, a, [role='button'], input[type='submit'], input[type='button']") : null;
+      if (target) emitRecordedSkillEvent("click", target, "");
+    }, true);
+
+    document.addEventListener("input", (e) => {
+      if (!skillRecordingActive) return;
+      const el = e.target;
+      if (!el || !el.matches || !el.matches("input, textarea")) return;
+      const itype = (el.getAttribute("type") || "text").toLowerCase();
+      if (["submit", "button", "reset", "checkbox", "radio", "file", "hidden"].includes(itype)) return;
+      const prevTimer = skillInputTimers.get(el);
+      if (prevTimer) clearTimeout(prevTimer);
+      skillInputTimers.set(el, setTimeout(() => {
+        emitRecordedSkillEvent("input", el, isSensitiveControl(el) ? "" : el.value);
+      }, 150));
+    }, true);
+
+    document.addEventListener("change", (e) => {
+      if (!skillRecordingActive) return;
+      const el = e.target;
+      if (!el || !el.matches || !el.matches("select, input[type='checkbox'], input[type='radio'], input, textarea")) return;
+      emitRecordedSkillEvent(el.tagName.toLowerCase() === "select" ? "change" : "input", el, isSensitiveControl(el) ? "" : el.value);
+    }, true);
   }
 
   if (TOP) {

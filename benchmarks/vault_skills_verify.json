@@ -1,0 +1,31 @@
+{
+  "zero_trust_vault": {
+    "passed": true,
+    "ciphertext_present": true,
+    "zero_plaintext_in_storage": true,
+    "phone_blocked_by_firewall": true,
+    "password_untouched": true,
+    "draft_badges": [
+      "Drafted from Vault \u2014 review"
+    ],
+    "paused_before_submit": true,
+    "ledger_recorded": true
+  },
+  "teach_it_once_skills": {
+    "passed": true,
+    "parameterized_email": true,
+    "password_omitted": true,
+    "persona_switched_email": "aarav.sharma.eng@example.com",
+    "healed_badges": [
+      "\u2713 Healed via semantic fingerprint"
+    ],
+    "paused_before_submit": true,
+    "receipt_actions": [
+      "skill_step_healed",
+      "skill_change",
+      "skill_step_healed",
+      "tts_speak"
+    ],
+    "receipt_verified": true
+  }
+}

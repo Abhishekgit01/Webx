@@ -117,13 +117,35 @@
 
       <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
         <div class="card-head">
-          <h2 id="form-autopilot-title">Form Autopilot</h2>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 id="form-autopilot-title">Form Autopilot</h2>
+            <span class="tag" id="vault-lock-badge">Unlocked</span>
+          </div>
           <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
+        </div>
+        <div class="action-row" style="margin-bottom:8px;">
+          <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase (e.g. demo1234)"
+            aria-label="Vault passphrase" />
+          <button class="btn-secondary" id="vault-unlock-btn" type="button">Lock</button>
+          <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load Demo Vault</button>
+        </div>
+        <div class="action-row" style="margin-bottom:8px;">
+          <label for="vault-persona-select" class="field-note">Persona:</label>
+          <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
+            <option value="Student / Hackathon">Student / Hackathon</option>
+            <option value="Job Seeker">Job Seeker</option>
+            <option value="Shopping">Shopping</option>
+          </select>
+          <button class="text-button" id="firewall-inspect-btn" type="button">Check Fields</button>
+        </div>
+        <div id="field-firewall-box" class="firewall-box" hidden>
+          <div class="field-note" style="margin-bottom:4px;">Per-Site Field Firewall (uncheck to block):</div>
+          <div id="firewall-fields-list" class="firewall-list"></div>
         </div>
         <details id="profile-vault-details">
           <summary
             style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-            Local Profile Vault (device-only)</summary>
+            Local Profile Vault (AES-256-GCM)</summary>
           <div class="action-row" style="margin:8px 0;">
             <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
             <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
@@ -142,11 +164,34 @@
             <label class="vault-field"><span>Website</span><input id="pv-website" type="url" /></label>
             <label class="vault-field"><span>GitHub</span><input id="pv-github" type="url" /></label>
             <label class="vault-field"><span>LinkedIn</span><input id="pv-linkedin" type="url" /></label>
+            <label class="vault-field vault-field-full"><span>Projects</span><textarea id="pv-projects"
+                rows="2"></textarea></label>
+            <label class="vault-field vault-field-full"><span>Highlights</span><textarea id="pv-highlights"
+                rows="2"></textarea></label>
             <label class="vault-field vault-field-full"><span>Bio / Notes</span><textarea id="pv-bio_notes"
                 rows="2"></textarea></label>
           </div>
         </details>
+        <details id="data-ledger-details" style="margin-top:6px;">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
+            Where My Data Went (Ledger)</summary>
+          <div id="data-ledger-list"></div>
+        </details>
         <div id="autopilot-mapping" hidden></div>
+      </section>
+
+      <section class="card" id="skills-card" aria-labelledby="skills-title">
+        <div class="card-head">
+          <h2 id="skills-title">Skills (Teach-It-Once)</h2>
+          <button class="btn-secondary" id="skill-record-btn" type="button">Record Skill</button>
+        </div>
+        <div id="skill-record-controls" class="action-row" hidden>
+          <input id="skill-name-input" type="text" placeholder="Skill name (e.g. Quick Apply)" />
+          <button class="btn-primary" id="skill-stop-save-btn" type="button">Stop &amp; Save</button>
+        </div>
+        <ol id="skill-draft-steps" class="timeline" hidden></ol>
+        <div id="skills-saved-list"></div>
+        <p class="field-note" id="skill-replay-status" hidden></p>
       </section>
 
       <section class="card" id="trap-shield-card" aria-labelledby="trap-shield-title">
@@ -359,6 +404,8 @@
   <script src="../providers.js"></script>
   <script src="../policy.js"></script>
   <script src="../receipt.js"></script>
+  <script src="../vault.js"></script>
+  <script src="../skills_recorder.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 

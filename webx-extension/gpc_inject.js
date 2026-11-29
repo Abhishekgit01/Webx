@@ -36,6 +36,8 @@
         getExplainTooltip: () => callBridge("getExplainTooltip") || null,
         clearExplainTooltip: () => callBridge("clearExplainTooltip"),
         clickExplainSpeak: () => Boolean(callBridge("clickExplainSpeak")),
+        getDraftBadges: () => callBridge("getDraftBadges") || [],
+        getHealedBadges: () => callBridge("getHealedBadges") || [],
         toggle: () => callBridge("toggle"),
         restore: () => callBridge("restore"),
         destroy: () => callBridge("destroy"),

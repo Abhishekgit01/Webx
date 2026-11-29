@@ -427,6 +427,42 @@ textarea {
 .brief-pill:hover {
   border-color: var(--accent, #2563eb);
 }
+
+.firewall-box {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  background: var(--bg);
+  margin-bottom: 8px;
+}
+
+.firewall-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.firewall-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.skill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  background: var(--bg);
+  margin-top: 6px;
+  font-size: 12px;
+}
   line-height: 1.4;
 }
 

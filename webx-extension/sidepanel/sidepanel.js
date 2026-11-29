@@ -1656,11 +1656,11 @@ function bindEvents() {
     });
   }
 
-  // --- Step 4 Feature B: Form Autopilot & Local Profile Vault ---
+  // --- Step 4/6: Zero-Trust Encrypted Vault, Field Firewall & Data Ledger ---
   const PROFILE_FIELDS = [
     "full_name", "first_name", "last_name", "email", "phone",
     "organization", "role", "city", "postal_code", "country",
-    "website", "github", "linkedin", "bio_notes",
+    "website", "github", "linkedin", "projects", "highlights", "bio_notes",
   ];
   const DEMO_PROFILE = {
     full_name: "Aarav Mehta",
@@ -1676,7 +1676,15 @@ function bindEvents() {
     website: "https://aaravmehta.example.dev",
     github: "https://github.com/aarav-mehta",
     linkedin: "https://linkedin.com/in/aarav-mehta",
+    projects: "Built Webx, a local-first privacy & accessibility browser agent.",
+    highlights: "Shipped local AI, voice narration, and Ed25519 receipts.",
     bio_notes: "Building accessible, privacy-first browser tools.",
+  };
+
+  const vaultState = {
+    unlocked: true,
+    passphrase: "",
+    data: null,
   };
 
   function readProfileFromInputs() {
@@ -1691,15 +1699,176 @@ function bindEvents() {
   function writeProfileToInputs(profile = {}) {
     for (const f of PROFILE_FIELDS) {
       const el = $(`pv-${f}`);
-      if (el && profile[f] !== undefined) el.value = String(profile[f] || "");
+      if (el) el.value = String(profile[f] || "");
     }
+  }
+
+  function renderLedger(ledger = []) {
+    const box = $("data-ledger-list");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!ledger.length) {
+      const p = document.createElement("p");
+      p.className = "field-note";
+      p.textContent = "No form fills recorded in the Data Ledger yet.";
+      box.appendChild(p);
+      return;
+    }
+    for (const entry of ledger.slice().reverse()) {
+      const row = document.createElement("div");
+      row.className = "mapping-item";
+      const fieldsStr = (entry.fields_shared || []).join(", ") || "none";
+      row.textContent = `${entry.origin} · [${entry.persona}] · shared: ${fieldsStr} · receipt: ${String(entry.receipt_hash || "").slice(0, 12)}`;
+      box.appendChild(row);
+    }
+  }
+
+  function updateVaultLockUi() {
+    const badge = $("vault-lock-badge");
+    const btn = $("vault-unlock-btn");
+    if (badge) badge.textContent = vaultState.unlocked ? "Unlocked" : "Locked";
+    if (btn) btn.textContent = vaultState.unlocked ? "Lock" : "Unlock";
+  }
+
+  async function persistEncryptedVaultIfActive() {
+    if (!vaultState.unlocked || !vaultState.passphrase || !vaultState.data || typeof WebxVault === "undefined") {
+      return false;
+    }
+    const personaName = ($("vault-persona-select") && $("vault-persona-select").value) || vaultState.data.active_persona || "Student / Hackathon";
+    vaultState.data.active_persona = personaName;
+    vaultState.data.personas = vaultState.data.personas || {};
+    vaultState.data.personas[personaName] = readProfileFromInputs();
+    const envelope = await WebxVault.encryptVault(vaultState.data, vaultState.passphrase);
+    await chrome.storage.local.set({ webxEncryptedVault: envelope });
+    await chrome.storage.local.remove("webxProfileVault");
+    return true;
   }
 
   async function saveProfileVault(silent = false) {
     const profile = readProfileFromInputs();
-    await chrome.storage.local.set({ webxProfileVault: profile });
+    if (vaultState.passphrase && vaultState.data) {
+      await persistEncryptedVaultIfActive();
+    } else {
+      await chrome.storage.local.set({ webxProfileVault: profile });
+    }
     if (!silent) showToast("Profile saved locally on this device.");
     return profile;
+  }
+
+  function getFirewallAllowedFields() {
+    const list = $("firewall-fields-list");
+    if (!list || !list.children.length) return null;
+    const allowed = [];
+    list.querySelectorAll("input[type='checkbox'][data-field]").forEach((cb) => {
+      if (cb.checked) allowed.push(cb.dataset.field);
+    });
+    return allowed;
+  }
+
+  async function refreshFieldFirewall() {
+    const box = $("field-firewall-box");
+    const list = $("firewall-fields-list");
+    if (!box || !list) return null;
+    const profile = readProfileFromInputs();
+    const res = await send("autopilot:inspect", { profile }).catch(() => null);
+    if (!res || !res.ok || !Array.isArray(res.allMappings || res.mappings)) return null;
+    const items = res.allMappings || res.mappings;
+    list.innerHTML = "";
+    const seen = new Set();
+    for (const m of items) {
+      if (!m.profileField || seen.has(m.profileField)) continue;
+      seen.add(m.profileField);
+      const lbl = document.createElement("label");
+      lbl.className = "firewall-item";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = true;
+      cb.dataset.field = m.profileField;
+      const span = document.createElement("span");
+      span.textContent = m.label || m.profileField;
+      lbl.appendChild(cb);
+      lbl.appendChild(span);
+      list.appendChild(lbl);
+    }
+    box.hidden = seen.size === 0;
+    return res;
+  }
+
+  if ($("load-demo-vault-btn")) {
+    $("load-demo-vault-btn").addEventListener("click", async () => {
+      if (typeof WebxVault === "undefined") return;
+      const passInput = $("vault-passphrase-input");
+      const pass = (passInput && passInput.value.trim()) || "demo1234";
+      if (passInput) passInput.value = pass;
+      vaultState.data = WebxVault.createDemoVault();
+      vaultState.passphrase = pass;
+      vaultState.unlocked = true;
+      const sel = $("vault-persona-select");
+      if (sel) sel.value = vaultState.data.active_persona;
+      writeProfileToInputs(vaultState.data.personas[vaultState.data.active_persona]);
+      renderLedger(vaultState.data.ledger);
+      await persistEncryptedVaultIfActive();
+      updateVaultLockUi();
+      await refreshFieldFirewall();
+      showToast("Encrypted Demo Vault loaded (AES-256-GCM).");
+    });
+  }
+
+  if ($("vault-unlock-btn")) {
+    $("vault-unlock-btn").addEventListener("click", async () => {
+      if (vaultState.unlocked && vaultState.passphrase) {
+        // Lock: clear plaintext from memory and UI
+        vaultState.unlocked = false;
+        vaultState.data = null;
+        writeProfileToInputs({});
+        renderLedger([]);
+        updateVaultLockUi();
+        showToast("Vault locked. Plaintext cleared from memory.");
+        return;
+      }
+      const pass = ($("vault-passphrase-input") && $("vault-passphrase-input").value) || "";
+      if (!pass) {
+        showToast("Enter your vault passphrase first.", true);
+        return;
+      }
+      try {
+        const stored = await chrome.storage.local.get("webxEncryptedVault");
+        if (!stored || !stored.webxEncryptedVault) {
+          showToast("No encrypted vault found. Click Load Demo Vault first.", true);
+          return;
+        }
+        const decrypted = await WebxVault.decryptVault(stored.webxEncryptedVault, pass);
+        vaultState.data = decrypted;
+        vaultState.passphrase = pass;
+        vaultState.unlocked = true;
+        const pName = decrypted.active_persona || "Student / Hackathon";
+        if ($("vault-persona-select")) $("vault-persona-select").value = pName;
+        writeProfileToInputs((decrypted.personas && decrypted.personas[pName]) || {});
+        renderLedger(decrypted.ledger || []);
+        updateVaultLockUi();
+        await refreshFieldFirewall();
+        showToast("Vault unlocked.");
+      } catch (err) {
+        showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  if ($("vault-persona-select")) {
+    $("vault-persona-select").addEventListener("change", async (e) => {
+      const pName = e.target.value;
+      if (vaultState.data && vaultState.data.personas && vaultState.data.personas[pName]) {
+        vaultState.data.active_persona = pName;
+        writeProfileToInputs(vaultState.data.personas[pName]);
+        await persistEncryptedVaultIfActive();
+        await refreshFieldFirewall();
+        showToast(`Switched Persona to ${pName}.`);
+      }
+    });
+  }
+
+  if ($("firewall-inspect-btn")) {
+    $("firewall-inspect-btn").addEventListener("click", () => refreshFieldFirewall());
   }
 
   if ($("load-demo-profile-btn")) {
@@ -1719,9 +1888,15 @@ function bindEvents() {
 
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", async () => {
+      if (!vaultState.unlocked) {
+        showToast("Vault is locked. Unlock it with your passphrase first.", true);
+        return;
+      }
       try {
         const profile = await saveProfileVault(true);
-        const res = await send("autopilot:fill", { profile });
+        const allowedFields = getFirewallAllowedFields();
+        const persona = ($("vault-persona-select") && $("vault-persona-select").value) || "Default";
+        const res = await send("autopilot:fill", { profile, persona, allowedFields });
         const box = $("autopilot-mapping");
         if (box) {
           box.hidden = false;
@@ -1740,12 +1915,147 @@ function bindEvents() {
           }
         }
         if (res && res.ok) {
+          if (vaultState.data) {
+            vaultState.data.ledger = vaultState.data.ledger || [];
+            vaultState.data.ledger.push({
+              timestamp: new Date().toISOString(),
+              origin: res.targetOrigin || "unknown",
+              persona,
+              fields_shared: res.fieldsShared || [],
+              receipt_hash: (res.receipt && res.receipt.head_hash) || "",
+            });
+            renderLedger(vaultState.data.ledger);
+            await persistEncryptedVaultIfActive();
+          }
           handleLoopResponse(res);
         } else {
           showToast((res && res.error) || "Form Autopilot could not match fields", true);
         }
       } catch (err) {
         showToast(messageOf(err), true);
+      }
+    });
+  }
+
+  // --- Step 6: Teach-It-Once Self-Healing Skills ---
+  let skillPollTimer = null;
+
+  function renderDraftSkillSteps(steps = []) {
+    const list = $("skill-draft-steps");
+    if (!list) return;
+    list.hidden = !steps.length;
+    list.innerHTML = "";
+    steps.forEach((st, idx) => {
+      const li = document.createElement("li");
+      li.className = "skill-row";
+      const copy = document.createElement("span");
+      const valNote = st.skippedSensitive
+        ? " (sensitive skipped)"
+        : (st.value ? ` = ${st.value}` : "");
+      copy.textContent = `${idx + 1}. ${st.action.toUpperCase()} "${st.label}"${valNote}`;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "text-button";
+      del.textContent = "Delete";
+      del.addEventListener("click", async () => {
+        const r = await send("skill:deleteDraftStep", { index: idx }).catch(() => null);
+        if (r && r.ok) renderDraftSkillSteps(r.steps || []);
+      });
+      li.appendChild(copy);
+      li.appendChild(del);
+      list.appendChild(li);
+    });
+  }
+
+  async function refreshSavedSkills() {
+    const box = $("skills-saved-list");
+    if (!box) return;
+    const res = await send("skill:list").catch(() => null);
+    const skills = (res && res.skills) || [];
+    box.innerHTML = "";
+    for (const sk of skills) {
+      const row = document.createElement("div");
+      row.className = "skill-row";
+      const title = document.createElement("span");
+      title.textContent = `${sk.name} (${(sk.steps || []).length} steps)`;
+      const btns = document.createElement("div");
+      btns.style.display = "flex";
+      btns.style.gap = "6px";
+      const replayBtn = document.createElement("button");
+      replayBtn.type = "button";
+      replayBtn.className = "btn-secondary skill-replay-btn";
+      replayBtn.dataset.skillName = sk.name;
+      replayBtn.textContent = "Replay Skill";
+      replayBtn.addEventListener("click", async () => {
+        const profile = readProfileFromInputs();
+        const allowedFields = getFirewallAllowedFields();
+        const r = await send("skill:replay", { skillId: sk.id, profile, allowedFields });
+        const statusEl = $("skill-replay-status");
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = r && r.ok
+            ? `Replayed "${sk.name}" · healed: ${r.healedCount || 0} · ${r.paused ? "paused for approval" : "completed"}`
+            : ((r && r.error) || "Replay failed");
+        }
+        if (r && r.healedCount > 0) {
+          narrate(`Skill replayed with ${r.healedCount} self-healed step.`);
+        }
+        if (r && r.receipt) updateReceiptTicket(r.receipt);
+        if (r && r.paused && r.pendingApproval) {
+          handleLoopResponse({ ...r, status: "needs_approval" });
+        }
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "text-button";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", async () => {
+        await send("skill:delete", { id: sk.id });
+        refreshSavedSkills();
+      });
+      btns.appendChild(replayBtn);
+      btns.appendChild(delBtn);
+      row.appendChild(title);
+      row.appendChild(btns);
+      box.appendChild(row);
+    }
+  }
+
+  if ($("skill-record-btn")) {
+    $("skill-record-btn").addEventListener("click", async () => {
+      const profile = readProfileFromInputs();
+      const res = await send("skill:startRecord", { profile });
+      if (res && res.ok) {
+        if ($("skill-record-controls")) $("skill-record-controls").hidden = false;
+        if ($("skill-record-btn")) $("skill-record-btn").disabled = true;
+        renderDraftSkillSteps([]);
+        if (skillPollTimer) clearInterval(skillPollTimer);
+        skillPollTimer = setInterval(async () => {
+          const d = await send("skill:getDraft").catch(() => null);
+          if (d && d.ok) renderDraftSkillSteps(d.steps || []);
+        }, 500);
+        showToast("Recording skill steps on active tab…");
+      } else {
+        showToast((res && res.error) || "Could not start recording", true);
+      }
+    });
+  }
+
+  if ($("skill-stop-save-btn")) {
+    $("skill-stop-save-btn").addEventListener("click", async () => {
+      if (skillPollTimer) { clearInterval(skillPollTimer); skillPollTimer = null; }
+      const d = await send("skill:stopRecord").catch(() => null);
+      const name = ($("skill-name-input") && $("skill-name-input").value.trim()) || "Quick Apply";
+      const steps = (d && d.steps) || [];
+      const saved = await send("skill:save", { name, steps }).catch(() => null);
+      if ($("skill-record-controls")) $("skill-record-controls").hidden = true;
+      if ($("skill-record-btn")) $("skill-record-btn").disabled = false;
+      renderDraftSkillSteps([]);
+      if (saved && saved.ok) {
+        showToast(`Saved skill "${name}".`);
+        refreshSavedSkills();
+      } else {
+        showToast((saved && saved.error) || "Could not save skill", true);
       }
     });
   }
@@ -1954,6 +2264,7 @@ async function init() {
   await loadSettings();
   await loadState();
   await refreshPageBrief();
+  await refreshSavedSkills();
   send("bridge:health").then((h) => {
     const attrEl = $("woof-attribution");
     if (attrEl && h && h.bridgeOffline) {
