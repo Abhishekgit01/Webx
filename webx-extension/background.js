@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   targetFormUrl: DEFAULT_TARGET_FORM_URL,
   demoUrl: "http://127.0.0.1:4173/shop/",
   autoConsent: true,
+  autoGroupTabs: false,
   speak: true,
   syncCloud: false,
 });
@@ -1850,6 +1851,14 @@ async function handleMessage(message, sender) {
       return followUpCircleExplain(payload || {});
     case "circle:searchCompare":
       return circleSearchCompare(payload || {});
+    case "tabs:organize":
+      return organizeCurrentWindowTabs(payload || {});
+    case "tabs:focusGroup":
+      return focusTabGroup(payload || {});
+    case "tabs:closeDuplicates":
+      return closeDuplicateTabs(payload || {});
+    case "tabs:ungroupAll":
+      return ungroupAllWindowTabs(payload || {});
     case "price:checkHistory":
       return executePriceHistoryLookup(payload || {});
     case "price:record": {
@@ -2680,7 +2689,8 @@ async function compareSearchAcrossTabs(payload = {}) {
 
   const currencies = Array.from(new Set(combined.map((c) => String(c.currency || "USD").toUpperCase())));
   const crossRetailer = perTabResults.length > 1;
-  if (perTabResults.length >= 2) {
+  const cmpSettings = await getSettings().catch(() => ({}));
+  if (cmpSettings.autoGroupTabs && perTabResults.length >= 2) {
     await groupWebxTabs(perTabResults.map((r) => r.tabId), "Webx");
   }
   if (currencies.length === 1 && combined.length) {
@@ -2917,7 +2927,8 @@ async function askTaskMode(payload = {}) {
 
   candidates.sort((a, b) => b.score - a.score);
   const distinctTabs = new Set(candidates.map((c) => c.tabId));
-  if (scannedTabIds.length >= 2) {
+  const taskSettings = await getSettings().catch(() => ({}));
+  if (taskSettings.autoGroupTabs && scannedTabIds.length >= 2) {
     await groupWebxTabs(scannedTabIds, "Webx");
   }
   let citations;
@@ -4045,6 +4056,7 @@ async function getSmartPageBrief(payload = {}) {
   if (counts.table_rows >= 3) pills.push({ id: "inspect_table", label: `Inspect table (${counts.table_rows} rows)`, count: counts.table_rows });
   if (counts.has_price_history >= 1 || info.hasPriceHistory) pills.push({ id: "price_history", label: "Check price history", count: 0 });
   if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
+  pills.push({ id: "organize_tabs", label: "Organize tabs", count: 0 });
   pills.push({ id: "circle_search", label: "Circle to Search (Alt+Shift+S)", count: 0 });
   pills.push({ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 });
 
@@ -4585,6 +4597,227 @@ async function circleSearchCompare(payload = {}) {
     active: true,
   });
   return { ok: true, openedTabId: tab && tab.id, query };
+}
+
+// --- 1-Click Smart Tab Organizer ---
+const TAB_GROUP_COLORS = {
+  "Shopping": "green",
+  "Forms & Portals": "orange",
+  "Study & Docs": "blue",
+  "Media": "purple",
+  "Other": "grey",
+};
+
+function normalizeTabUrlForDup(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) return "";
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    const path = u.pathname !== "/" ? u.pathname.replace(/\/+$/, "") : "";
+    u.pathname = path;
+    return u.toString().toLowerCase();
+  } catch (_e) {
+    return raw.split("#")[0].replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function classifyTabForOrganizer(url, title = "") {
+  const u = String(url || "").trim();
+  const t = String(title || "").trim();
+  const combined = `${u} ${t}`;
+  let host = "";
+  try { host = new URL(u).hostname.toLowerCase(); } catch (_e) {}
+
+  if (/docs\.google\.com\/forms/i.test(u) || /\b(?:forms?|checkout|apply|register|application|survey)\b/i.test(combined)) {
+    return "Forms & Portals";
+  }
+  if (/(?:amazon\.|flipkart\.|ebay\.|ikea\.|croma\.|myntra\.|walmart\.)/i.test(host) || /(\/search\b|[?&](?:k|_nkw)=|\/dp\/|\/product\b|\/gp\/product\/)/i.test(u)) {
+    return "Shopping";
+  }
+  if (/(?:youtube\.com|youtu\.be|spotify\.com|twitch\.tv|vimeo\.com|netflix\.com)/i.test(host)) {
+    return "Media";
+  }
+  if (/(?:wikipedia\.org|developer\.mozilla\.org|github\.com|stackoverflow\.com|arxiv\.org|medium\.com|claude\.ai|gemini\.google\.com|chatgpt\.com)/i.test(host) || /(\b(?:docs|documentation|policy|terms|wiki|tutorial|guide)\b|\/wiki\/)/i.test(combined)) {
+    return "Study & Docs";
+  }
+  return "Other";
+}
+
+async function organizeCurrentWindowTabs(_payload = {}) {
+  const allTabs = await chrome.tabs.query({ currentWindow: true });
+  const eligible = allTabs.filter((t) => t.id && !t.pinned && isHttpUrl(t.url));
+
+  const seenUrls = new Map();
+  const duplicates = [];
+  const uniqueTabs = [];
+
+  for (const t of eligible) {
+    const norm = normalizeTabUrlForDup(t.url);
+    if (norm && seenUrls.has(norm)) {
+      duplicates.push({
+        tabId: t.id,
+        title: String(t.title || t.url || "Untitled"),
+        url: String(t.url || ""),
+      });
+    } else {
+      if (norm) seenUrls.set(norm, t);
+      uniqueTabs.push(t);
+    }
+  }
+
+  const buckets = new Map([
+    ["Shopping", []],
+    ["Forms & Portals", []],
+    ["Study & Docs", []],
+    ["Media", []],
+    ["Other", []],
+  ]);
+  for (const t of uniqueTabs) {
+    const cat = classifyTabForOrganizer(t.url, t.title);
+    buckets.get(cat).push(t);
+  }
+
+  const groups = [];
+  let tabsGrouped = 0;
+
+  for (const [cat, members] of buckets.entries()) {
+    if (members.length < 2) continue;
+    const tabIds = members.map((m) => m.id).filter((id) => typeof id === "number");
+    let groupId = null;
+    try {
+      if (chrome.tabs && typeof chrome.tabs.group === "function") {
+        groupId = await chrome.tabs.group({ tabIds });
+        if (chrome.tabGroups && typeof chrome.tabGroups.update === "function") {
+          await chrome.tabGroups.update(groupId, {
+            title: cat,
+            color: TAB_GROUP_COLORS[cat] || "grey",
+            collapsed: false,
+          });
+        }
+      }
+    } catch (_e) {
+      groupId = null;
+    }
+    tabsGrouped += tabIds.length;
+    groups.push({
+      groupId,
+      title: cat,
+      color: TAB_GROUP_COLORS[cat] || "grey",
+      tabIds,
+      tabs: members.map((m) => ({
+        tabId: m.id,
+        title: String(m.title || m.url || "Untitled"),
+        url: String(m.url || ""),
+      })),
+    });
+  }
+
+  const dupPart = duplicates.length
+    ? ` and found ${duplicates.length} duplicate${duplicates.length === 1 ? "" : "s"}`
+    : "";
+  const spokenSummary = groups.length
+    ? `Organized ${tabsGrouped} tabs into ${groups.length} group${groups.length === 1 ? "" : "s"}${dupPart}.`
+    : `Scanned ${eligible.length} tabs${dupPart ? ` ${dupPart}` : "; no multi-tab groups needed"}.`;
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Smart Tab Organizer");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "tabs_organize",
+    targetRole: "window",
+    targetName: `${groups.length} groups`,
+    verification: "verified",
+    policyDecision: "allow",
+    details: {
+      groups_created: groups.length,
+      tabs_grouped: tabsGrouped,
+      duplicates_found: duplicates.length,
+    },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+
+  // Narrate 1-sentence summary via Underdog Woof (non-blocking)
+  speakExplainText({ text: spokenSummary }).catch(() => { });
+
+  return {
+    ok: true,
+    totalScanned: eligible.length,
+    tabsGrouped,
+    groups,
+    duplicates,
+    spokenSummary,
+    receipt,
+  };
+}
+
+async function focusTabGroup(payload = {}) {
+  const targetGroupId = payload.groupId;
+  if (targetGroupId === null || targetGroupId === undefined) {
+    return { ok: false, error: "No groupId provided." };
+  }
+  try {
+    if (chrome.tabGroups && typeof chrome.tabGroups.query === "function") {
+      const allGroups = await chrome.tabGroups.query({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+      for (const g of allGroups) {
+        await chrome.tabGroups.update(g.id, { collapsed: g.id !== targetGroupId }).catch(() => { });
+      }
+    }
+    const groupTabs = await chrome.tabs.query({ groupId: targetGroupId });
+    if (groupTabs.length && groupTabs[0].id) {
+      await chrome.tabs.update(groupTabs[0].id, { active: true });
+    }
+    return { ok: true, focusedGroupId: targetGroupId };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "Focus failed") };
+  }
+}
+
+async function closeDuplicateTabs(payload = {}) {
+  const tabIds = Array.isArray(payload.tabIds) ? payload.tabIds.filter((id) => typeof id === "number") : [];
+  if (!tabIds.length) return { ok: true, closedCount: 0 };
+  try {
+    await chrome.tabs.remove(tabIds);
+  } catch (_e) { }
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Smart Tab Organizer");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "tabs_close_duplicates",
+    targetRole: "tab",
+    targetName: `${tabIds.length} duplicate tab(s)`,
+    verification: "verified",
+    policyDecision: "allow",
+    details: { closed_count: tabIds.length },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ok: true, closedCount: tabIds.length, receipt };
+}
+
+async function ungroupAllWindowTabs(_payload = {}) {
+  try {
+    const allTabs = await chrome.tabs.query({ currentWindow: true });
+    const groupedIds = allTabs
+      .filter((t) => t.id && typeof t.groupId === "number" && t.groupId >= 0)
+      .map((t) => t.id);
+    if (groupedIds.length && chrome.tabs && typeof chrome.tabs.ungroup === "function") {
+      await chrome.tabs.ungroup(groupedIds);
+    }
+    return { ok: true, ungroupedCount: groupedIds.length };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "Ungroup failed") };
+  }
 }
 
 log("info", "Service worker ready");

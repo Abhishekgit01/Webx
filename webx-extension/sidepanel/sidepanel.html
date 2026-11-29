@@ -112,6 +112,19 @@
           <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
         </section>
 
+        <section class="card" id="tab-organizer-card" aria-labelledby="tab-organizer-title" hidden>
+          <div class="card-head">
+            <h2 id="tab-organizer-title">Tab Organizer</h2>
+            <span class="tag" id="tab-organizer-status">Ready</span>
+          </div>
+          <p class="field-note" id="tab-organizer-progress" hidden></p>
+          <div id="tab-organizer-duplicates" class="tab-dup-banner" hidden></div>
+          <div id="tab-organizer-groups" class="tab-groups-list"></div>
+          <div class="action-row" id="tab-organizer-footer" style="margin-top:10px;" hidden>
+            <button class="btn-secondary" id="tab-ungroup-all-btn" type="button">Ungroup all</button>
+          </div>
+        </section>
+
         <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
           <div class="card-head">
             <h2 id="search-compare-title">Search Compare</h2>
@@ -388,6 +401,7 @@
 
       <div class="quick-actions" role="group" aria-label="Quick actions">
         <button class="chip" id="explain-mode-toggle" type="button" aria-pressed="false">Explain Mode</button>
+        <button class="chip" id="organize-tabs-btn" type="button" data-action="organizeTabs">Organize tabs</button>
         <button class="chip" type="button" data-action="compare">Compare search</button>
         <button class="chip" type="button" data-action="healA11y">Heal a11y</button>
         <button class="chip" id="open-demo" type="button">Open target form</button>

@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "groups": [
+    {
+      "title": "Shopping",
+      "items": 2
+    },
+    {
+      "title": "Study & Docs",
+      "items": 2
+    }
+  ],
+  "dup_closed": true,
+  "ungrouped": true,
+  "overflow_at_360": false,
+  "small_buttons": [],
+  "receipt_actions": [
+    "tabs_organize",
+    "tts_speak",
+    "tabs_close_duplicates"
+  ]
+}

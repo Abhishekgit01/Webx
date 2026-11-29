@@ -26,6 +26,7 @@
       "autofill_form",
       "disarm_traps",
       "heal_a11y",
+      "organize_tabs",
       "circle_search",
       "toggle_explain"
     ],
@@ -33,6 +34,7 @@
     "search_page_type": "Product Search",
     "search_pills": [
       "compare_search",
+      "organize_tabs",
       "circle_search",
       "toggle_explain"
     ]

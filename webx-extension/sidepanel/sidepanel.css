@@ -964,6 +964,112 @@ td {
   margin-top: 14px;
 }
 
+/* --- 1-Click Smart Tab Organizer --- */
+.tab-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tab-group-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-row, 12px);
+  padding: 10px 12px;
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: groupSnap 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes groupSnap {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tab-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tab-group-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tab-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.tab-color-green { background: #0D9462; }
+.tab-color-orange { background: #D97706; }
+.tab-color-blue { background: #2563EB; }
+.tab-color-purple { background: #7C3AED; }
+.tab-color-grey { background: #64748B; }
+
+.tab-group-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.tab-group-items li {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tab-group-actions button,
+#tab-ungroup-all-btn,
+#tab-close-dups-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.tab-dup-banner {
+  border: 1.5px solid var(--am, #B45309);
+  background: var(--amw, #FDF1DC);
+  color: var(--ink);
+  border-radius: var(--r-row, 12px);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.tab-dup-banner.is-closing {
+  opacity: 0;
+  transform: translateX(18px);
+}
+
 @container panel (max-width: 350px) {
   .content { padding: 8px; }
   .topbar { padding: 8px; }

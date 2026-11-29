@@ -1071,6 +1071,15 @@ async function submitCommand(text, options = {}) {
   if (transcript) transcript.textContent = `“${command}”`;
 
   if (
+    /^(?:organize\s+tabs|group\s+(?:my\s+)?tabs|clean\s+up\s+tabs)\b/i.test(command) &&
+    typeof window.__webxOrganizeTabs === "function"
+  ) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return window.__webxOrganizeTabs();
+  }
+
+  if (
     (/\?$/.test(command) || /^(?:what|when|how|where|can\s+i|is\s+there)\b/i.test(command)) &&
     !/\b(compare|price|reset|search\s+tabs)\b/i.test(command) &&
     typeof window.__webxAskTaskQuestion === "function"
@@ -1162,6 +1171,10 @@ function bindEvents() {
   document.querySelector(".quick-actions").addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
+    if (button.dataset.action === "organizeTabs" && typeof window.__webxOrganizeTabs === "function") {
+      window.__webxOrganizeTabs();
+      return;
+    }
     const command = QUICK_COMMANDS[button.dataset.action];
     if (command) submitCommand(command, { source: "quick" });
   });
@@ -2230,6 +2243,9 @@ function bindEvents() {
       case "resume_site":
         toggleCurrentSitePause();
         break;
+      case "organize_tabs":
+        runTabOrganizerUi();
+        break;
       case "circle_search":
         send("circle:start").then((r) => {
           if (r && r.ok) showToast("Draw a circle on the page to search or explain.");
@@ -2330,6 +2346,173 @@ function bindEvents() {
     }
   }
   window.__webxRefreshBrief = refreshPageBrief;
+
+  async function runTabOrganizerUi() {
+    const card = $("tab-organizer-card");
+    const statusEl = $("tab-organizer-status");
+    const progressEl = $("tab-organizer-progress");
+    const dupsEl = $("tab-organizer-duplicates");
+    const groupsEl = $("tab-organizer-groups");
+    const footerEl = $("tab-organizer-footer");
+    const appEl = document.querySelector(".app");
+    if (!card || !groupsEl) return null;
+
+    if ($("empty-state")) $("empty-state").hidden = true;
+    card.hidden = false;
+    card.classList.add("is-scanning");
+    if (appEl) appEl.dataset.busy = "true";
+    if (statusEl) statusEl.textContent = "Scanning…";
+    if (progressEl) {
+      progressEl.hidden = false;
+      progressEl.textContent = "Organizing open tabs…";
+    }
+    if (dupsEl) {
+      dupsEl.hidden = true;
+      dupsEl.textContent = "";
+      dupsEl.classList.remove("is-closing");
+    }
+    groupsEl.textContent = "";
+    if (footerEl) footerEl.hidden = true;
+
+    try {
+      const res = await send("tabs:organize");
+      if (!res || !res.ok) {
+        if (statusEl) statusEl.textContent = "Error";
+        if (progressEl) progressEl.textContent = (res && res.error) || "Could not organize tabs.";
+        return res;
+      }
+
+      const groups = Array.isArray(res.groups) ? res.groups : [];
+      const duplicates = Array.isArray(res.duplicates) ? res.duplicates : [];
+      if (statusEl) statusEl.textContent = `${groups.length} group${groups.length === 1 ? "" : "s"}`;
+      if (progressEl) {
+        progressEl.textContent = res.spokenSummary || `Scanned ${res.totalScanned || 0} open tabs.`;
+      }
+
+      if (dupsEl && duplicates.length > 0) {
+        dupsEl.hidden = false;
+        const msg = document.createElement("span");
+        msg.textContent = `${duplicates.length} duplicate tab${duplicates.length === 1 ? "" : "s"} found`;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.id = "tab-close-dups-btn";
+        closeBtn.className = "btn-secondary";
+        closeBtn.textContent = `Close ${duplicates.length} duplicate${duplicates.length === 1 ? "" : "s"}`;
+        closeBtn.addEventListener("click", async () => {
+          dupsEl.classList.add("is-closing");
+          const tabIds = duplicates.map((d) => d.tabId).filter((id) => typeof id === "number");
+          await send("tabs:closeDuplicates", { tabIds }).catch(() => { });
+          setTimeout(() => {
+            dupsEl.hidden = true;
+            dupsEl.textContent = "";
+          }, 220);
+          showToast(`Closed ${tabIds.length} duplicate tab${tabIds.length === 1 ? "" : "s"}.`);
+        });
+        dupsEl.appendChild(msg);
+        dupsEl.appendChild(closeBtn);
+      }
+
+      groups.forEach((group, idx) => {
+        const gCard = document.createElement("article");
+        gCard.className = "tab-group-card";
+        gCard.style.animationDelay = `${idx * 70}ms`;
+
+        const head = document.createElement("div");
+        head.className = "tab-group-head";
+
+        const titleWrap = document.createElement("div");
+        titleWrap.className = "tab-group-title-wrap";
+        const dot = document.createElement("span");
+        dot.className = `tab-color-dot tab-color-${group.color || "grey"}`;
+        dot.setAttribute("aria-hidden", "true");
+        const titleEl = document.createElement("strong");
+        titleEl.textContent = group.title || "Group";
+        titleWrap.appendChild(dot);
+        titleWrap.appendChild(titleEl);
+
+        const countPill = document.createElement("span");
+        countPill.className = "tag";
+        const tabCount = Array.isArray(group.tabs) ? group.tabs.length : 0;
+        countPill.textContent = `${tabCount} tabs`;
+
+        head.appendChild(titleWrap);
+        head.appendChild(countPill);
+        gCard.appendChild(head);
+
+        const ul = document.createElement("ul");
+        ul.className = "tab-group-items";
+        for (const t of group.tabs || []) {
+          const li = document.createElement("li");
+          li.textContent = t.title || t.url || "Tab";
+          ul.appendChild(li);
+        }
+        gCard.appendChild(ul);
+
+        const actions = document.createElement("div");
+        actions.className = "tab-group-actions";
+
+        const focusBtn = document.createElement("button");
+        focusBtn.type = "button";
+        focusBtn.className = "btn-secondary";
+        focusBtn.textContent = "Focus";
+        focusBtn.addEventListener("click", async () => {
+          await send("tabs:focusGroup", { groupId: group.groupId }).catch(() => { });
+          showToast(`Focused ${group.title}`);
+        });
+        actions.appendChild(focusBtn);
+
+        if (group.title === "Shopping") {
+          const cmpBtn = document.createElement("button");
+          cmpBtn.type = "button";
+          cmpBtn.className = "btn-primary";
+          cmpBtn.textContent = "Compare";
+          cmpBtn.addEventListener("click", () => {
+            if ($("compare-search-btn")) $("compare-search-btn").click();
+          });
+          actions.appendChild(cmpBtn);
+        } else if (group.title === "Study & Docs") {
+          const askBtn = document.createElement("button");
+          askBtn.type = "button";
+          askBtn.className = "btn-primary";
+          askBtn.textContent = "Ask across tabs";
+          askBtn.addEventListener("click", () => {
+            const qInput = $("task-question-input");
+            if (qInput) {
+              qInput.scrollIntoView({ behavior: "smooth", block: "center" });
+              qInput.focus();
+            }
+          });
+          actions.appendChild(askBtn);
+        }
+
+        gCard.appendChild(actions);
+        groupsEl.appendChild(gCard);
+      });
+
+      if (footerEl) footerEl.hidden = groups.length === 0;
+      if (res.spokenSummary) showToast(res.spokenSummary);
+      return res;
+    } catch (err) {
+      if (statusEl) statusEl.textContent = "Error";
+      if (progressEl) progressEl.textContent = messageOf(err);
+      return null;
+    } finally {
+      card.classList.remove("is-scanning");
+      if (appEl) appEl.dataset.busy = "false";
+    }
+  }
+  window.__webxOrganizeTabs = runTabOrganizerUi;
+
+  if ($("tab-ungroup-all-btn")) {
+    $("tab-ungroup-all-btn").addEventListener("click", async () => {
+      await send("tabs:ungroupAll").catch(() => { });
+      if ($("tab-organizer-groups")) $("tab-organizer-groups").textContent = "";
+      if ($("tab-organizer-footer")) $("tab-organizer-footer").hidden = true;
+      if ($("tab-organizer-status")) $("tab-organizer-status").textContent = "Ungrouped";
+      if ($("tab-organizer-progress")) $("tab-organizer-progress").textContent = "All tabs ungrouped.";
+      showToast("All tabs ungrouped.");
+    });
+  }
 
   if ($("close-sidepanel-btn")) {
     $("close-sidepanel-btn").addEventListener("click", async () => {
