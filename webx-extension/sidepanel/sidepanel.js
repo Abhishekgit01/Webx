@@ -774,21 +774,26 @@ async function startMediaRecording() {
   }
 
   try {
-    if (navigator.permissions && typeof navigator.permissions.query === "function") {
-      try {
-        const perm = await navigator.permissions.query({ name: "microphone" });
-        if (perm && perm.state !== "granted" && chrome.tabs && chrome.tabs.create) {
-          await chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html"), active: true });
-          showToast("Approve microphone access in the opened tab, then tap Mic again.", true);
-          return;
+    // Reuse the existing stream if its tracks are still live (avoids re-prompting).
+    let stream = ui.mediaStream;
+    if (!stream || stream.getTracks().some((t) => t.readyState === "ended")) {
+      if (navigator.permissions && typeof navigator.permissions.query === "function") {
+        try {
+          const perm = await navigator.permissions.query({ name: "microphone" });
+          if (perm && perm.state !== "granted" && chrome.tabs && chrome.tabs.create) {
+            await chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html"), active: true });
+            showToast("Approve microphone access in the opened tab, then tap Mic again.", true);
+            return;
+          }
+        } catch (_permErr) {
+          // Ignore if permissions.query({name:'microphone'}) is unsupported in this context.
         }
-      } catch (_permErr) {
-        // Ignore if permissions.query({name:'microphone'}) is unsupported in this context.
       }
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      ui.mediaStream = stream;
     }
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
     const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => {
       try {
         return MediaRecorder.isTypeSupported(type);
@@ -797,7 +802,6 @@ async function startMediaRecording() {
       }
     });
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-    ui.mediaStream = stream;
     ui.mediaRecorder = recorder;
     ui.chunks = [];
     ui.recording = true;
@@ -806,7 +810,7 @@ async function startMediaRecording() {
       if (event.data && event.data.size) ui.chunks.push(event.data);
     });
     recorder.addEventListener("stop", async () => {
-      stopMediaStream();
+      // Keep the stream alive so the next tap doesn't re-prompt for permission.
       ui.recording = false;
       stopRecordingTicker();
       setRecordingUi(false);
