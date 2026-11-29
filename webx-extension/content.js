@@ -19,6 +19,10 @@
     "#cookie-banner",
     "#onetrust-banner-sdk",
     "#CybotCookiebotDialog",
+    "[id*='sp_message' i]",
+    "[class*='sp_message' i]",
+    ".qc-cmp2-container",
+    "#notice",
     "[id*='cookie-banner' i]",
     "[class*='cookie-banner' i]",
     "[class*='consent-banner' i]",
@@ -31,13 +35,16 @@
     "[data-webx-reject]",
     "#reject-all",
     "#onetrust-reject-all-handler",
+    ".qc-cmp2-summary-buttons button[mode='secondary']",
+    "button[title*='No, thank you' i]",
+    "button[title*='Reject' i]",
     "[data-testid*='reject' i]",
     "[aria-label*='reject' i]",
     "[aria-label*='decline' i]",
     "[title*='reject' i]",
   ];
-  const REJECT_TEXT = /\b(reject|decline|refuse|deny|necessary only|essential only|only necessary|only essential|do not sell|do not share)\b/i;
-  const FUZZY_REJECT_TEXT = /\b(reject|decline|necessary only|only necessary)\b/i;
+  const REJECT_TEXT = /\b(no,?\s*thank\s*you|no,?\s*thanks|reject\s+all|reject\s+optional|decline\s+all|decline|only\s+necessary|essential\s+only|necessary\s+only|do\s+not\s+consent|disagree|continue\s+without\s+accepting|refuse\s+all|reject|refuse|deny|do not sell|do not share)\b/i;
+  const FUZZY_REJECT_TEXT = /\b(no,?\s*thank\s*you|no,?\s*thanks|reject|decline|necessary\s+only|only\s+necessary|essential\s+only|disagree|refuse\s+all|do\s+not\s+consent|continue\s+without\s+accepting)\b/i;
   const GOOGLE_FORMS_INPUT_SELECTOR = 'input[type="text"].whsOnd.zHQkBf';
   const LIVE_PRICE_SELECTORS = [
     ".product-price",
@@ -121,20 +128,32 @@
     if (!isVisible(element)) return false;
     const text = clampText(element.innerText || element.textContent || "", 1800);
     if (!text) return false;
-    return /cookie|consent|privacy choices|gdpr|tracking technologies|legitimate interest/i.test(text);
+    return /cookie|consent|privacy|partners|personal\s+data|gdpr|tracking\s+technologies|legitimate\s+interest/i.test(text);
   }
 
-  function rejectScore(element) {
+  function hasPrivacyContext(element, container) {
+    const scope = container || element.closest?.("[role='dialog'], [aria-modal='true'], [id*='sp_message' i], [class*='cookie' i], [class*='consent' i], #notice") || document.body;
+    const txt = clampText((scope && (scope.innerText || scope.textContent)) || "", 2000);
+    return /cookie|privacy|consent|partners|personal\s+data|legitimate\s+interest/i.test(txt);
+  }
+
+  function rejectScore(element, container = null) {
     const text = buttonText(element);
     if (!text) return 0;
-    if (/\b(accept|allow all|agree|got it|manage|preferences|settings)\b/i.test(text) && !/\b(reject|decline|necessary|essential)\b/i.test(text)) {
+    if (/no\s+thanks,?\s+i\s+hate|prefer\s+paying\s+full|i\s+don't\s+like\s+saving|pay\s+full\s+price/i.test(text)) {
       return 0;
     }
-    if (/\breject\s+all\b/i.test(text)) return 10;
-    if (/\bdecline\s+all\b/i.test(text)) return 9;
-    if (/\breject\b/i.test(text)) return 8;
+    if (/\b(accept|allow all|agree|got it|manage|preferences|settings)\b/i.test(text) && !/\b(reject|decline|necessary|essential|continue\s+without\s+accepting)\b/i.test(text)) {
+      return 0;
+    }
+    if (/^\s*no,?\s*(?:thank\s*you|thanks)\s*[.!]?\s*$/i.test(text)) {
+      return hasPrivacyContext(element, container) ? 9 : 0;
+    }
+    if (/\b(reject\s+all|reject\s+optional|refuse\s+all)\b/i.test(text)) return 10;
+    if (/\b(decline\s+all|do\s+not\s+consent|continue\s+without\s+accepting)\b/i.test(text)) return 9;
+    if (/\b(reject|disagree)\b/i.test(text)) return 8;
     if (/\bdecline\b/i.test(text)) return 7;
-    if (/\b(only\s+)?(necessary|essential)\b/i.test(text)) return 6;
+    if (/\b(only\s+necessary|essential\s+only|necessary\s+only)\b/i.test(text)) return 6;
     if (/\b(do not|don't)\s+(sell|share)\b/i.test(text)) return 5;
     if (REJECT_TEXT.test(text)) return 4;
     return 0;
@@ -157,7 +176,7 @@
       for (const element of banner.querySelectorAll("button, a, [role='button'], input[type='button'], input[type='submit']")) {
         if (!isVisible(element) || element.disabled) continue;
         if (element.closest("[hidden], [aria-hidden='true']")) continue;
-        const score = rejectScore(element);
+        const score = rejectScore(element, banner);
         if (score > bestScore) {
           best = element;
           bestScore = score;

@@ -25,10 +25,16 @@ _CONFIRMSHAMING_RE = re.compile(
     re.I,
 )
 _REJECT_BUTTON_RE = re.compile(
-    r"(?:reject\s+all|decline|only\s+necessary|essential\s+only|manage\s+preferences)",
+    r"(?:no,?\s*thank\s*you|no,?\s*thanks|reject\s+all|reject\s+optional|decline\s+all|\bdecline\b|"
+    r"only\s+necessary|essential\s+only|necessary\s+only|do\s+not\s+consent|\bdisagree\b|"
+    r"continue\s+without\s+accepting|refuse\s+all|manage\s+preferences)",
     re.I,
 )
-_CMP_TEXT_RE = re.compile(r"\b(?:cookie|cookies|consent|privacy)\b", re.I)
+_NO_THANKS_RE = re.compile(r"^\s*no,?\s*(?:thank\s*you|thanks)\s*[.!]?\s*$", re.I)
+_CMP_TEXT_RE = re.compile(
+    r"\b(?:cookie|cookies|consent|privacy|partners|personal\s+data|legitimate\s+interest)\b",
+    re.I,
+)
 
 _RADIO_OPTOUT_RE = re.compile(
     r"\b(?:no\s+thanks|no\s*,|decline|opt[-\s]?out|don't\s+want|do\s+not\s+want|"
@@ -51,8 +57,15 @@ _CLAUSE_TAG_SET = frozenset(_CLAUSE_TAGS)
 _CMP_CONTAINER_TAGS = frozenset(
     {"div", "section", "aside", "dialog", "form", "footer", "header", "nav", "article", "main"}
 )
-_CMP_ID_SELECTORS = ("#cookie-banner", "#onetrust-banner-sdk", "#CybotCookiebotDialog")
-_CMP_GENERIC_SELECTORS = ("[class*='cookie']", "[class*='consent']", "[role='dialog']")
+_CMP_ID_SELECTORS = (
+    "#cookie-banner",
+    "#onetrust-banner-sdk",
+    "#CybotCookiebotDialog",
+    "[id*='sp_message' i]",
+    "[class*='sp_message' i]",
+    ".qc-cmp2-container",
+)
+_CMP_GENERIC_SELECTORS = ("[class*='cookie']", "[class*='consent']", "[role='dialog']", "#notice")
 
 
 def _node_id(node: LexborNode) -> int:
@@ -389,14 +402,25 @@ def _detect_cookie_banner(tree: LexborHTMLParser) -> dict[str, Any]:
     reject_controls: list[dict[str, str]] = []
     seen_btn_ids: set[int] = set()
 
-    btn_selector = 'button, a, [role="button"], input[type="button"], input[type="submit"]'
+    btn_selector = (
+        'button, a, [role="button"], input[type="button"], input[type="submit"], '
+        'button[title*="No, thank you" i], button[title*="Reject" i], '
+        '#onetrust-reject-all-handler, .qc-cmp2-summary-buttons button[mode="secondary"], [data-testid*="reject" i]'
+    )
     for container in top_containers:
+        container_txt = _node_text(container)
+        has_privacy_ctx = bool(_CMP_TEXT_RE.search(container_txt))
         for btn in container.css(btn_selector):
             bid = _node_id(btn)
             if bid in seen_btn_ids or not _is_visible(btn):
                 continue
-            txt = _node_text(btn)
+            attrs = btn.attributes
+            txt = _node_text(btn) or _normalize_text(attrs.get("title") or "") or _normalize_text(attrs.get("aria-label") or "")
             if not txt:
+                continue
+            if _CONFIRMSHAMING_RE.search(txt):
+                continue
+            if _NO_THANKS_RE.search(txt) and not has_privacy_ctx:
                 continue
             m = _REJECT_BUTTON_RE.search(txt)
             if m:

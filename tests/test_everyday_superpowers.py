@@ -159,3 +159,26 @@ def test_gpc_rule_and_manifest_wiring() -> None:
     )
     dnr = manifest["declarative_net_request"]["rule_resources"]
     assert any(r.get("id") == "gpc" and r.get("path") == "rules/gpc.json" and r.get("enabled") is True for r in dnr)
+
+
+def test_guardian_sourcepoint_modal_targets_no_thank_you() -> None:
+    html = """
+    <html>
+      <body>
+        <div id="sp_message_container_123" role="dialog" class="sp_message">
+          <div id="notice">
+            <h2>It's your choice</h2>
+            <p>We and our partners use cookies and personal data to deliver services and measure ads.</p>
+            <button type="button" title="Yes, I accept">Yes, I accept</button>
+            <button type="button" title="No, thank you">No, thank you</button>
+            <button type="button" title="Manage cookies">Manage cookies</button>
+          </div>
+        </div>
+      </body>
+    </html>
+    """
+    res = scan_page_traps(html, url="https://www.theguardian.com/", gpc_enabled=True)
+    banner = res["cookie_banner"]
+    assert banner["present"] is True
+    assert "No, thank you" in banner["reject_buttons"]
+    assert "Yes, I accept" not in banner["reject_buttons"]

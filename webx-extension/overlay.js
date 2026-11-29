@@ -6,6 +6,7 @@
  */
 (() => {
   "use strict";
+  if (window.top !== window) return;
   if (window.__webxOverlay) return;
 
   const STYLES = `

@@ -3106,11 +3106,103 @@ async function runFormAutopilot(payload = {}) {
   };
 }
 
+function iframeCmpScanOrDisarm(shouldClick) {
+  if (window === window.top) return { found: false, clicked: false, rejectText: "" };
+  const bodyText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim();
+  const hasPrivacyCtx = /\b(cookie|cookies|privacy|consent|partners|personal\s+data|legitimate\s+interest|gdpr)\b/i.test(bodyText);
+  const cmpSelectors = [
+    "[id*='sp_message' i]",
+    "[class*='sp_message' i]",
+    "#onetrust-banner-sdk",
+    ".qc-cmp2-container",
+    "#CybotCookiebotDialog",
+    "#notice",
+    "[role='dialog']",
+    "[class*='cookie' i]",
+    "[class*='consent' i]",
+  ];
+  let container = null;
+  for (const sel of cmpSelectors) {
+    const el = document.querySelector(sel);
+    if (el) { container = el; break; }
+  }
+  if (!container && !hasPrivacyCtx) return { found: false, clicked: false, rejectText: "" };
+  const scope = container || document.body;
+  if (!scope) return { found: false, clicked: false, rejectText: "" };
+
+  const rejectSelectors = [
+    "button[title*='No, thank you' i]",
+    "button[title*='Reject' i]",
+    "#onetrust-reject-all-handler",
+    ".qc-cmp2-summary-buttons button[mode='secondary']",
+    "[data-testid*='reject' i]",
+  ];
+  const rejectRe = /\b(no,?\s*thank\s*you|no,?\s*thanks|reject\s+all|reject\s+optional|decline\s+all|decline|only\s+necessary|essential\s+only|necessary\s+only|do\s+not\s+consent|disagree|continue\s+without\s+accepting|refuse\s+all)\b/i;
+  const noThanksRe = /^\s*no,?\s*(?:thank\s*you|thanks)\s*[.!]?\s*$/i;
+  const acceptGuardRe = /\b(accept|allow all|agree|yes,?\s*i\s*accept)\b/i;
+
+  const isVisible = (el) => {
+    if (!el || !el.isConnected) return false;
+    const s = getComputedStyle(el);
+    if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const labelOf = (el) => (
+    el.innerText || el.value || el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent || ""
+  ).replace(/\s+/g, " ").trim();
+
+  let target = null;
+  for (const sel of rejectSelectors) {
+    const el = scope.querySelector(sel);
+    if (el && isVisible(el) && !el.disabled) { target = el; break; }
+  }
+  if (!target) {
+    for (const el of scope.querySelectorAll("button, a, [role='button'], input[type='button'], input[type='submit']")) {
+      if (!isVisible(el) || el.disabled) continue;
+      const txt = labelOf(el);
+      if (!txt) continue;
+      if (acceptGuardRe.test(txt) && !rejectRe.test(txt)) continue;
+      if (noThanksRe.test(txt) && !hasPrivacyCtx) continue;
+      if (rejectRe.test(txt)) { target = el; break; }
+    }
+  }
+
+  const rejectText = target ? labelOf(target) : "";
+  if (shouldClick && target) {
+    try { target.click(); return { found: true, clicked: true, rejectText }; } catch (_e) { }
+  }
+  return { found: Boolean(container || target), clicked: false, rejectText };
+}
+
+async function runIframeCmpPass(tabId, shouldClick) {
+  try {
+    const frames = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: iframeCmpScanOrDisarm,
+      args: [Boolean(shouldClick)],
+    });
+    const hits = (frames || []).map((f) => f && f.result).filter((r) => r && r.found);
+    const clicked = hits.find((h) => h.clicked);
+    const first = clicked || hits[0] || null;
+    return first || { found: false, clicked: false, rejectText: "" };
+  } catch (_e) {
+    return { found: false, clicked: false, rejectText: "" };
+  }
+}
+
 async function scanTrapsOnActiveTab(payload = {}) {
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
   await ensureContentScript(tab.id);
-  return sendToTab(tab.id, "trap:scan", null, 5000);
+  const res = await sendToTab(tab.id, "trap:scan", null, 5000);
+  if (res && res.ok && (!res.cookieBanner || !res.cookieBanner.found)) {
+    const iframeHit = await runIframeCmpPass(tab.id, false);
+    if (iframeHit.found) {
+      res.cookieBanner = { found: true, rejectText: iframeHit.rejectText || "", inIframe: true };
+    }
+  }
+  return res;
 }
 
 async function disarmTrapsOnActiveTab(payload = {}) {
@@ -3119,6 +3211,13 @@ async function disarmTrapsOnActiveTab(payload = {}) {
   await ensureContentScript(tab.id);
   const res = await sendToTab(tab.id, "trap:disarm", null, 5000);
   if (!res || !res.ok) return res || { ok: false, error: "Trap disarm failed." };
+  if (!res.consentRejected) {
+    const iframeHit = await runIframeCmpPass(tab.id, true);
+    if (iframeHit.clicked) {
+      res.consentRejected = true;
+      res.consentMethod = `iframe:${iframeHit.rejectText || "reject"}`;
+    }
+  }
 
   const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Trap & GPC Shield");
   await rb.addEvent({
