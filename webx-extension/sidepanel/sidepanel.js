@@ -1509,10 +1509,13 @@ function bindEvents() {
         msg.textContent = `${p.reason} | Target: ${p.target_origin || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
       }
       if (sheet) sheet.hidden = false;
+      if ($("approval-approve")) $("approval-approve").focus();
       narrate(`Stopped before ${res.pendingApproval.fields && res.pendingApproval.fields[0] || res.pendingApproval.action}. Needs your approval to submit.`);
     } else {
+      const wasPaused = loopPausedForApproval;
       loopPausedForApproval = false;
       if ($("approval-sheet")) $("approval-sheet").hidden = true;
+      if (wasPaused && $("command-input")) $("command-input").focus();
       if (res.status === "completed") {
         setStatusPill("done", "Done, verified", "✓");
         showToast("Loop completed and receipt signed.");
@@ -2303,16 +2306,21 @@ async function init() {
   renderState(EMPTY_STATE());
   await loadSettings();
   await loadState();
-  // --- UI Overhaul: 3-Tab Workspace Switcher & Theme Toggle ---
+  // --- UI Overhaul: 3-Tab Workspace Switcher, Sliding Thumb, Keyboard & Theme Toggle ---
+  const TAB_ORDER = ["live", "vault", "skills"];
   function activateWorkspaceTab(tabName) {
-    const name = ["live", "vault", "skills"].includes(tabName) ? tabName : "live";
-    for (const t of ["live", "vault", "skills"]) {
+    const name = TAB_ORDER.includes(tabName) ? tabName : "live";
+    const idx = TAB_ORDER.indexOf(name);
+    const thumb = $("seg-thumb");
+    if (thumb) thumb.style.transform = `translateX(${idx * 100}%)`;
+    for (const t of TAB_ORDER) {
       const btn = $(`tab-${t}`);
       const panel = $(`panel-${t}`);
       const active = t === name;
       if (btn) {
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-selected", String(active));
+        btn.setAttribute("tabindex", active ? "0" : "-1");
       }
       if (panel) panel.hidden = !active;
     }
@@ -2320,10 +2328,30 @@ async function init() {
   }
   window.__webxSetTab = activateWorkspaceTab;
 
-  for (const t of ["live", "vault", "skills"]) {
+  for (const t of TAB_ORDER) {
     const btn = $(`tab-${t}`);
     if (btn) btn.addEventListener("click", () => activateWorkspaceTab(t));
   }
+
+  if ($("workspace-tabs")) {
+    $("workspace-tabs").addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const curIdx = TAB_ORDER.findIndex((t) => $(`tab-${t}`) === document.activeElement);
+      if (curIdx < 0) return;
+      e.preventDefault();
+      const nextIdx = e.key === "ArrowRight" ? (curIdx + 1) % TAB_ORDER.length : (curIdx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+      const nextTab = TAB_ORDER[nextIdx];
+      activateWorkspaceTab(nextTab);
+      if ($(`tab-${nextTab}`)) $(`tab-${nextTab}`).focus();
+    });
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("approval-sheet") && !$("approval-sheet").hidden) {
+      e.preventDefault();
+      if ($("approval-cancel")) $("approval-cancel").click();
+    }
+  });
 
   if ($("theme-toggle-btn")) {
     $("theme-toggle-btn").addEventListener("click", () => {

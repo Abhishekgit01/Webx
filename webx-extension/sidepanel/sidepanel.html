@@ -16,14 +16,9 @@
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 40 40">
-              <path d="M20 4 33 9v10c0 8-5.7 14.5-13 17C12.7 33.5 7 27 7 19V9l13-5Z" fill="none" stroke="currentColor"
-                stroke-width="2.2" />
-              <path d="M14 20.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
-                stroke-linejoin="round" />
-            </svg>
+            <span class="brand-dot"></span>
           </span>
-          <strong>Webx</strong>
+          <strong class="brand-wordmark">Webx</strong>
         </div>
 
         <div class="topbar-actions">
@@ -31,9 +26,11 @@
             <span class="state-glyph" aria-hidden="true">●</span>
             <span id="state-label">Ready</span>
           </span>
-          <button class="text-button" id="theme-toggle-btn" type="button" aria-pressed="false"
+          <button class="btn-icon" id="theme-toggle-btn" type="button" aria-pressed="false"
             aria-label="Toggle dark theme" title="Toggle theme">
-            Dark
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            </svg>
           </button>
           <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true"
             aria-label="Toggle spoken voice narration" title="Voice narration">
@@ -52,12 +49,13 @@
       </header>
 
       <nav class="seg-tabs" id="workspace-tabs" role="tablist" aria-label="Webx Workspaces">
+        <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
         <button class="seg-tab active" id="tab-live" type="button" role="tab" data-tab="live" aria-selected="true"
-          aria-controls="panel-live">Live</button>
+          tabindex="0" aria-controls="panel-live">Live</button>
         <button class="seg-tab" id="tab-vault" type="button" role="tab" data-tab="vault" aria-selected="false"
-          aria-controls="panel-vault">Vault</button>
+          tabindex="-1" aria-controls="panel-vault">Vault</button>
         <button class="seg-tab" id="tab-skills" type="button" role="tab" data-tab="skills" aria-selected="false"
-          aria-controls="panel-skills">Skills</button>
+          tabindex="-1" aria-controls="panel-skills">Skills</button>
       </nav>
     </div>
 
@@ -76,7 +74,8 @@
         </div>
       </section>
 
-      <section class="approval-sheet" id="approval-sheet" hidden role="region" aria-labelledby="approval-title">
+      <section class="approval-sheet glass" id="approval-sheet" hidden role="alertdialog" aria-modal="true"
+        aria-labelledby="approval-title">
         <div class="approval-head">
           <span class="approval-badge" aria-hidden="true">!</span>
           <h2 id="approval-title">Needs your approval</h2>
@@ -314,7 +313,8 @@
           </div>
         </details>
         <details id="data-ledger-details" style="margin-top:6px;">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
+          <summary
+            style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
             Where My Data Went (Ledger)</summary>
           <div id="data-ledger-list"></div>
         </details>
@@ -352,7 +352,7 @@
     <footer class="command-dock glass">
       <form class="command-bar" id="command-form">
         <label class="sr-only" for="command-input">Command</label>
-        <input id="command-input" name="command" type="text" placeholder="Ask Webx…" autocomplete="off"
+        <input id="command-input" name="command" type="text" placeholder="Ask Webx to do something…" autocomplete="off"
           spellcheck="false">
         <button class="btn-icon btn--round mic-button" id="mic-button" type="button" aria-label="Start voice command"
           aria-pressed="false" title="Voice command (Alt+Shift+V)">
