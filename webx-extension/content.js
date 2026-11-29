@@ -714,7 +714,7 @@
     if (!text) return null;
 
     let match = text.match(
-      /(?:US\$|USD|CAD|AUD|EUR|GBP|INR|JPY|\$|€|£|¥|₹)\s*(\d{1,3}(?:[,\s]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i
+      /(?:US\$|USD|CAD|AUD|EUR|GBP|INR|Rs\.?|JPY|\$|€|£|¥|₹)\s*(\d{1,3}(?:[,\s]\d{2,3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i
     );
     if (!match) match = text.match(/\b(\d{1,3}(?:[,\s]\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2}))\b/);
     if (!match) return null;
@@ -739,7 +739,7 @@
     if (!currency) {
       if (/€|EUR/i.test(text)) currency = "EUR";
       else if (/£|GBP/i.test(text)) currency = "GBP";
-      else if (/₹|INR/i.test(text)) currency = "INR";
+      else if (/₹|INR|\bRs\.?/i.test(text)) currency = "INR";
       else if (/¥|JPY/i.test(text)) currency = "JPY";
       else if (/CAD/i.test(text)) currency = "CAD";
       else if (/AUD/i.test(text)) currency = "AUD";

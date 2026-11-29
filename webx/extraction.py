@@ -30,7 +30,7 @@ def normalize_price(raw: str, currency_hint: str = "") -> tuple[str, float | Non
             return "£"
         if "€" in src:
             return "€"
-        if "₹" in src:
+        if "₹" in src or re.search(r"\b(?:Rs\.?|INR)\b", src, re.I):
             return "₹"
         if "¥" in src:
             return "¥"
@@ -62,7 +62,10 @@ def normalize_price(raw: str, currency_hint: str = "") -> tuple[str, float | Non
         if parsed.amount is not None:
             value = float(parsed.amount)
             sym = parsed.currency or _detect_symbol(text, currency_hint)
-            if len(sym) > 2:
+            sym_low = sym.strip().lower().rstrip(".")
+            if sym_low in {"rs", "inr"}:
+                sym = "₹"
+            elif len(sym) > 2:
                 sym = _CURRENCY_SYMBOLS.get(sym.upper(), "$")
             return f"{sym}{value:,.2f}", value, "price-parser"
     except Exception:
@@ -268,13 +271,18 @@ def extract_product_with_selectolax(html: str, url: str = "") -> dict[str, Any] 
             if res:
                 return res
 
-    # 6. Regex
+    # 6. Regex (only when product signals exist; never on news/control pages)
     body = tree.body.text(separator=" ", strip=True) if tree.body else ""
-    m = re.search(r"(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*", body)
-    if m:
-        res = _pack(name=title, raw_price=m.group(0), method="text-regex", confidence="low", snippet=m.group(0))
-        if res:
-            return res
+    has_product_signal = bool(
+        tree.css_first("[data-webx-first-product], [itemtype*='Product'], .product-information, .price_color")
+        or re.search(r"\b(add to cart|add to basket|buy now|add to bag|in stock|out of stock)\b", body, re.I)
+    )
+    if has_product_signal:
+        m = re.search(r"(?:US\$|Rs\.?\s?|INR\s?|\$|£|€|₹|¥)\s?\d[\d.,]*", body, re.I)
+        if m:
+            res = _pack(name=title, raw_price=m.group(0), method="text-regex", confidence="low", snippet=m.group(0))
+            if res:
+                return res
     return None
 
 
@@ -337,7 +345,7 @@ def extract_listing_cards(html: str, url: str = "", max_cards: int = 12) -> list
         return []
 
     tree = HTMLParser(html or "")
-    price_re = re.compile(r"(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*")
+    price_re = re.compile(r"(?:US\$|Rs\.?\s?|INR\s?|\$|£|€|₹|¥)\s?\d[\d.,]*", re.I)
     rating_re = re.compile(r"(\d(?:\.\d)?)\s*(?:/\s*5|out of 5|stars?)", re.I)
     reviews_re = re.compile(r"\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b", re.I)
 
@@ -481,10 +489,12 @@ def extract_options(
     if cards:
         return {"tier": "listing", "confidence": "medium", "evidence": cards[0]["source_evidence"], "options": cards}
 
-    # Fallback Tier 1 low-confidence DOM/regex if no listing cards
+    # Fallback Tier 1 DOM selector (never mark regex-only as structured)
     if t1:
-        opt = _make_option(t1, tier="structured", confidence=t1.get("confidence", "low"))
-        return {"tier": "structured", "confidence": opt["confidence"], "evidence": opt["source_evidence"], "options": [opt]}
+        is_regex = "text-regex" in str(t1.get("method") or "")
+        tier_name = "estimated" if is_regex else "structured"
+        opt = _make_option(t1, tier=tier_name, confidence=t1.get("confidence", "low"))
+        return {"tier": tier_name, "confidence": opt["confidence"], "evidence": opt["source_evidence"], "options": [opt]}
 
     # Tier 3: estimated via compact snapshot + local model
     est = extract_estimated_with_model(page, router, url)

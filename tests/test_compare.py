@@ -16,6 +16,34 @@ def test_eu_decimal_commas_and_indian_grouping() -> None:
     d3, v3, m3 = normalize_price("₹1,29,999")
     assert v3 == 129999.0 and d3 == "₹129,999.00" and m3 == "indian-grouping"
 
+    d4, v4, _ = normalize_price("Rs. 500")
+    assert v4 == 500.0 and d4 == "₹500.00"
+
+    d5, v5, _ = normalize_price("INR 1,29,999")
+    assert v5 == 129999.0 and d5 == "₹129,999.00"
+
+    d6, v6, _ = normalize_price("Rs 49,999")
+    assert v6 == 49999.0 and d6 == "₹49,999.00"
+
+
+def test_regex_only_without_product_signal_is_unreadable_and_never_scored() -> None:
+    from webx.extraction import extract_options
+    from webx.scoring import score_options
+
+    news_html = "<html><body><h1>World News</h1><p>Subscribe today for just €1.00 per month.</p></body></html>"
+    out = extract_options(news_html, "https://news.example/en")
+    assert out["tier"] == "unreadable"
+    assert out["options"] == []
+
+    # Even with a product signal, regex-only is tier="estimated", never "structured", and never enters scoring
+    prod_html = "<html><body><h1>Basic Tee</h1><p>Rs. 500</p><button>Add to cart</button></body></html>"
+    out2 = extract_options(prod_html, "https://shop.example/tee")
+    assert out2["tier"] == "estimated"
+    assert out2["options"][0]["price"] == "₹500.00"
+    assert out2["options"][0]["currency"] == "INR"
+    scored = score_options(out2["options"])
+    assert scored["comparable_count"] == 0
+
 
 def test_strikethrough_skipped_and_sale_flagged() -> None:
     html = """

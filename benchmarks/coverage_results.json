@@ -1,10 +1,22 @@
 {
-  "run_at": "2026-11-29T06:27:11+00:00",
+  "run_at": "2026-11-29T06:44:38+00:00",
+  "router_model": "gemma3:4b",
   "total": 30,
-  "tier_counts": {
-    "structured": 12,
+  "router_off_baseline": {
+    "structured": 11,
     "listing": 8,
-    "unreadable": 10
+    "estimated": 0,
+    "unreadable": 11,
+    "total": 30
+  },
+  "tier_counts": {
+    "structured": 9,
+    "listing": 9,
+    "unreadable": 7,
+    "estimated": 5
+  },
+  "failure_counts": {
+    "no_price": 1
   },
   "results": [
     {
@@ -13,11 +25,14 @@
       "category": "books_media",
       "url": "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "\u00a351.77",
       "confidence": "low",
-      "ms": 4011,
-      "shot": "coverage_shots/01-books_media.png"
+      "method": "selectolax:.price_color+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "\u00a351.77",
+      "failure_category": null,
+      "ms": 4195,
+      "shot": "benchmarks/coverage_shots/01-books_media.png"
     },
     {
       "id": 2,
@@ -25,11 +40,14 @@
       "category": "books_media",
       "url": "https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "\u00a353.74",
       "confidence": "low",
-      "ms": 3952,
-      "shot": "coverage_shots/02-books_media.png"
+      "method": "selectolax:.price_color+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "\u00a353.74",
+      "failure_category": null,
+      "ms": 3730,
+      "shot": "benchmarks/coverage_shots/02-books_media.png"
     },
     {
       "id": 3,
@@ -37,11 +55,14 @@
       "category": "books_media",
       "url": "https://books.toscrape.com/catalogue/soumission_998/index.html",
       "tier": "listing",
-      "options_count": 2,
-      "sample_price": "\u00a353.74",
       "confidence": "medium",
-      "ms": 8518,
-      "shot": "coverage_shots/03-books_media.png"
+      "method": "listing-card+price-parser",
+      "options_count": 2,
+      "actual_cards": null,
+      "sample_price": "\u00a353.74",
+      "failure_category": null,
+      "ms": 3716,
+      "shot": "benchmarks/coverage_shots/03-books_media.png"
     },
     {
       "id": 4,
@@ -49,11 +70,14 @@
       "category": "books_media",
       "url": "https://books.toscrape.com/catalogue/sharp-objects_997/index.html",
       "tier": "listing",
-      "options_count": 3,
-      "sample_price": "\u00a350.10",
       "confidence": "medium",
-      "ms": 7479,
-      "shot": "coverage_shots/04-books_media.png"
+      "method": "listing-card+price-parser",
+      "options_count": 3,
+      "actual_cards": null,
+      "sample_price": "\u00a350.10",
+      "failure_category": null,
+      "ms": 3216,
+      "shot": "benchmarks/coverage_shots/04-books_media.png"
     },
     {
       "id": 5,
@@ -61,11 +85,14 @@
       "category": "books_media",
       "url": "https://books.toscrape.com/catalogue/page-1.html",
       "tier": "listing",
-      "options_count": 12,
-      "sample_price": "\u00a351.77",
       "confidence": "medium",
-      "ms": 9356,
-      "shot": "coverage_shots/05-books_media.png"
+      "method": "listing-card+price-parser",
+      "options_count": 12,
+      "actual_cards": null,
+      "sample_price": "\u00a351.77",
+      "failure_category": null,
+      "ms": 3557,
+      "shot": "benchmarks/coverage_shots/05-books_media.png"
     },
     {
       "id": 6,
@@ -73,24 +100,29 @@
       "category": "books_media",
       "url": "https://books.toscrape.com/catalogue/category/books/mystery_3/index.html",
       "tier": "listing",
-      "options_count": 12,
-      "sample_price": "\u00a347.82",
       "confidence": "medium",
-      "ms": 12446,
-      "shot": "coverage_shots/06-books_media.png"
+      "method": "listing-card+price-parser",
+      "options_count": 12,
+      "actual_cards": null,
+      "sample_price": "\u00a347.82",
+      "failure_category": null,
+      "ms": 3717,
+      "shot": "benchmarks/coverage_shots/06-books_media.png"
     },
     {
       "id": 7,
       "name": "WebScraper.io - Product 60",
       "category": "electronics_tech",
       "url": "https://webscraper.io/test-sites/e-commerce/allinone/product/60",
-      "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
-      "confidence": "none",
-      "ms": 15063,
-      "shot": null,
-      "error": "Page.goto: Timeout 15000ms exceeded.\nCall log:\n  - navigating to \"https://webscraper.io/test-sites/e-commerce/allinone/p"
+      "tier": "structured",
+      "confidence": "high",
+      "method": "selectolax:microdata+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$295.99",
+      "failure_category": null,
+      "ms": 2948,
+      "shot": "benchmarks/coverage_shots/07-electronics_tech.png"
     },
     {
       "id": 8,
@@ -98,11 +130,14 @@
       "category": "electronics_tech",
       "url": "https://webscraper.io/test-sites/e-commerce/allinone/product/61",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$299.00",
       "confidence": "high",
-      "ms": 5054,
-      "shot": "coverage_shots/08-electronics_tech.png"
+      "method": "selectolax:microdata+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$299.00",
+      "failure_category": null,
+      "ms": 2616,
+      "shot": "benchmarks/coverage_shots/08-electronics_tech.png"
     },
     {
       "id": 9,
@@ -110,11 +145,14 @@
       "category": "electronics_tech",
       "url": "https://webscraper.io/test-sites/e-commerce/allinone/computers/laptops",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$295.99",
       "confidence": "high",
-      "ms": 2870,
-      "shot": "coverage_shots/09-electronics_tech.png"
+      "method": "selectolax:microdata+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$295.99",
+      "failure_category": null,
+      "ms": 3530,
+      "shot": "benchmarks/coverage_shots/09-electronics_tech.png"
     },
     {
       "id": 10,
@@ -122,35 +160,44 @@
       "category": "electronics_tech",
       "url": "https://webscraper.io/test-sites/e-commerce/allinone/computers/tablets",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$69.99",
       "confidence": "high",
-      "ms": 2982,
-      "shot": "coverage_shots/10-electronics_tech.png"
+      "method": "selectolax:microdata+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$69.99",
+      "failure_category": null,
+      "ms": 2702,
+      "shot": "benchmarks/coverage_shots/10-electronics_tech.png"
     },
     {
       "id": 11,
       "name": "DemoBlaze - Samsung Galaxy S6",
       "category": "electronics_tech",
       "url": "https://www.demoblaze.com/prod.html?idp_=1",
-      "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$360.00",
-      "confidence": "low",
-      "ms": 4393,
-      "shot": "coverage_shots/11-electronics_tech.png"
+      "tier": "unreadable",
+      "confidence": "none",
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": "no_price",
+      "ms": 11263,
+      "shot": "benchmarks/coverage_shots/11-electronics_tech.png"
     },
     {
       "id": 12,
       "name": "DemoBlaze - Nokia Lumia 1520",
       "category": "electronics_tech",
       "url": "https://www.demoblaze.com/prod.html?idp_=2",
-      "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$820.00",
+      "tier": "estimated",
       "confidence": "low",
-      "ms": 3539,
-      "shot": "coverage_shots/12-electronics_tech.png"
+      "method": "selectolax:text-regex+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$820.00",
+      "failure_category": null,
+      "ms": 3400,
+      "shot": "benchmarks/coverage_shots/12-electronics_tech.png"
     },
     {
       "id": 13,
@@ -158,23 +205,29 @@
       "category": "home_retail",
       "url": "https://www.ikea.com/us/en/p/fado-table-lamp-white-70096377/",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$29.99",
       "confidence": "high",
-      "ms": 6709,
-      "shot": null
+      "method": "selectolax:json-ld+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$29.99",
+      "failure_category": null,
+      "ms": 8479,
+      "shot": "benchmarks/coverage_shots/13-home_retail.png"
     },
     {
       "id": 14,
       "name": "IKEA US - LAMPAN Table Lamp",
       "category": "home_retail",
       "url": "https://www.ikea.com/us/en/p/lampan-table-lamp-white-20046988/",
-      "tier": "structured",
-      "options_count": 1,
-      "sample_price": "$10.00",
+      "tier": "estimated",
       "confidence": "low",
-      "ms": 4290,
-      "shot": null
+      "method": "selectolax:text-regex+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "$10.00",
+      "failure_category": null,
+      "ms": 10698,
+      "shot": "benchmarks/coverage_shots/14-home_retail.png"
     },
     {
       "id": 15,
@@ -182,11 +235,14 @@
       "category": "home_retail",
       "url": "https://www.ikea.com/us/en/cat/table-lamps-10732/",
       "tier": "listing",
-      "options_count": 12,
-      "sample_price": "$29.00",
       "confidence": "medium",
-      "ms": 3543,
-      "shot": null
+      "method": "listing-card+price-parser",
+      "options_count": 12,
+      "actual_cards": null,
+      "sample_price": "$29.00",
+      "failure_category": null,
+      "ms": 3284,
+      "shot": "benchmarks/coverage_shots/15-home_retail.png"
     },
     {
       "id": 16,
@@ -194,11 +250,14 @@
       "category": "home_retail",
       "url": "https://www.ikea.com/gb/en/",
       "tier": "listing",
-      "options_count": 7,
-      "sample_price": "\u00a335.00",
       "confidence": "medium",
-      "ms": 5591,
-      "shot": null
+      "method": "listing-card+price-parser",
+      "options_count": 7,
+      "actual_cards": null,
+      "sample_price": "\u00a335.00",
+      "failure_category": null,
+      "ms": 5609,
+      "shot": "benchmarks/coverage_shots/16-home_retail.png"
     },
     {
       "id": 17,
@@ -206,11 +265,14 @@
       "category": "home_retail",
       "url": "https://scrapeme.live/shop/Bulbasaur/",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "\u00a363.00",
       "confidence": "high",
-      "ms": 10631,
-      "shot": null
+      "method": "selectolax:json-ld+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "\u00a363.00",
+      "failure_category": null,
+      "ms": 9156,
+      "shot": "benchmarks/coverage_shots/17-home_retail.png"
     },
     {
       "id": 18,
@@ -218,59 +280,74 @@
       "category": "home_retail",
       "url": "https://scrapeme.live/shop/Ivysaur/",
       "tier": "structured",
-      "options_count": 1,
-      "sample_price": "\u00a387.00",
       "confidence": "high",
-      "ms": 5457,
-      "shot": null
+      "method": "selectolax:json-ld+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "\u00a387.00",
+      "failure_category": null,
+      "ms": 6068,
+      "shot": "benchmarks/coverage_shots/18-home_retail.png"
     },
     {
       "id": 19,
       "name": "AutomationExercise - Blue Top",
       "category": "apparel_general",
       "url": "https://automationexercise.com/product_details/1",
-      "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
-      "confidence": "none",
-      "ms": 4396,
-      "shot": null
+      "tier": "estimated",
+      "confidence": "low",
+      "method": "selectolax:text-regex+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "Rs500.00",
+      "failure_category": null,
+      "ms": 4748,
+      "shot": "benchmarks/coverage_shots/19-apparel_general.png"
     },
     {
       "id": 20,
       "name": "AutomationExercise - Men Tshirt",
       "category": "apparel_general",
       "url": "https://automationexercise.com/product_details/2",
-      "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
-      "confidence": "none",
-      "ms": 3623,
-      "shot": null
+      "tier": "estimated",
+      "confidence": "low",
+      "method": "selectolax:text-regex+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "Rs400.00",
+      "failure_category": null,
+      "ms": 3758,
+      "shot": "benchmarks/coverage_shots/20-apparel_general.png"
     },
     {
       "id": 21,
       "name": "AutomationExercise - Sleeveless Dress",
       "category": "apparel_general",
       "url": "https://automationexercise.com/product_details/3",
-      "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
-      "confidence": "none",
-      "ms": 3389,
-      "shot": null
+      "tier": "estimated",
+      "confidence": "low",
+      "method": "selectolax:text-regex+price-parser",
+      "options_count": 1,
+      "actual_cards": null,
+      "sample_price": "Rs1,000.00",
+      "failure_category": null,
+      "ms": 3868,
+      "shot": "benchmarks/coverage_shots/21-apparel_general.png"
     },
     {
       "id": 22,
       "name": "AutomationExercise - Products Listing",
       "category": "apparel_general",
       "url": "https://automationexercise.com/products",
-      "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
-      "confidence": "none",
-      "ms": 5286,
-      "shot": null
+      "tier": "listing",
+      "confidence": "medium",
+      "method": "listing-card+price-parser",
+      "options_count": 12,
+      "actual_cards": null,
+      "sample_price": "Rs500.00",
+      "failure_category": null,
+      "ms": 3968,
+      "shot": "benchmarks/coverage_shots/22-apparel_general.png"
     },
     {
       "id": 23,
@@ -278,11 +355,14 @@
       "category": "apparel_general",
       "url": "https://scrapeme.live/shop/",
       "tier": "listing",
-      "options_count": 12,
-      "sample_price": "\u00a363.00",
       "confidence": "medium",
-      "ms": 4855,
-      "shot": null
+      "method": "listing-card+price-parser",
+      "options_count": 12,
+      "actual_cards": null,
+      "sample_price": "\u00a363.00",
+      "failure_category": null,
+      "ms": 6760,
+      "shot": "benchmarks/coverage_shots/23-apparel_general.png"
     },
     {
       "id": 24,
@@ -290,11 +370,14 @@
       "category": "apparel_general",
       "url": "https://www.demoblaze.com/",
       "tier": "listing",
-      "options_count": 9,
-      "sample_price": "$360.00",
       "confidence": "medium",
-      "ms": 3688,
-      "shot": null
+      "method": "listing-card+price-parser",
+      "options_count": 9,
+      "actual_cards": null,
+      "sample_price": "$360.00",
+      "failure_category": null,
+      "ms": 4133,
+      "shot": "benchmarks/coverage_shots/24-apparel_general.png"
     },
     {
       "id": 25,
@@ -302,11 +385,14 @@
       "category": "reference_control",
       "url": "https://example.com/",
       "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
       "confidence": "none",
-      "ms": 2478,
-      "shot": null
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": null,
+      "ms": 9037,
+      "shot": "benchmarks/coverage_shots/25-reference_control.png"
     },
     {
       "id": 26,
@@ -314,11 +400,14 @@
       "category": "reference_control",
       "url": "https://httpbin.org/html",
       "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
       "confidence": "none",
-      "ms": 3097,
-      "shot": null
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": null,
+      "ms": 5610,
+      "shot": "benchmarks/coverage_shots/26-reference_control.png"
     },
     {
       "id": 27,
@@ -326,11 +415,14 @@
       "category": "reference_control",
       "url": "https://en.wikipedia.org/wiki/Web_browser",
       "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
       "confidence": "none",
-      "ms": 3170,
-      "shot": null
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": null,
+      "ms": 5549,
+      "shot": "benchmarks/coverage_shots/27-reference_control.png"
     },
     {
       "id": 28,
@@ -338,11 +430,14 @@
       "category": "reference_control",
       "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document",
       "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
       "confidence": "none",
-      "ms": 2987,
-      "shot": null
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": null,
+      "ms": 5933,
+      "shot": "benchmarks/coverage_shots/28-reference_control.png"
     },
     {
       "id": 29,
@@ -350,23 +445,29 @@
       "category": "reference_control",
       "url": "https://www.python.org/",
       "tier": "unreadable",
-      "options_count": 0,
-      "sample_price": null,
       "confidence": "none",
-      "ms": 3091,
-      "shot": null
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": null,
+      "ms": 4566,
+      "shot": "benchmarks/coverage_shots/29-reference_control.png"
     },
     {
       "id": 30,
       "name": "Le Monde (EN)",
       "category": "reference_control",
       "url": "https://www.lemonde.fr/en/",
-      "tier": "structured",
-      "options_count": 1,
-      "sample_price": "\u20ac1.00",
-      "confidence": "low",
-      "ms": 3437,
-      "shot": null
+      "tier": "unreadable",
+      "confidence": "none",
+      "method": "none",
+      "options_count": 0,
+      "actual_cards": null,
+      "sample_price": null,
+      "failure_category": null,
+      "ms": 5325,
+      "shot": "benchmarks/coverage_shots/30-reference_control.png"
     }
   ]
 }
