@@ -231,3 +231,52 @@ def test_rank_answers_across_pages_and_narration() -> None:
 
     empty_narration = build_narration("How much is the cancellation fee?", [])
     assert "couldn't find" in empty_narration.lower()
+
+
+def test_question_echo_penalized_and_tab_diversity():
+    question = "What is the cancellation fee or return window?"
+    pages = [
+        {
+            "tab_id": 1,
+            "title": "Prompt Checklist",
+            "url": "https://chat.local/thread",
+            "blocks": [
+                {
+                    "text": "Open 2 tabs and ask: What is the cancellation fee or return window?",
+                    "heading": "Test Steps",
+                    "tag": "p",
+                    "selector": "#prompt-1",
+                    "block_idx": 0,
+                    "in_main": True,
+                },
+                {
+                    "text": "Also ask: What is the cancellation fee or return window?",
+                    "heading": "Test Steps",
+                    "tag": "p",
+                    "selector": "#prompt-2",
+                    "block_idx": 1,
+                    "in_main": True,
+                },
+            ],
+        },
+        {
+            "tab_id": 2,
+            "title": "IndiGo Cancellation Policy",
+            "url": "https://airline.local/policy",
+            "blocks": [
+                {
+                    "text": "Domestic flight cancellations incur a ₹3,000 fee up to 3 days before departure",
+                    "heading": "Cancellation Fee",
+                    "tag": "p",
+                    "selector": "#fee-rule",
+                    "block_idx": 0,
+                    "in_main": True,
+                }
+            ],
+        },
+    ]
+
+    citations = rank_answers_across_pages(question, pages, top_k=3)
+    assert citations, "Expected at least one ranked citation"
+    assert citations[0]["tab_id"] == 2
+    assert "₹3,000" in citations[0]["quote"]

@@ -1534,6 +1534,11 @@ function bindEvents() {
       if (res && res.topMatch && res.topMatch.tabId) {
         lastTaskTabId = res.topMatch.tabId;
       }
+      const scanEl = $("task-scan-status");
+      if (scanEl && res && typeof res.totalTabsCount === "number") {
+        scanEl.hidden = false;
+        scanEl.textContent = `Scanned ${res.scannedTabsCount || 0} of ${res.totalTabsCount} open tabs`;
+      }
       const list = $("task-answers-list");
       if (list) {
         list.hidden = false;

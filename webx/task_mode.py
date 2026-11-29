@@ -485,6 +485,31 @@ def score_block(
         if block.get("trafilatura_match"):
             score += 0.6
 
+    # Question-echo & interrogative penalty: blocks that merely repeat the question
+    # or end in '?' without a concrete answer signal should not win over policy answers.
+    q_norm = _clean_ws(question).lower().rstrip("?.! ")
+    t_norm = _clean_ws(text).lower().rstrip("?.! ")
+    has_concrete_answer = bool(
+        _FEE_CURRENCY_OR_PCT_RE.search(text)
+        or _DEADLINE_BLOCK_RE.search(text)
+        or re.search(r"\b(?:incur|applies|non-refundable|full\s+refund|partial\s+refund|eligible|required)\b", text, re.I)
+    )
+    overlap_ratio = (len(q_tokens & b_tokens) / len(q_tokens)) if q_tokens else 0.0
+    is_question_echo = bool(
+        q_norm
+        and (
+            q_norm == t_norm
+            or (len(q_norm) >= 14 and q_norm in t_norm and not has_concrete_answer)
+            or (len(q_tokens) >= 3 and overlap_ratio >= 0.8 and ("?" in text or t_norm.startswith("open ")))
+        )
+    )
+    if is_question_echo and not has_concrete_answer:
+        score -= 7.0
+    elif text.strip().endswith("?") and not has_concrete_answer:
+        score -= 4.5
+    elif ("fee" in signals or "deadline" in signals) and not has_concrete_answer:
+        score -= 2.0
+
     # Noise penalty for footer/cookie/nav boilerplate
     if (
         _BOILERPLATE_COPYRIGHT_RE.search(text)
@@ -550,7 +575,35 @@ def rank_answers_across_pages(
 
     candidates.sort(key=lambda item: (-item[0], item[1], item[2]))
     limit = max(0, top_k)
-    return [item[3] for item in candidates[:limit]]
+    if limit == 0:
+        return []
+
+    distinct_tabs = {
+        (item[3].get("tab_id") if item[3].get("tab_id") is not None else item[3].get("url") or item[1])
+        for item in candidates
+    }
+    if len(distinct_tabs) < 2:
+        return [item[3] for item in candidates[:limit]]
+
+    max_per_tab = 2
+    per_tab_counts: dict[Any, int] = {}
+    selected: list[dict[str, Any]] = []
+    overflow: list[dict[str, Any]] = []
+    for item in candidates:
+        cit = item[3]
+        tab_key = cit.get("tab_id") if cit.get("tab_id") is not None else (cit.get("url") or item[1])
+        cnt = per_tab_counts.get(tab_key, 0)
+        if cnt < max_per_tab:
+            per_tab_counts[tab_key] = cnt + 1
+            selected.append(cit)
+            if len(selected) >= limit:
+                break
+        else:
+            overflow.append(cit)
+
+    if len(selected) < limit:
+        selected.extend(overflow[: limit - len(selected)])
+    return selected[:limit]
 
 
 def build_narration(question: str, citations: list[dict[str, Any]]) -> str:

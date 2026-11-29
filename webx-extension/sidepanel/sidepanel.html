@@ -111,6 +111,7 @@
           <input id="task-question-input" type="text" placeholder="Ask about deadlines, fees, requirements…" />
           <button class="btn-primary" id="task-ask-btn" type="button">Find answer</button>
         </div>
+        <p class="field-note" id="task-scan-status" hidden></p>
         <div id="task-answers-list" hidden></div>
       </section>
 
@@ -120,7 +121,9 @@
           <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
         </div>
         <details id="profile-vault-details">
-          <summary style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">Local Profile Vault (device-only)</summary>
+          <summary
+            style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
+            Local Profile Vault (device-only)</summary>
           <div class="action-row" style="margin:8px 0;">
             <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
             <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
@@ -139,7 +142,8 @@
             <label class="vault-field"><span>Website</span><input id="pv-website" type="url" /></label>
             <label class="vault-field"><span>GitHub</span><input id="pv-github" type="url" /></label>
             <label class="vault-field"><span>LinkedIn</span><input id="pv-linkedin" type="url" /></label>
-            <label class="vault-field vault-field-full"><span>Bio / Notes</span><textarea id="pv-bio_notes" rows="2"></textarea></label>
+            <label class="vault-field vault-field-full"><span>Bio / Notes</span><textarea id="pv-bio_notes"
+                rows="2"></textarea></label>
           </div>
         </details>
         <div id="autopilot-mapping" hidden></div>

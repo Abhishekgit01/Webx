@@ -2750,6 +2750,29 @@ function scoreTaskBlock(question, block, signals) {
     matchedSignals.push("exception");
   }
 
+  // Question-echo & interrogative penalty
+  const qNorm = String(question || "").replace(/\s+/g, " ").trim().toLowerCase().replace(/[?.! ]+$/, "");
+  const tNorm = text.replace(/\s+/g, " ").trim().toLowerCase().replace(/[?.! ]+$/, "");
+  const hasConcreteAnswer = /(?:US\$|\$|£|€|₹)\s*\d+(?:[.,]\d+)?|\d+%|\b\d+\s*(?:business\s+)?(?:days?|hours?|weeks?|months?)\b|\bwithin\s+\d+|\b(?:incur|applies|non-refundable|full\s+refund|partial\s+refund|eligible|required)\b/i.test(text);
+  const qSet = new Set(qTokens);
+  const overlapCount = qTokens.filter((qt) => bSet.has(qt)).length;
+  const overlapRatio = qTokens.length ? overlapCount / qTokens.length : 0;
+  const isQuestionEcho = Boolean(
+    qNorm && (
+      qNorm === tNorm ||
+      (qNorm.length >= 14 && tNorm.includes(qNorm) && !hasConcreteAnswer) ||
+      (qSet.size >= 3 && overlapRatio >= 0.8 && (text.includes("?") || tNorm.startsWith("open ")))
+    )
+  );
+  if (isQuestionEcho && !hasConcreteAnswer) {
+    score -= 7.0;
+  } else if (text.trim().endsWith("?") && !hasConcreteAnswer) {
+    score -= 4.5;
+  } else if ((signals.has("fee") || signals.has("deadline")) && !hasConcreteAnswer) {
+    score -= 2.0;
+  }
+  score = Math.max(0, score);
+
   const confidence = score >= 5.5 ? "high" : score >= 2.5 ? "medium" : "low";
   return { score, matchedSignals, confidence };
 }
@@ -2780,11 +2803,13 @@ async function askTaskMode(payload = {}) {
 
   const signals = classifyQuestionSignals(question);
   const candidates = [];
+  let scannedTabsCount = 0;
+  const totalTabsCount = targetTabs.length;
 
   for (const tab of targetTabs) {
-    await ensureContentScript(tab.id).catch(() => { });
     const res = await sendToTab(tab.id, "task:extractBlocks", null, 5000).catch(() => null);
     if (!res || !res.ok || !Array.isArray(res.blocks)) continue;
+    scannedTabsCount += 1;
     for (const block of res.blocks) {
       const scored = scoreTaskBlock(question, block, signals);
       if (scored.score > 0) {
@@ -2805,7 +2830,29 @@ async function askTaskMode(payload = {}) {
   }
 
   candidates.sort((a, b) => b.score - a.score);
-  const citations = candidates.slice(0, 3);
+  const distinctTabs = new Set(candidates.map((c) => c.tabId));
+  let citations;
+  if (distinctTabs.size >= 2) {
+    const perTab = new Map();
+    const selected = [];
+    const overflow = [];
+    for (const c of candidates) {
+      const cnt = perTab.get(c.tabId) || 0;
+      if (cnt < 2) {
+        perTab.set(c.tabId, cnt + 1);
+        selected.push(c);
+        if (selected.length >= 3) break;
+      } else {
+        overflow.push(c);
+      }
+    }
+    while (selected.length < 3 && overflow.length) {
+      selected.push(overflow.shift());
+    }
+    citations = selected;
+  } else {
+    citations = candidates.slice(0, 3);
+  }
   const top = citations[0] || null;
 
   if (top) {
@@ -2840,7 +2887,7 @@ async function askTaskMode(payload = {}) {
   loopState.receiptBuilder = rb;
   loopState.lastReceipt = receipt;
 
-  return { ok: true, question, citations, topMatch: top, spokenText, receipt };
+  return { ok: true, question, citations, topMatch: top, spokenText, receipt, scannedTabsCount, totalTabsCount };
 }
 
 async function focusTaskCitation(payload = {}) {
