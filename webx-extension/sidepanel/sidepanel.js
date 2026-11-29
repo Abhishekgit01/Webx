@@ -1089,6 +1089,15 @@ async function submitCommand(text, options = {}) {
   }
 
   if (
+    /(?:build\s+(?:a\s+|me\s+a\s+)?(?:calculator|checklist|decision\s+board|timeline|mini-?app)|turn\s+this\s+into\s+a\s+(?:checklist|calculator|decision\s+board)|generate\s+mini-?app|create\s+decision\s+board)/i.test(command) &&
+    typeof window.__webxComposeCanvas === "function"
+  ) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return window.__webxComposeCanvas(command);
+  }
+
+  if (
     (/\?$/.test(command) || /^(?:what|when|how|where|can\s+i|is\s+there)\b/i.test(command)) &&
     !/\b(compare|price|reset|search\s+tabs)\b/i.test(command) &&
     typeof window.__webxAskTaskQuestion === "function"
@@ -1180,6 +1189,10 @@ function bindEvents() {
   document.querySelector(".quick-actions").addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
+    if (button.dataset.action === "composeCanvas" && typeof window.__webxComposeCanvas === "function") {
+      window.__webxComposeCanvas("");
+      return;
+    }
     if (button.dataset.action === "briefTabs" && typeof window.__webxBriefTabs === "function") {
       window.__webxBriefTabs();
       return;
@@ -2262,6 +2275,9 @@ function bindEvents() {
       case "brief_tabs":
         runTwoVoiceBriefingUi();
         break;
+      case "compose_canvas":
+        runCanvasComposeUi("");
+        break;
       case "circle_search":
         send("circle:start").then((r) => {
           if (r && r.ok) showToast("Draw a circle on the page to search or explain.");
@@ -2746,6 +2762,81 @@ function bindEvents() {
       briefingState.currentIdx = next;
       renderBriefingActiveTurn();
       if (briefingState.playing) playBriefingTurn(next);
+    });
+  }
+
+  // --- Webx Canvas: Declarative Generative UI ---
+  let activeCanvasSpec = null;
+
+  async function runCanvasComposeUi(goal = "") {
+    const card = $("canvas-stage-card");
+    const statusEl = $("canvas-stage-status");
+    const mount = $("canvas-mount");
+    const appEl = document.querySelector(".app");
+    if (!card || !mount) return null;
+
+    if ($("empty-state")) $("empty-state").hidden = true;
+    card.hidden = false;
+    card.classList.add("is-scanning");
+    if (appEl) appEl.dataset.busy = "true";
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Composing declarative mini-app from open tabs…";
+    }
+    mount.textContent = "";
+
+    try {
+      const res = await send("canvas:compose", { goal });
+      if (!res || !res.ok || !res.spec) {
+        if (statusEl) statusEl.textContent = (res && res.error) || "Could not compose mini-app.";
+        return res;
+      }
+      activeCanvasSpec = res.spec;
+      if (statusEl) statusEl.hidden = true;
+
+      if (window.WebxCanvasRenderer && typeof window.WebxCanvasRenderer.render === "function") {
+        window.WebxCanvasRenderer.render(mount, res.spec, {
+          onFocusTab: (tabId) => {
+            send("tab:focus", { tabId }).catch(() => { });
+          },
+          onAction: (act) => {
+            if (act && act.intent === "speak_summary") {
+              const spoken = `${res.spec.title || "Webx Canvas"}. ${res.spec.subtitle || ""}`;
+              speak(spoken, `canvas-${Date.now()}`);
+            } else if (act && act.intent === "export_sheets") {
+              send("table:openSheets").catch(() => { });
+            } else if (act && act.intent === "focus_tab" && act.payload && act.payload.tabId) {
+              send("tab:focus", { tabId: act.payload.tabId }).catch(() => { });
+            }
+          },
+        });
+      }
+      showToast(`Generated ${res.spec.title || "mini-app"}`);
+      return res;
+    } catch (err) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = messageOf(err);
+      }
+      return null;
+    } finally {
+      card.classList.remove("is-scanning");
+      if (appEl) appEl.dataset.busy = "false";
+    }
+  }
+  window.__webxComposeCanvas = runCanvasComposeUi;
+
+  if ($("canvas-expand-btn")) {
+    $("canvas-expand-btn").addEventListener("click", () => {
+      if (chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: chrome.runtime.getURL("workspace.html"), active: true }).catch(() => { });
+      }
+    });
+  }
+  if ($("canvas-speak-btn")) {
+    $("canvas-speak-btn").addEventListener("click", () => {
+      if (!activeCanvasSpec) return;
+      speak(`${activeCanvasSpec.title || "Webx Canvas"}. ${activeCanvasSpec.subtitle || ""}`, `canvas-${Date.now()}`);
     });
   }
 

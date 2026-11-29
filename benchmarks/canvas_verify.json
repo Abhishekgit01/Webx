@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "calc_before": "\u20b93,838 / mo",
+  "calc_after": "\u20b91,919 / mo",
+  "checklist_progress": "1/2 done (50%)",
+  "checklist_persisted": true,
+  "workspace_badge": "Declarative UI \u00b7 Zero-Eval Verified",
+  "overflow_at_360": false,
+  "small_controls": [],
+  "zero_innerHTML_and_eval": true,
+  "receipt_actions": [
+    "canvas_compose",
+    "canvas_compose"
+  ]
+}

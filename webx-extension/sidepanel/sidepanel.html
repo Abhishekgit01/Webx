@@ -138,9 +138,12 @@
           </div>
           <p class="field-note" id="briefing-status" hidden></p>
           <div class="briefing-controls" id="briefing-controls" hidden>
-            <button class="btn-icon" id="briefing-prev-btn" type="button" aria-label="Previous turn" title="Previous turn">⏮</button>
-            <button class="btn-primary btn--round briefing-play-btn" id="briefing-play-btn" type="button" aria-label="Play briefing" title="Play / Pause">▶</button>
-            <button class="btn-icon" id="briefing-next-btn" type="button" aria-label="Next turn" title="Next turn">⏭</button>
+            <button class="btn-icon" id="briefing-prev-btn" type="button" aria-label="Previous turn"
+              title="Previous turn">⏮</button>
+            <button class="btn-primary btn--round briefing-play-btn" id="briefing-play-btn" type="button"
+              aria-label="Play briefing" title="Play / Pause">▶</button>
+            <button class="btn-icon" id="briefing-next-btn" type="button" aria-label="Next turn"
+              title="Next turn">⏭</button>
             <div class="briefing-eq" id="briefing-eq" aria-hidden="true">
               <span class="eq-bar"></span>
               <span class="eq-bar"></span>
@@ -151,6 +154,18 @@
             <span class="tag" id="briefing-progress">Turn 1 of 4</span>
           </div>
           <ol class="briefing-transcript" id="briefing-transcript"></ol>
+        </section>
+
+        <section class="card glass" id="canvas-stage-card" aria-labelledby="canvas-stage-title" hidden>
+          <div class="card-head">
+            <h2 id="canvas-stage-title">Webx Canvas</h2>
+            <div class="action-row" style="gap:6px;">
+              <button class="text-button" id="canvas-speak-btn" type="button">Speak summary</button>
+              <button class="btn-secondary" id="canvas-expand-btn" type="button">Expand tab</button>
+            </div>
+          </div>
+          <p class="field-note" id="canvas-stage-status" hidden></p>
+          <div id="canvas-mount"></div>
         </section>
 
         <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
@@ -429,6 +444,7 @@
 
       <div class="quick-actions" role="group" aria-label="Quick actions">
         <button class="chip" id="explain-mode-toggle" type="button" aria-pressed="false">Explain Mode</button>
+        <button class="chip" id="compose-canvas-btn" type="button" data-action="composeCanvas">Generate mini-app</button>
         <button class="chip" id="brief-tabs-btn" type="button" data-action="briefTabs">Brief open tabs</button>
         <button class="chip" id="organize-tabs-btn" type="button" data-action="organizeTabs">Organize tabs</button>
         <button class="chip" type="button" data-action="compare">Compare search</button>
@@ -503,6 +519,7 @@
   <script src="../receipt.js"></script>
   <script src="../vault.js"></script>
   <script src="../skills_recorder.js"></script>
+  <script src="../canvas_renderer.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 

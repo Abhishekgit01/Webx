@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from webx.canvas_gen import CanvasComposer
 from webx.cursor_explain import CursorExplainEngine
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
@@ -71,6 +72,7 @@ def create_bridge_server(
     stt_provider: Any | None = None,
     vision_engine: Any | None = None,
     briefing_engine: Any | None = None,
+    canvas_composer: Any | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
     llm = llm_provider or OpenAICompatibleLLMProvider(
@@ -84,6 +86,7 @@ def create_bridge_server(
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
     vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
     briefing = briefing_engine or TabBriefingEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
+    canvas = canvas_composer or CanvasComposer(model=DEFAULT_OLLAMA_MODEL)
 
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_cors_headers(self) -> None:
@@ -178,6 +181,17 @@ def create_bridge_server(
                     data = {}
                 tabs = data.get("tabs") if isinstance(data.get("tabs"), list) else []
                 res = briefing.generate(tabs)
+                self._send_json(200, res)
+                return
+
+            if path == "/compose_canvas":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                tabs = data.get("tabs") if isinstance(data.get("tabs"), list) else []
+                goal = str(data.get("goal") or "")
+                res = canvas.compose(goal=goal, tabs=tabs)
                 self._send_json(200, res)
                 return
 

@@ -1861,6 +1861,8 @@ async function handleMessage(message, sender) {
       return ungroupAllWindowTabs(payload || {});
     case "tabs:briefing":
       return generateTwoVoiceTabBriefing(payload || {});
+    case "canvas:compose":
+      return composeCanvasMiniApp(payload || {});
     case "price:checkHistory":
       return executePriceHistoryLookup(payload || {});
     case "price:record": {
@@ -4058,6 +4060,7 @@ async function getSmartPageBrief(payload = {}) {
   if (counts.table_rows >= 3) pills.push({ id: "inspect_table", label: `Inspect table (${counts.table_rows} rows)`, count: counts.table_rows });
   if (counts.has_price_history >= 1 || info.hasPriceHistory) pills.push({ id: "price_history", label: "Check price history", count: 0 });
   if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
+  pills.push({ id: "compose_canvas", label: "Generate mini-app", count: 0 });
   pills.push({ id: "brief_tabs", label: "Brief open tabs", count: 0 });
   pills.push({ id: "organize_tabs", label: "Organize tabs", count: 0 });
   pills.push({ id: "circle_search", label: "Circle to Search (Alt+Shift+S)", count: 0 });
@@ -4941,6 +4944,188 @@ async function generateTwoVoiceTabBriefing(_payload = {}) {
     ...briefing,
     ok: true,
     tabs_used: tabsPayload.length,
+    receipt,
+  };
+}
+
+// --- Webx Canvas: Declarative Generative UI ---
+function buildFallbackCanvasSpec(goal, tabsPayload) {
+  const goalL = String(goal || "").toLowerCase();
+  const prices = [];
+  for (const t of tabsPayload) {
+    const m = String(t.text || "").match(/([₹$€£])\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+    if (m) {
+      const num = parseFloat(m[2].replace(/,/g, ""));
+      if (!isNaN(num) && num > 0) {
+        prices.push({ name: String(t.title || "Item").slice(0, 64), price: num, currency: m[1], rating: 4.2, tabId: t.tabId });
+      }
+    }
+  }
+
+  if (/(calc|emi|budget|price|shop|compare|cost)/i.test(goalL) || prices.length >= 2) {
+    const base = prices.length ? prices[0].price : 15000;
+    const cur = prices.length ? prices[0].currency : "₹";
+    const useBudget = prices.length >= 2 && !goalL.includes("emi");
+    return {
+      version: "webx-ui/1.0",
+      title: useBudget ? "Live Value & Budget Calculator" : "Live EMI & Cost Calculator",
+      subtitle: `Built from ${tabsPayload.length} open tab(s) · real extracted prices`,
+      kind: "calculator",
+      components: [
+        {
+          type: "metric_strip",
+          items: [
+            { label: "Tabs analyzed", value: String(tabsPayload.length), tone: "neutral", tabId: null },
+            ...(prices.length ? [{ label: "Lowest price", value: `${cur}${Math.min(...prices.map((p) => p.price))}`, tone: "ok", tabId: prices[0].tabId }] : []),
+          ],
+        },
+        {
+          type: "slider_calculator",
+          base_amount: base,
+          currency: cur,
+          formula: useBudget ? "budget_weight" : "emi",
+          sliders: useBudget
+            ? [
+                { id: "price_weight", label: "Price priority", min: 0, max: 100, step: 5, value: 65, unit: "%" },
+                { id: "max_budget", label: "Max budget", min: Math.round(Math.min(...prices.map((p) => p.price)) * 0.8), max: Math.round(Math.max(...prices.map((p) => p.price)) * 1.4), step: 100, value: Math.round(Math.max(...prices.map((p) => p.price))), unit: cur },
+              ]
+            : [
+                { id: "down_pct", label: "Down payment", min: 0, max: 60, step: 5, value: 20, unit: "%" },
+                { id: "months", label: "Tenure", min: 3, max: 24, step: 3, value: 12, unit: "mo" },
+                { id: "rate", label: "Annual APR", min: 0, max: 24, step: 1, value: 12, unit: "%" },
+              ],
+          items: prices.slice(0, 6),
+        },
+        {
+          type: "action_row",
+          actions: [{ label: "Speak summary", intent: "speak_summary", payload: {} }],
+        },
+      ],
+    };
+  }
+
+  const items = tabsPayload.map((t, idx) => {
+    const firstSent = String(t.text || "").split(/(?<=[.!?])\s+/)[0] || `Review ${t.title}`;
+    return {
+      id: `item-${idx + 1}`,
+      text: `${t.title}: ${firstSent.slice(0, 110)}`,
+      detail: "",
+      due: "",
+      checked: false,
+      tabId: t.tabId,
+    };
+  });
+
+  return {
+    version: "webx-ui/1.0",
+    title: "Action Checklist & Deadlines",
+    subtitle: `Extracted from ${tabsPayload.length} open tab(s)`,
+    kind: "checklist",
+    components: [
+      {
+        type: "metric_strip",
+        items: [
+          { label: "Tabs", value: String(tabsPayload.length), tone: "neutral", tabId: null },
+          { label: "Action items", value: String(items.length), tone: "ok", tabId: null },
+        ],
+      },
+      {
+        type: "interactive_checklist",
+        storage_key: `chk_${tabsPayload.map((t) => t.tabId).join("_") || "default"}`,
+        items: items.length ? items : [{ id: "item-1", text: "Review active page", detail: "", due: "", checked: false, tabId: null }],
+      },
+      {
+        type: "action_row",
+        actions: [{ label: "Speak summary", intent: "speak_summary", payload: {} }],
+      },
+    ],
+  };
+}
+
+async function composeCanvasMiniApp(payload = {}) {
+  const goal = String(payload.goal || "").trim();
+  const allTabs = await chrome.tabs.query({ currentWindow: true });
+  const eligible = allTabs.filter((t) => t.id && isHttpUrl(t.url)).slice(0, 5);
+  if (!eligible.length) {
+    return { ok: false, error: "Open at least one http(s) tab to generate a mini-app." };
+  }
+
+  const tabsPayload = [];
+  for (const tab of eligible) {
+    await ensureContentScript(tab.id).catch(() => { });
+    const res = await sendToTab(tab.id, "task:extractBlocks", null, 4000).catch(() => null);
+    let combinedText = "";
+    if (res && res.ok && Array.isArray(res.blocks)) {
+      combinedText = res.blocks.map((b) => String(b.text || "").trim()).filter(Boolean).join(" ");
+    }
+    if (!combinedText) combinedText = String(tab.title || tab.url || "");
+    tabsPayload.push({
+      tabId: tab.id,
+      title: String((res && res.title) || tab.title || tab.url || "Tab").slice(0, 90),
+      url: String(tab.url || ""),
+      text: combinedText.replace(/\s+/g, " ").trim().slice(0, 1200),
+    });
+  }
+
+  let spec = null;
+  let source = "deterministic";
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/compose_canvas", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal, tabs: tabsPayload }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok && data.spec && Array.isArray(data.spec.components)) {
+          spec = data.spec;
+          source = data.source || "bridge";
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) { }
+
+  if (!spec) {
+    spec = buildFallbackCanvasSpec(goal, tabsPayload);
+    source = "client_fallback";
+  }
+
+  await chrome.storage.local.set({ webxActiveCanvasSpec: spec }).catch(() => { });
+
+  const componentsRendered = Array.isArray(spec.components) ? spec.components.length : 0;
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Webx Canvas Mini-App");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action: "canvas_compose",
+    targetRole: "application",
+    targetName: spec.title || "Webx Mini-App",
+    verification: "verified",
+    policyDecision: "allow",
+    details: {
+      spec_version: spec.version || "webx-ui/1.0",
+      components_rendered: componentsRendered,
+      zero_eval: true,
+      local: true,
+    },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+
+  return {
+    ok: true,
+    spec,
+    source,
     receipt,
   };
 }

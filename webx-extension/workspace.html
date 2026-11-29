@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Webx Canvas Workspace</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="sidepanel/sidepanel.css">
+</head>
+<body class="canvas-workspace-body">
+  <main class="canvas-workspace-shell">
+    <header class="topbar glass" style="border-radius:16px;margin-bottom:16px;">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><span class="brand-dot"></span></span>
+        <strong class="brand-wordmark">Webx Canvas</strong>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn-secondary" id="ws-speak-btn" type="button">Speak summary</button>
+        <button class="btn-icon" id="ws-theme-btn" type="button" aria-label="Toggle theme" title="Toggle theme">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <section class="card glass" id="workspace-canvas-mount" aria-live="polite"></section>
+  </main>
+  <script src="canvas_renderer.js"></script>
+  <script src="workspace.js"></script>
+</body>
+</html>
