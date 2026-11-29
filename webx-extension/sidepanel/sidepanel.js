@@ -828,7 +828,7 @@ async function startMediaRecording() {
     stopMediaStream();
     ui.recording = false;
     setRecordingUi(false);
-    log("warn", "Microphone access failed", error);
+    log("warn", "Microphone access failed", error && error.name, error && error.message);
     const errName = String((error && error.name) || "");
     if (/NotAllowedError|PermissionDeniedError/i.test(errName) && chrome.tabs && chrome.tabs.create) {
       chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html") }).catch(() => { });
@@ -2278,6 +2278,12 @@ function bindEvents() {
     clearTimeout(ui.autoStopTimer);
     clearInterval(ui.liveTimer);
   });
+  if ($("skills-explain-toggle")) {
+    $("skills-explain-toggle").addEventListener("click", () => toggleExplainModeUi());
+  }
+
+  refreshPageBrief();
+  refreshSavedSkills();
 }
 
 async function init() {
@@ -2319,12 +2325,6 @@ async function init() {
     });
   }
 
-  if ($("skills-explain-toggle")) {
-    $("skills-explain-toggle").addEventListener("click", () => toggleExplainModeUi());
-  }
-
-  await refreshPageBrief();
-  await refreshSavedSkills();
   send("bridge:health").then((h) => {
     const attrEl = $("woof-attribution");
     if (attrEl && h && h.bridgeOffline) {
