@@ -341,25 +341,10 @@ def dismiss_consent(page, settings: Settings, bus: EventBus | None = None) -> di
 
 
 def _normalize_price(raw: str, currency_hint: str = "") -> tuple[str, float | None]:
-    text = raw or ""
-    cleaned = text.replace(",", "")
-    match = re.search(r"(\d+(?:\.\d{1,2})?)", cleaned)
-    if not match:
-        return text.strip() or "—", None
-    try:
-        value = float(match.group(1))
-    except ValueError:
-        return text.strip() or "—", None
-    symbol = "$"
-    if "£" in text or currency_hint.upper() == "GBP":
-        symbol = "£"
-    elif "€" in text or currency_hint.upper() == "EUR":
-        symbol = "€"
-    elif "₹" in text or currency_hint.upper() == "INR":
-        symbol = "₹"
-    elif "¥" in text or currency_hint.upper() == "JPY":
-        symbol = "¥"
-    return f"{symbol}{value:,.2f}", value
+    from .extraction import normalize_price
+
+    disp, val, _method = normalize_price(raw, currency_hint)
+    return disp, val
 
 
 def _json_ld_product(page) -> dict[str, Any] | None:
