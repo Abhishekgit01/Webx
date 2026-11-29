@@ -110,10 +110,10 @@ def test_tier3_estimated_never_ranked_equal_and_misleading_quote_rejected() -> N
     bad_res = extract_options("<html><body><div>Special Offer</div></body></html>", "https://t3.example", page=_FakeSnapPage(), router=bad_router)
     assert bad_res["tier"] == "unreadable"
 
-    # Valid quoted Tier 3 -> labelled estimated, excluded from Tier 1/2 scoring
+    # Valid quoted Tier 3 -> labelled estimated_model, excluded from Tier 1/2 scoring
     good_router = ProviderRouter(chains={"llm": [_FakeLLM({"found": True, "title": "Special Offer", "price_text": "$49.00", "quoted_source": "Special Offer 49 dollars"})]})
     good_res = extract_options("<html><body><div>Special Offer</div></body></html>", "https://t3.example", page=_FakeSnapPage(), router=good_router)
-    assert good_res["tier"] == "estimated"
+    assert good_res["tier"] == "estimated_model"
     assert good_res["confidence"] == "low"
     scored = score_options(good_res["options"])
     assert scored["comparable_count"] == 0 and scored["estimated_excluded"] == 1

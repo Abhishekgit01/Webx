@@ -91,7 +91,7 @@ def score_options(
         and o.get("tier") in {"structured", "listing"}
         and o.get("confidence") in {"high", "medium"}
     ]
-    estimated = [o for o in candidates if o.get("tier") == "estimated" or o.get("confidence") == "low"]
+    estimated = [o for o in candidates if str(o.get("tier") or "").startswith("estimated") or o.get("confidence") == "low"]
 
     if not comparable:
         return {

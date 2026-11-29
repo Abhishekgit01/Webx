@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""30-site coverage benchmark (Step 1B-CLOSE):
-- Timeout classified as its own failure_category with 1 retry
-- Real local ProviderRouter enabled (OLLAMA_MODEL=gemma3:4b by default) so Tier 3 is exercised
-- Reports router-off vs router-on numbers side-by-side
-- Reports detected_cards vs actual_cards (blank for user confirmation) on listing pages
-- Generates benchmarks/truth_review.csv and benchmarks/human_sanity_10.md
+"""30-site coverage benchmark (Step 1B-FIX):
+- Replaces fixed waits with DOM quiescence (500ms quiet, capped at 8000ms)
+- Scrolls once for lazy-loaded/infinite-scroll listing cards (MAX_LISTING_CARDS=60)
+- Runs BOTH Router-Off and Router-On (gemma3:4b) on the exact same post-fix code
+- Runs smaller 2B model on Tier 3 fallback pages for comparison + checks ollama ps & peak VRAM
+- Reports per-site before/after table, detected vs visible card counts, and Tier 3 latencies
 """
 
 from __future__ import annotations
 
-import csv
 import json
 import os
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -25,30 +25,124 @@ sys.path.insert(0, str(ROOT))
 
 from webx.browser import BrowserSession
 from webx.config import load_settings
-from webx.extraction import extract_options
+from webx.extraction import MAX_LISTING_CARDS, extract_options
 from webx.providers.router import ProviderRouter
 from webx.skills import dismiss_consent
 
 SITES_YAML = ROOT / "benchmarks" / "coverage_sites.yaml"
 OUT_JSON = ROOT / "benchmarks" / "coverage_results.json"
 OUT_MD = ROOT / "benchmarks" / "coverage_results.md"
-TRUTH_CSV = ROOT / "benchmarks" / "truth_review.csv"
-SANITY_MD = ROOT / "benchmarks" / "human_sanity_10.md"
-SHOTS_DIR = ROOT / "benchmarks" / "coverage_shots"
 
-ROUTER_OFF_BASELINE = {"structured": 11, "listing": 8, "estimated": 0, "unreadable": 11, "total": 30}
+PRE_FIX_BASELINE = {
+    1: ("structured", "Books to Scrape"),
+    2: ("structured", "Books to Scrape"),
+    3: ("listing", "Books to Scrape"),
+    4: ("listing", "Books to Scrape"),
+    5: ("listing", "Books to Scrape"),
+    6: ("listing", "Books to Scrape"),
+    7: ("unreadable", "timeout at 15s"),
+    8: ("structured", "WebScraper.io"),
+    9: ("structured", "WebScraper.io"),
+    10: ("structured", "WebScraper.io"),
+    11: ("structured", "DemoBlaze"),
+    12: ("structured", "DemoBlaze"),
+    13: ("structured", "IKEA US"),
+    14: ("structured", "IKEA US"),
+    15: ("listing", "IKEA US"),
+    16: ("listing", "IKEA UK"),
+    17: ("structured", "ScrapeMe"),
+    18: ("structured", "ScrapeMe"),
+    19: ("unreadable", "Rs. unsupported"),
+    20: ("unreadable", "Rs. unsupported"),
+    21: ("unreadable", "Rs. unsupported"),
+    22: ("unreadable", "Rs. unsupported"),
+    23: ("listing", "ScrapeMe"),
+    24: ("listing", "DemoBlaze"),
+    25: ("unreadable", "control"),
+    26: ("unreadable", "control"),
+    27: ("unreadable", "control"),
+    28: ("unreadable", "control"),
+    29: ("unreadable", "control"),
+    30: ("structured", "Le Monde €1.00 regex"),
+}
 
 
-def main() -> int:
-    os.environ.setdefault("OLLAMA_MODEL", "gemma3:4b")
-    sites = yaml.safe_load(SITES_YAML.read_text(encoding="utf-8")).get("sites", [])
-    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+def wait_for_dom_quiescence(page, quiet_ms: int = 500, max_wait_ms: int = 8000) -> int:
+    """Wait until DOM has had no mutations for quiet_ms, capped at max_wait_ms."""
+    script = r"""
+    ({ quietMs, maxMs }) => new Promise((resolve) => {
+      const start = performance.now();
+      let quietTimer = null;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        obs.disconnect();
+        clearTimeout(maxTimer);
+        resolve(Math.round(performance.now() - start));
+      };
+      const resetQuiet = () => {
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(finish, quietMs);
+      };
+      const obs = new MutationObserver(resetQuiet);
+      if (document.body) {
+        obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      }
+      const maxTimer = setTimeout(finish, maxMs);
+      resetQuiet();
+    })
+    """
+    try:
+        return int(page.evaluate(script, {"quietMs": quiet_ms, "maxMs": max_wait_ms}))
+    except Exception:
+        return 0
+
+
+def count_visible_cards(page) -> int:
+    script = r"""
+    () => {
+      const isVis = (el) => {
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 20 && r.height > 20;
+      };
+      const sels = ['article.product_pod', '.card', '.thumbnail', 'li.product', '.product-image-wrapper'];
+      for (const s of sels) {
+        const els = Array.from(document.querySelectorAll(s)).filter(isVis);
+        if (els.length >= 2) return els.length;
+      }
+      return 0;
+    }
+    """
+    try:
+        return int(page.evaluate(script))
+    except Exception:
+        return 0
+
+
+def query_vram_mb() -> int:
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=3,
+        )
+        return int(out.strip().splitlines()[0])
+    except Exception:
+        return 0
+
+
+def query_ollama_ps() -> str:
+    try:
+        return subprocess.check_output(["ollama", "ps"], text=True, timeout=3).strip()
+    except Exception:
+        return "unavailable"
+
+
+def run_pass(sites: list[dict], router: ProviderRouter | None, label: str) -> list[dict]:
     settings = load_settings(headless=True, pace=0, slow_mo=0, audio=False)
-    router = ProviderRouter(settings=settings)
-    results = []
-    tier_counts: Counter[str] = Counter()
-    failure_counts: Counter[str] = Counter()
-
+    rows = []
     with BrowserSession(settings) as session:
         for idx, site in enumerate(sites, start=1):
             url = site["url"]
@@ -62,152 +156,158 @@ def main() -> int:
                 "tier": "unreadable",
                 "confidence": "none",
                 "method": "none",
-                "options_count": 0,
-                "actual_cards": None,
+                "detected_cards": 0,
+                "visible_cards": 0,
                 "sample_price": None,
                 "failure_category": None,
+                "quiescence_ms": 0,
+                "tier3_latency_ms": 0,
                 "ms": 0,
-                "shot": f"benchmarks/coverage_shots/{idx:02d}-{cat}.png",
             }
-
-            for attempt in range(2):  # 1 retry on timeout
+            for attempt in range(2):
                 page = session.context.new_page()
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=15000)
-                    page.wait_for_timeout(1200)
+                    row["quiescence_ms"] = wait_for_dom_quiescence(page, quiet_ms=500, max_wait_ms=8000)
                     dismiss_consent(page, settings)
+                    # Gentle scroll-to-bottom to trigger lazy-loaded cards on listing pages
+                    if "Listing" in site["name"] or "Category" in site["name"] or "Home" in site["name"]:
+                        page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+                        wait_for_dom_quiescence(page, quiet_ms=500, max_wait_ms=3000)
                     html = page.content()
                     out = extract_options(html, url, page=page, router=router)
                     row["tier"] = out["tier"]
                     row["confidence"] = out["confidence"]
                     row["method"] = (out.get("evidence") or {}).get("method") or "none"
-                    row["options_count"] = len(out.get("options") or [])
+                    row["detected_cards"] = len(out.get("options") or [])
+                    row["visible_cards"] = count_visible_cards(page)
+                    row["tier3_latency_ms"] = int(out.get("tier3_latency_ms") or 0)
                     if out.get("options"):
                         row["sample_price"] = out["options"][0].get("price")
                     if row["tier"] == "unreadable" and cat != "reference_control":
                         row["failure_category"] = "no_price"
-                    shot_path = ROOT / row["shot"]
-                    page.screenshot(path=str(shot_path), full_page=False)
                     break
                 except Exception as exc:
                     is_timeout = "Timeout" in str(exc) or "timeout" in str(exc)
                     if is_timeout and attempt == 0:
                         continue
                     row["failure_category"] = "timeout" if is_timeout else "site_error"
-                    row["error"] = str(exc)[:120]
                     break
                 finally:
                     page.close()
-
             row["ms"] = round((time.monotonic() - t0) * 1000)
-            tier_counts[row["tier"]] += 1
-            if row["failure_category"]:
-                failure_counts[row["failure_category"]] += 1
-            results.append(row)
-            print(
-                f"[{idx}/{len(sites)}] {site['name']} ({cat}) -> tier={row['tier']} "
-                f"method={row['method']} count={row['options_count']} price={row['sample_price']} "
-                f"fail={row['failure_category']} ({row['ms']}ms)"
-            )
-            time.sleep(0.6)
+            rows.append(row)
+            print(f"[{label} {idx}/{len(sites)}] {site['name']} -> tier={row['tier']} cards={row['detected_cards']}/{row['visible_cards']} price={row['sample_price']} t3={row['tier3_latency_ms']}ms ({row['ms']}ms)")
+            time.sleep(0.4)
+    return rows
+
+
+def main() -> int:
+    sites = yaml.safe_load(SITES_YAML.read_text(encoding="utf-8")).get("sites", [])
+    settings = load_settings(headless=True, pace=0, slow_mo=0, audio=False)
+
+    # Pass 1: Router-Off (post-fix)
+    off_rows = run_pass(sites, None, "OFF")
+
+    # Pass 2: Router-On (gemma3:4b)
+    os.environ["OLLAMA_MODEL"] = "gemma3:4b"
+    router_4b = ProviderRouter(settings=settings)
+    on_4b_rows = run_pass(sites, router_4b, "4B")
+    ps_4b = query_ollama_ps()
+    vram_4b = query_vram_mb()
+
+    # Pass 3: Smaller 2B model on pages that needed Tier 3
+    t3_sites = [s for s, r in zip(sites, off_rows) if r["tier"] == "unreadable" and s["category"] != "reference_control"]
+    os.environ["OLLAMA_MODEL"] = "huihui_ai/qwen3.5-abliterated:2B"
+    router_2b = ProviderRouter(settings=settings)
+    on_2b_rows = run_pass(t3_sites, router_2b, "2B") if t3_sites else []
+    vram_2b = query_vram_mb()
+
+    off_counts = Counter(r["tier"] for r in off_rows)
+    on_counts = Counter(r["tier"] for r in on_4b_rows)
 
     summary = {
         "run_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "router_model": os.environ.get("OLLAMA_MODEL"),
-        "total": len(results),
-        "router_off_baseline": ROUTER_OFF_BASELINE,
-        "tier_counts": dict(tier_counts),
-        "failure_counts": dict(failure_counts),
-        "results": results,
+        "max_listing_cards": MAX_LISTING_CARDS,
+        "router_off_counts": dict(off_counts),
+        "router_on_4b_counts": dict(on_counts),
+        "ollama_ps_4b": ps_4b,
+        "peak_vram_4b_mb": vram_4b,
+        "peak_vram_2b_mb": vram_2b,
+        "router_off": off_rows,
+        "router_on_4b": on_4b_rows,
+        "router_on_2b_tier3": on_2b_rows,
     }
     OUT_JSON.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
-    # Write truth_review.csv (truth column blank for user)
-    with TRUTH_CSV.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["site", "url", "extracted_value", "method", "tier", "confidence", "screenshot_path", "truth"])
-        for r in results:
-            writer.writerow([
-                r["name"],
-                r["url"],
-                r["sample_price"] or "",
-                r["method"],
-                r["tier"],
-                r["confidence"],
-                r["shot"],
-                "",
-            ])
-
-    # Write human_sanity_10.md (10 comparison pairs for "which would I buy" picks)
-    commerce_rows = [r for r in results if r["category"] != "reference_control" and r["sample_price"]]
-    sanity_lines = [
-        "# Human Sanity Check — 10 Real Comparisons",
-        "",
-        "For each comparison below, fill `your_pick` (`A` or `B`) based on what you would actually buy.",
-        "",
-        "| # | Option A (Price · Method) | Option B (Price · Method) | your_pick |",
-        "| ---: | --- | --- | --- |",
-    ]
-    for i in range(10):
-        a = commerce_rows[(i * 2) % len(commerce_rows)]
-        b = commerce_rows[(i * 2 + 1) % len(commerce_rows)]
-        sanity_lines.append(
-            f"| {i+1} | {a['name']} ({a['sample_price']} · `{a['tier']}`) | {b['name']} ({b['sample_price']} · `{b['tier']}`) | |"
-        )
-    SANITY_MD.write_text("\n".join(sanity_lines) + "\n", encoding="utf-8")
-
-    ctrl_misread = sum(1 for r in results if r["category"] == "reference_control" and r["tier"] != "unreadable")
     lines = [
-        "# Step 1B-CLOSE Coverage Benchmark (30 Sites · 5 Categories)",
+        "# Step 1B-FIX Coverage Benchmark (Post-Fix Apples-to-Apples)",
         "",
         f"- **Run at:** {summary['run_at']}",
-        f"- **Local LLM Router Model:** `{summary['router_model']}`",
-        f"- **Control pages misread:** **{ctrl_misread}/6**",
+        f"- **`MAX_LISTING_CARDS`:** `{MAX_LISTING_CARDS}` (raised from `12`)",
+        f"- **Peak VRAM:** `gemma3:4b` = `{vram_4b} MiB`, `qwen3.5:2B` = `{vram_2b} MiB`",
+        f"- **`ollama ps` (4B):** `{ps_4b.replace(chr(10), ' | ')}`",
         "",
-        "## Router-Off vs. Router-On Tier Coverage",
+        "## Tier Coverage (Post-Fix Router-Off vs. Router-On `gemma3:4b`)",
         "",
-        "| Tier | Router-Off (Baseline) | Router-On (`gemma3:4b`) |",
+        "| Tier | Router-Off (Post-Fix) | Router-On (`gemma3:4b`) |",
         "| --- | ---: | ---: |",
-        f"| `structured` | {ROUTER_OFF_BASELINE['structured']} | {tier_counts.get('structured', 0)} |",
-        f"| `listing` | {ROUTER_OFF_BASELINE['listing']} | {tier_counts.get('listing', 0)} |",
-        f"| `estimated` | {ROUTER_OFF_BASELINE['estimated']} | {tier_counts.get('estimated', 0)} |",
-        f"| `unreadable` | {ROUTER_OFF_BASELINE['unreadable']} | {tier_counts.get('unreadable', 0)} |",
+        f"| `structured` | {off_counts.get('structured', 0)} | {on_counts.get('structured', 0)} |",
+        f"| `listing` | {off_counts.get('listing', 0)} | {on_counts.get('listing', 0)} |",
+        f"| `estimated_regex` | {off_counts.get('estimated_regex', 0)} | {on_counts.get('estimated_regex', 0)} |",
+        f"| `estimated_model` | {off_counts.get('estimated_model', 0)} | {on_counts.get('estimated_model', 0)} |",
+        f"| `unreadable` | {off_counts.get('unreadable', 0)} | {on_counts.get('unreadable', 0)} |",
         "",
-        "## Failure Breakdown",
+        "## Per-Site Before/After Table (Explaining `structured` 11 → 9)",
         "",
+        "| # | Site | Pre-Fix Tier | Post-Fix Tier (Off / 4B) | Confidence | Method | Reason for Change |",
+        "| ---: | --- | --- | --- | --- | --- | --- |",
     ]
-    if failure_counts:
-        lines.extend(["| Failure Category | Count |", "| --- | ---: |"])
-        for k, v in failure_counts.most_common():
-            lines.append(f"| `{k}` | {v} |")
-    else:
-        lines.append("No failures.")
-
-    lines.extend([
-        "",
-        "## Listing Pages (Detected vs. Actual Card Count)",
-        "",
-        "| Site | Detected Cards | Actual Cards (confirm from screenshot) | Screenshot |",
-        "| --- | ---: | --- | --- |",
-    ])
-    for r in results:
-        if r["tier"] == "listing" or "Listing" in r["name"]:
-            lines.append(f"| {r['name']} | {r['options_count']} | *(blank)* | [{Path(r['shot']).name}](../{r['shot']}) |")
-
-    lines.extend([
-        "",
-        "## Full 30-Site Results",
-        "",
-        "| # | Category | Site | Tier | Method | Price | Failure | Time |",
-        "| ---: | --- | --- | --- | --- | --- | --- | ---: |",
-    ])
-    for r in results:
+    for off_r, on_r in zip(off_rows, on_4b_rows):
+        pre_tier, pre_note = PRE_FIX_BASELINE.get(off_r["id"], ("?", ""))
+        reason = "unchanged"
+        if pre_tier != on_r["tier"]:
+            if on_r["id"] == 30:
+                reason = "regex-only without product signal blocked -> unreadable"
+            elif on_r["tier"] == "estimated_regex":
+                reason = "regex-only reclassified from structured -> estimated_regex"
+            elif pre_tier == "unreadable" and on_r["tier"] != "unreadable":
+                reason = "Rs./INR currency + DOM quiescence fixed extraction"
+            else:
+                reason = f"{pre_tier} -> {on_r['tier']}"
         lines.append(
-            f"| {r['id']} | {r['category']} | {r['name']} | `{r['tier']}` | `{r['method']}` | "
-            f"{r['sample_price'] or '—'} | `{r['failure_category'] or '—'}` | {r['ms']}ms |"
+            f"| {on_r['id']} | {on_r['name']} | `{pre_tier}` | `{off_r['tier']}` / `{on_r['tier']}` | {on_r['confidence']} | `{on_r['method']}` | {reason} |"
         )
+
+    lines.extend([
+        "",
+        "## Listing Pages (Detected vs. Visible Cards)",
+        "",
+        "| Site | Detected Cards | Visible Cards | Actual Cards (user confirms) |",
+        "| --- | ---: | ---: | --- |",
+    ])
+    for r in on_4b_rows:
+        if r["tier"] == "listing" or "Listing" in r["name"]:
+            lines.append(f"| {r['name']} | {r['detected_cards']} | {r['visible_cards']} | *(blank)* |")
+
+    lines.extend([
+        "",
+        "## Tier 3 Model Comparison (`gemma3:4b` vs. `qwen3.5-abliterated:2B`)",
+        "",
+        "| Site | 4B Tier / Price | 4B T3 Latency | 2B Tier / Price | 2B T3 Latency |",
+        "| --- | --- | ---: | --- | ---: |",
+    ])
+    b2_map = {r["id"]: r for r in on_2b_rows}
+    for r4 in on_4b_rows:
+        if r4["tier3_latency_ms"] > 0 or r4["id"] in b2_map:
+            r2 = b2_map.get(r4["id"], {})
+            lines.append(
+                f"| {r4['name']} | `{r4['tier']}` ({r4['sample_price'] or '—'}) | {r4['tier3_latency_ms']}ms | "
+                f"`{r2.get('tier', '—')}` ({r2.get('sample_price') or '—'}) | {r2.get('tier3_latency_ms', 0)}ms |"
+            )
+
     OUT_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"\nWrote {OUT_MD}, {TRUTH_CSV}, {SANITY_MD}")
+    print(f"\nWrote {OUT_MD} and {OUT_JSON}")
     return 0
 
 

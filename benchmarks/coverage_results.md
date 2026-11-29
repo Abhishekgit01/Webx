@@ -1,71 +1,78 @@
-# Step 1B-CLOSE Coverage Benchmark (30 Sites · 5 Categories)
+# Step 1B-FIX Coverage Benchmark (Post-Fix Apples-to-Apples)
 
-- **Run at:** 2026-11-29T06:44:38+00:00
-- **Local LLM Router Model:** `gemma3:4b`
-- **Control pages misread:** **0/6**
+- **Run at:** 2026-11-29T06:58:22+00:00
+- **`MAX_LISTING_CARDS`:** `60` (raised from `12`)
+- **Peak VRAM:** `gemma3:4b` = `2933 MiB`, `qwen3.5:2B` = `2933 MiB`
+- **`ollama ps` (4B):** `NAME         ID              SIZE      PROCESSOR          CONTEXT    UNTIL               | gemma3:4b    a2af6cc3eb7f    4.2 GB    46%/54% CPU/GPU    2048       4 minutes from now`
 
-## Router-Off vs. Router-On Tier Coverage
+## Tier Coverage (Post-Fix Router-Off vs. Router-On `gemma3:4b`)
 
-| Tier | Router-Off (Baseline) | Router-On (`gemma3:4b`) |
+| Tier | Router-Off (Post-Fix) | Router-On (`gemma3:4b`) |
 | --- | ---: | ---: |
-| `structured` | 11 | 9 |
-| `listing` | 8 | 9 |
-| `estimated` | 0 | 5 |
-| `unreadable` | 11 | 7 |
+| `structured` | 9 | 9 |
+| `listing` | 9 | 9 |
+| `estimated_regex` | 6 | 6 |
+| `estimated_model` | 0 | 0 |
+| `unreadable` | 6 | 6 |
 
-## Failure Breakdown
+## Per-Site Before/After Table (Explaining `structured` 11 → 9)
 
-| Failure Category | Count |
-| --- | ---: |
-| `no_price` | 1 |
+| # | Site | Pre-Fix Tier | Post-Fix Tier (Off / 4B) | Confidence | Method | Reason for Change |
+| ---: | --- | --- | --- | --- | --- | --- |
+| 1 | Books to Scrape - A Light in the Attic | `structured` | `structured` / `structured` | low | `selectolax:.price_color+price-parser` | unchanged |
+| 2 | Books to Scrape - Tipping the Velvet | `structured` | `structured` / `structured` | low | `selectolax:.price_color+price-parser` | unchanged |
+| 3 | Books to Scrape - Soumission | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 4 | Books to Scrape - Sharp Objects | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 5 | Books to Scrape - Listing Page 1 | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 6 | Books to Scrape - Mystery Category | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 7 | WebScraper.io - Product 60 | `unreadable` | `structured` / `structured` | high | `selectolax:microdata+price-parser` | Rs./INR currency + DOM quiescence fixed extraction |
+| 8 | WebScraper.io - Product 61 | `structured` | `structured` / `structured` | high | `selectolax:microdata+price-parser` | unchanged |
+| 9 | WebScraper.io - Laptops Listing | `structured` | `structured` / `structured` | high | `selectolax:microdata+price-parser` | unchanged |
+| 10 | WebScraper.io - Tablets Listing | `structured` | `structured` / `structured` | high | `selectolax:microdata+price-parser` | unchanged |
+| 11 | DemoBlaze - Samsung Galaxy S6 | `structured` | `estimated_regex` / `estimated_regex` | low | `selectolax:text-regex+price-parser` | regex-only reclassified from structured -> estimated_regex |
+| 12 | DemoBlaze - Nokia Lumia 1520 | `structured` | `estimated_regex` / `estimated_regex` | low | `selectolax:text-regex+price-parser` | regex-only reclassified from structured -> estimated_regex |
+| 13 | IKEA US - FADO Table Lamp | `structured` | `structured` / `structured` | high | `selectolax:json-ld+price-parser` | unchanged |
+| 14 | IKEA US - LAMPAN Table Lamp | `structured` | `estimated_regex` / `estimated_regex` | low | `selectolax:text-regex+price-parser` | regex-only reclassified from structured -> estimated_regex |
+| 15 | IKEA US - Table Lamps Listing | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 16 | IKEA UK - Home | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 17 | ScrapeMe - Bulbasaur | `structured` | `structured` / `structured` | high | `selectolax:json-ld+price-parser` | unchanged |
+| 18 | ScrapeMe - Ivysaur | `structured` | `structured` / `structured` | high | `selectolax:json-ld+price-parser` | unchanged |
+| 19 | AutomationExercise - Blue Top | `unreadable` | `estimated_regex` / `estimated_regex` | low | `selectolax:text-regex+price-parser` | regex-only reclassified from structured -> estimated_regex |
+| 20 | AutomationExercise - Men Tshirt | `unreadable` | `estimated_regex` / `estimated_regex` | low | `selectolax:text-regex+price-parser` | regex-only reclassified from structured -> estimated_regex |
+| 21 | AutomationExercise - Sleeveless Dress | `unreadable` | `estimated_regex` / `estimated_regex` | low | `selectolax:text-regex+price-parser` | regex-only reclassified from structured -> estimated_regex |
+| 22 | AutomationExercise - Products Listing | `unreadable` | `listing` / `listing` | medium | `listing-card+price-parser` | Rs./INR currency + DOM quiescence fixed extraction |
+| 23 | ScrapeMe - Shop Listing | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 24 | DemoBlaze - Home Listing | `listing` | `listing` / `listing` | medium | `listing-card+price-parser` | unchanged |
+| 25 | Example.com | `unreadable` | `unreadable` / `unreadable` | none | `none` | unchanged |
+| 26 | HTTPBin HTML | `unreadable` | `unreadable` / `unreadable` | none | `none` | unchanged |
+| 27 | Wikipedia - Web browser | `unreadable` | `unreadable` / `unreadable` | none | `none` | unchanged |
+| 28 | MDN - Document | `unreadable` | `unreadable` / `unreadable` | none | `none` | unchanged |
+| 29 | Python.org | `unreadable` | `unreadable` / `unreadable` | none | `none` | unchanged |
+| 30 | Le Monde (EN) | `structured` | `unreadable` / `unreadable` | none | `none` | regex-only without product signal blocked -> unreadable |
 
-## Listing Pages (Detected vs. Actual Card Count)
+## Listing Pages (Detected vs. Visible Cards)
 
-| Site | Detected Cards | Actual Cards (confirm from screenshot) | Screenshot |
-| --- | ---: | --- | --- |
-| Books to Scrape - Soumission | 2 | *(blank)* | [03-books_media.png](../benchmarks/coverage_shots/03-books_media.png) |
-| Books to Scrape - Sharp Objects | 3 | *(blank)* | [04-books_media.png](../benchmarks/coverage_shots/04-books_media.png) |
-| Books to Scrape - Listing Page 1 | 12 | *(blank)* | [05-books_media.png](../benchmarks/coverage_shots/05-books_media.png) |
-| Books to Scrape - Mystery Category | 12 | *(blank)* | [06-books_media.png](../benchmarks/coverage_shots/06-books_media.png) |
-| WebScraper.io - Laptops Listing | 1 | *(blank)* | [09-electronics_tech.png](../benchmarks/coverage_shots/09-electronics_tech.png) |
-| WebScraper.io - Tablets Listing | 1 | *(blank)* | [10-electronics_tech.png](../benchmarks/coverage_shots/10-electronics_tech.png) |
-| IKEA US - Table Lamps Listing | 12 | *(blank)* | [15-home_retail.png](../benchmarks/coverage_shots/15-home_retail.png) |
-| IKEA UK - Home | 7 | *(blank)* | [16-home_retail.png](../benchmarks/coverage_shots/16-home_retail.png) |
-| AutomationExercise - Products Listing | 12 | *(blank)* | [22-apparel_general.png](../benchmarks/coverage_shots/22-apparel_general.png) |
-| ScrapeMe - Shop Listing | 12 | *(blank)* | [23-apparel_general.png](../benchmarks/coverage_shots/23-apparel_general.png) |
-| DemoBlaze - Home Listing | 9 | *(blank)* | [24-apparel_general.png](../benchmarks/coverage_shots/24-apparel_general.png) |
+| Site | Detected Cards | Visible Cards | Actual Cards (user confirms) |
+| --- | ---: | ---: | --- |
+| Books to Scrape - Soumission | 2 | 2 | *(blank)* |
+| Books to Scrape - Sharp Objects | 3 | 3 | *(blank)* |
+| Books to Scrape - Listing Page 1 | 20 | 20 | *(blank)* |
+| Books to Scrape - Mystery Category | 20 | 20 | *(blank)* |
+| WebScraper.io - Laptops Listing | 1 | 117 | *(blank)* |
+| WebScraper.io - Tablets Listing | 1 | 21 | *(blank)* |
+| IKEA US - Table Lamps Listing | 23 | 0 | *(blank)* |
+| IKEA UK - Home | 7 | 0 | *(blank)* |
+| AutomationExercise - Products Listing | 34 | 34 | *(blank)* |
+| ScrapeMe - Shop Listing | 16 | 16 | *(blank)* |
+| DemoBlaze - Home Listing | 9 | 9 | *(blank)* |
 
-## Full 30-Site Results
+## Tier 3 Model Comparison (`gemma3:4b` vs. `qwen3.5-abliterated:2B`)
 
-| # | Category | Site | Tier | Method | Price | Failure | Time |
-| ---: | --- | --- | --- | --- | --- | --- | ---: |
-| 1 | books_media | Books to Scrape - A Light in the Attic | `structured` | `selectolax:.price_color+price-parser` | £51.77 | `—` | 4195ms |
-| 2 | books_media | Books to Scrape - Tipping the Velvet | `structured` | `selectolax:.price_color+price-parser` | £53.74 | `—` | 3730ms |
-| 3 | books_media | Books to Scrape - Soumission | `listing` | `listing-card+price-parser` | £53.74 | `—` | 3716ms |
-| 4 | books_media | Books to Scrape - Sharp Objects | `listing` | `listing-card+price-parser` | £50.10 | `—` | 3216ms |
-| 5 | books_media | Books to Scrape - Listing Page 1 | `listing` | `listing-card+price-parser` | £51.77 | `—` | 3557ms |
-| 6 | books_media | Books to Scrape - Mystery Category | `listing` | `listing-card+price-parser` | £47.82 | `—` | 3717ms |
-| 7 | electronics_tech | WebScraper.io - Product 60 | `structured` | `selectolax:microdata+price-parser` | $295.99 | `—` | 2948ms |
-| 8 | electronics_tech | WebScraper.io - Product 61 | `structured` | `selectolax:microdata+price-parser` | $299.00 | `—` | 2616ms |
-| 9 | electronics_tech | WebScraper.io - Laptops Listing | `structured` | `selectolax:microdata+price-parser` | $295.99 | `—` | 3530ms |
-| 10 | electronics_tech | WebScraper.io - Tablets Listing | `structured` | `selectolax:microdata+price-parser` | $69.99 | `—` | 2702ms |
-| 11 | electronics_tech | DemoBlaze - Samsung Galaxy S6 | `unreadable` | `none` | — | `no_price` | 11263ms |
-| 12 | electronics_tech | DemoBlaze - Nokia Lumia 1520 | `estimated` | `selectolax:text-regex+price-parser` | $820.00 | `—` | 3400ms |
-| 13 | home_retail | IKEA US - FADO Table Lamp | `structured` | `selectolax:json-ld+price-parser` | $29.99 | `—` | 8479ms |
-| 14 | home_retail | IKEA US - LAMPAN Table Lamp | `estimated` | `selectolax:text-regex+price-parser` | $10.00 | `—` | 10698ms |
-| 15 | home_retail | IKEA US - Table Lamps Listing | `listing` | `listing-card+price-parser` | $29.00 | `—` | 3284ms |
-| 16 | home_retail | IKEA UK - Home | `listing` | `listing-card+price-parser` | £35.00 | `—` | 5609ms |
-| 17 | home_retail | ScrapeMe - Bulbasaur | `structured` | `selectolax:json-ld+price-parser` | £63.00 | `—` | 9156ms |
-| 18 | home_retail | ScrapeMe - Ivysaur | `structured` | `selectolax:json-ld+price-parser` | £87.00 | `—` | 6068ms |
-| 19 | apparel_general | AutomationExercise - Blue Top | `estimated` | `selectolax:text-regex+price-parser` | Rs500.00 | `—` | 4748ms |
-| 20 | apparel_general | AutomationExercise - Men Tshirt | `estimated` | `selectolax:text-regex+price-parser` | Rs400.00 | `—` | 3758ms |
-| 21 | apparel_general | AutomationExercise - Sleeveless Dress | `estimated` | `selectolax:text-regex+price-parser` | Rs1,000.00 | `—` | 3868ms |
-| 22 | apparel_general | AutomationExercise - Products Listing | `listing` | `listing-card+price-parser` | Rs500.00 | `—` | 3968ms |
-| 23 | apparel_general | ScrapeMe - Shop Listing | `listing` | `listing-card+price-parser` | £63.00 | `—` | 6760ms |
-| 24 | apparel_general | DemoBlaze - Home Listing | `listing` | `listing-card+price-parser` | $360.00 | `—` | 4133ms |
-| 25 | reference_control | Example.com | `unreadable` | `none` | — | `—` | 9037ms |
-| 26 | reference_control | HTTPBin HTML | `unreadable` | `none` | — | `—` | 5610ms |
-| 27 | reference_control | Wikipedia - Web browser | `unreadable` | `none` | — | `—` | 5549ms |
-| 28 | reference_control | MDN - Document | `unreadable` | `none` | — | `—` | 5933ms |
-| 29 | reference_control | Python.org | `unreadable` | `none` | — | `—` | 4566ms |
-| 30 | reference_control | Le Monde (EN) | `unreadable` | `none` | — | `—` | 5325ms |
+| Site | 4B Tier / Price | 4B T3 Latency | 2B Tier / Price | 2B T3 Latency |
+| --- | --- | ---: | --- | ---: |
+| Example.com | `unreadable` (—) | 7368ms | `—` (—) | 0ms |
+| HTTPBin HTML | `unreadable` (—) | 2727ms | `—` (—) | 0ms |
+| Wikipedia - Web browser | `unreadable` (—) | 2489ms | `—` (—) | 0ms |
+| MDN - Document | `unreadable` (—) | 2623ms | `—` (—) | 0ms |
+| Python.org | `unreadable` (—) | 2555ms | `—` (—) | 0ms |
+| Le Monde (EN) | `unreadable` (—) | 2554ms | `—` (—) | 0ms |

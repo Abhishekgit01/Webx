@@ -337,7 +337,10 @@ def _make_option(base: dict[str, Any], *, tier: str, confidence: str, quoted_sou
     }
 
 
-def extract_listing_cards(html: str, url: str = "", max_cards: int = 12) -> list[dict[str, Any]]:
+MAX_LISTING_CARDS = 60
+
+
+def extract_listing_cards(html: str, url: str = "", max_cards: int = MAX_LISTING_CARDS) -> list[dict[str, Any]]:
     """Tier 2: detect repeating product cards by DOM-structure similarity."""
     try:
         from selectolax.lexbor import LexborHTMLParser as HTMLParser
@@ -492,19 +495,31 @@ def extract_options(
     # Fallback Tier 1 DOM selector (never mark regex-only as structured)
     if t1:
         is_regex = "text-regex" in str(t1.get("method") or "")
-        tier_name = "estimated" if is_regex else "structured"
+        tier_name = "estimated_regex" if is_regex else "structured"
         opt = _make_option(t1, tier=tier_name, confidence=t1.get("confidence", "low"))
         return {"tier": tier_name, "confidence": opt["confidence"], "evidence": opt["source_evidence"], "options": [opt]}
 
     # Tier 3: estimated via compact snapshot + local model
+    import time as _time
+
+    t3_start = _time.monotonic()
     est = extract_estimated_with_model(page, router, url)
+    t3_ms = round((_time.monotonic() - t3_start) * 1000)
     if est:
-        return {"tier": "estimated", "confidence": "low", "evidence": est["source_evidence"], "options": [est]}
+        est["tier"] = "estimated_model"
+        return {
+            "tier": "estimated_model",
+            "confidence": "low",
+            "evidence": est["source_evidence"],
+            "options": [est],
+            "tier3_latency_ms": t3_ms,
+        }
 
     return {
         "tier": "unreadable",
         "confidence": "none",
         "evidence": {"url": url, "method": "none", "matched_snippet": ""},
         "options": [],
+        "tier3_latency_ms": t3_ms if router is not None else 0,
         "error": "couldn't read",
     }

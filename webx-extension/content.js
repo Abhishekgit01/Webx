@@ -1810,7 +1810,7 @@
     return { ok: true, reverted };
   }
 
-  function extractListingCards(maxCards = 12) {
+  function extractListingCards(maxCards = 60) {
     const priceRe = /(?:US\$|\$|£|€|₹|¥)\s?\d[\d.,]*/;
     const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?)/i;
     const reviewsRe = /\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b/i;

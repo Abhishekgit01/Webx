@@ -35,10 +35,10 @@ def test_regex_only_without_product_signal_is_unreadable_and_never_scored() -> N
     assert out["tier"] == "unreadable"
     assert out["options"] == []
 
-    # Even with a product signal, regex-only is tier="estimated", never "structured", and never enters scoring
+    # Even with a product signal, regex-only is tier="estimated_regex", never "structured", and never enters scoring
     prod_html = "<html><body><h1>Basic Tee</h1><p>Rs. 500</p><button>Add to cart</button></body></html>"
     out2 = extract_options(prod_html, "https://shop.example/tee")
-    assert out2["tier"] == "estimated"
+    assert out2["tier"] == "estimated_regex"
     assert out2["options"][0]["price"] == "₹500.00"
     assert out2["options"][0]["currency"] == "INR"
     scored = score_options(out2["options"])
