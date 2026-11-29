@@ -4454,6 +4454,17 @@ async function captureCircleCropOnly(payload = {}, sender) {
   }
 }
 
+async function withKeepAlive(fn) {
+  const ping = setInterval(() => {
+    try { chrome.runtime.getPlatformInfo(() => { }); } catch (_e) { }
+  }, 20000);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(ping);
+  }
+}
+
 async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText = "", surroundingContext = "" }) {
   const fallback = {
     ok: false,
@@ -4465,45 +4476,51 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
     search_query: "",
     kind: "ui",
   };
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 65000);
+  let out = null;
+  await withKeepAlive(async () => {
     try {
-      const res = await fetch("http://127.0.0.1:8766/vision_explain", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          image_base64: imageBase64,
-          prompt: prompt || "",
-          selected_text: selectedText || "",
-          surrounding_context: surroundingContext || "",
-        }),
-        signal: ctrl.signal,
-      });
-      const data = await res.json().catch(() => null);
-      if (data && typeof data === "object") {
-        if (!data.summary && data.error) {
-          data.summary = String(data.error);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 38000);
+      try {
+        const res = await fetch("http://127.0.0.1:8766/vision_explain", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            image_base64: imageBase64,
+            prompt: prompt || "",
+            selected_text: selectedText || "",
+            surrounding_context: surroundingContext || "",
+          }),
+          signal: ctrl.signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (data && typeof data === "object") {
+          if (!data.summary && data.error) {
+            data.summary = String(data.error);
+          }
+          out = data;
+          return;
         }
-        return data;
+        if (!res.ok) {
+          out = {
+            ...fallback,
+            error: `Bridge /vision_explain returned HTTP ${res.status}`,
+            summary: `Bridge /vision_explain returned HTTP ${res.status}`,
+          };
+          return;
+        }
+        out = fallback;
+      } finally {
+        clearTimeout(timer);
       }
-      if (!res.ok) {
-        return {
-          ...fallback,
-          error: `Bridge /vision_explain returned HTTP ${res.status}`,
-          summary: `Bridge /vision_explain returned HTTP ${res.status}`,
-        };
-      }
-      return fallback;
-    } finally {
-      clearTimeout(timer);
+    } catch (err) {
+      const msg = err && err.name === "AbortError"
+        ? "Local vision timed out (> 38s). Try circling a smaller region."
+        : fallback.summary;
+      out = { ...fallback, error: msg, summary: msg };
     }
-  } catch (err) {
-    const msg = err && err.name === "AbortError"
-      ? "Local vision timed out (> 65s). Try circling a smaller region."
-      : fallback.summary;
-    return { ...fallback, error: msg, summary: msg };
-  }
+  });
+  return out || fallback;
 }
 
 async function logCircleToSearchReceipt({ title, prompt, vision }) {
@@ -4889,26 +4906,28 @@ async function generateTwoVoiceTabBriefing(_payload = {}) {
   }));
 
   let briefing = null;
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 18000);
+  await withKeepAlive(async () => {
     try {
-      const resp = await fetch("http://127.0.0.1:8766/tab_briefing", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tabs: tabsPayload }),
-        signal: ctrl.signal,
-      });
-      if (resp.ok) {
-        const data = await resp.json().catch(() => null);
-        if (data && data.ok && Array.isArray(data.turns) && data.turns.length) {
-          briefing = data;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 18000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/tab_briefing", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tabs: tabsPayload }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok && Array.isArray(data.turns) && data.turns.length) {
+            briefing = data;
+          }
         }
+      } finally {
+        clearTimeout(timer);
       }
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (_e) { }
+    } catch (_e) { }
+  });
 
   if (!briefing) {
     briefing = buildFallbackTabBriefing(tabsPayload);
@@ -5070,27 +5089,29 @@ async function composeCanvasMiniApp(payload = {}) {
 
   let spec = null;
   let source = "deterministic";
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7000);
+  await withKeepAlive(async () => {
     try {
-      const resp = await fetch("http://127.0.0.1:8766/compose_canvas", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ goal, tabs: tabsPayload }),
-        signal: ctrl.signal,
-      });
-      if (resp.ok) {
-        const data = await resp.json().catch(() => null);
-        if (data && data.ok && data.spec && Array.isArray(data.spec.components)) {
-          spec = data.spec;
-          source = data.source || "bridge";
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/compose_canvas", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ goal, tabs: tabsPayload }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok && data.spec && Array.isArray(data.spec.components)) {
+            spec = data.spec;
+            source = data.source || "bridge";
+          }
         }
+      } finally {
+        clearTimeout(timer);
       }
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (_e) { }
+    } catch (_e) { }
+  });
 
   if (!spec) {
     spec = buildFallbackCanvasSpec(goal, tabsPayload);
@@ -5228,26 +5249,28 @@ async function runVisualExplainer(payload = {}) {
   if (!topic) return { ok: false, error: "Missing topic." };
 
   let spec = null;
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 60000);
+  await withKeepAlive(async () => {
     try {
-      const resp = await fetch("http://127.0.0.1:8766/visual_explain", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ topic, context, follow_up: followUp }),
-        signal: ctrl.signal,
-      });
-      if (resp.ok) {
-        const data = await resp.json().catch(() => null);
-        if (data && data.ok && Array.isArray(data.hotspots) && Array.isArray(data.turns)) {
-          spec = data;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 38000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/visual_explain", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ topic, context, follow_up: followUp }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok && Array.isArray(data.hotspots) && Array.isArray(data.turns)) {
+            spec = data;
+          }
         }
+      } finally {
+        clearTimeout(timer);
       }
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (_e) { }
+    } catch (_e) { }
+  });
 
   if (!spec) {
     spec = buildFallbackExplainerSpec(topic, context, followUp);

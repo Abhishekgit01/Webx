@@ -1508,7 +1508,13 @@ function bindEvents() {
       const info = document.createElement("div");
       const specs = (row.matchedSpecs || []).join(" ");
       const adj = row.adjustedRating ? `★ ${row.adjustedRating} (${row.reviewCount || 0})` : "unrated";
-      info.innerHTML = `<strong>${row.title.slice(0, 48)}</strong><br><small>[${row.site}] · ${row.price} · ${adj}${specs ? " · " + specs : ""} · VI ${row.valueIndex ?? "—"}</small>`;
+      const titleStrong = document.createElement("strong");
+      titleStrong.textContent = String(row.title || "").slice(0, 48);
+      const subSmall = document.createElement("small");
+      subSmall.textContent = `[${row.site}] · ${row.price} · ${adj}${specs ? " · " + specs : ""} · VI ${row.valueIndex ?? "—"}`;
+      info.appendChild(titleStrong);
+      info.appendChild(document.createElement("br"));
+      info.appendChild(subSmall);
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn-secondary";
@@ -2398,12 +2404,20 @@ function bindEvents() {
       // Local price timeline sparkline
       const priceHistoryEl = $("brief-price-history");
       if (priceHistoryEl) {
+        priceHistoryEl.textContent = "";
         if (brief.priceHistorySvg) {
           priceHistoryEl.hidden = false;
-          priceHistoryEl.innerHTML = `${brief.priceHistorySvg} <span>Lowest seen: ${brief.lowestPrice || ""}</span>`;
+          try {
+            const doc = new DOMParser().parseFromString(String(brief.priceHistorySvg), "image/svg+xml");
+            if (doc && doc.documentElement && doc.documentElement.tagName.toLowerCase() === "svg") {
+              priceHistoryEl.appendChild(document.importNode(doc.documentElement, true));
+            }
+          } catch (_e) { }
+          const lowSpan = document.createElement("span");
+          lowSpan.textContent = ` Lowest seen: ${brief.lowestPrice || ""}`;
+          priceHistoryEl.appendChild(lowSpan);
         } else {
           priceHistoryEl.hidden = true;
-          priceHistoryEl.innerHTML = "";
         }
       }
 
@@ -2419,6 +2433,13 @@ function bindEvents() {
   }
   window.__webxRefreshBrief = refreshPageBrief;
 
+  function setActiveStageCard(activeId) {
+    for (const id of ["tab-organizer-card", "tab-briefing-card", "canvas-stage-card", "explainer-stage-card"]) {
+      const node = $(id);
+      if (node) node.hidden = id !== activeId;
+    }
+  }
+
   async function runTabOrganizerUi() {
     const card = $("tab-organizer-card");
     const statusEl = $("tab-organizer-status");
@@ -2430,7 +2451,7 @@ function bindEvents() {
     if (!card || !groupsEl) return null;
 
     if ($("empty-state")) $("empty-state").hidden = true;
-    card.hidden = false;
+    setActiveStageCard("tab-organizer-card");
     card.classList.add("is-scanning");
     if (appEl) appEl.dataset.busy = "true";
     if (statusEl) statusEl.textContent = "Scanning…";
@@ -2686,7 +2707,7 @@ function bindEvents() {
 
     stopBriefingPlayback();
     if ($("empty-state")) $("empty-state").hidden = true;
-    card.hidden = false;
+    setActiveStageCard("tab-briefing-card");
     card.classList.add("is-scanning");
     if (appEl) appEl.dataset.busy = "true";
     if (headlineEl) headlineEl.textContent = "Generating Tab Briefing…";
@@ -2816,7 +2837,7 @@ function bindEvents() {
     if (!card || !mount) return null;
 
     if ($("empty-state")) $("empty-state").hidden = true;
-    card.hidden = false;
+    setActiveStageCard("canvas-stage-card");
     card.classList.add("is-scanning");
     if (appEl) appEl.dataset.busy = "true";
     if (statusEl) {
@@ -2875,7 +2896,7 @@ function bindEvents() {
     if (!card || !mount) return null;
 
     if ($("empty-state")) $("empty-state").hidden = true;
-    card.hidden = false;
+    setActiveStageCard("explainer-stage-card");
     card.classList.add("is-scanning");
     if (appEl) appEl.dataset.busy = "true";
     if (statusEl) {
@@ -2961,8 +2982,16 @@ function bindEvents() {
   if ($("close-sidepanel-btn")) {
     $("close-sidepanel-btn").addEventListener("click", async () => {
       stopBriefingPlayback();
+      if (activeExplainerController && typeof activeExplainerController.stop === "function") {
+        activeExplainerController.stop();
+      }
       try {
         await send("overlay:destroy");
+      } catch (_e) { }
+      try {
+        if (chrome.sidePanel && typeof chrome.sidePanel.close === "function") {
+          await chrome.sidePanel.close({});
+        }
       } catch (_e) { }
       window.close();
     });

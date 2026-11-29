@@ -990,22 +990,31 @@
       const body = document.createElement("div");
       body.className = "tray-body";
       const table = document.createElement("table");
-      table.innerHTML = `<thead><tr>
-        <th data-k="host">Retailer</th>
-        <th data-k="priceValue">Price</th>
-        <th data-k="availability">Avail.</th>
-        <th data-k="confidence">Conf.</th>
-        <th>Tab</th>
-      </tr></thead><tbody></tbody>`;
-      table.querySelectorAll("th[data-k]").forEach((th) => {
-        th.addEventListener("click", () => {
-          const k = th.getAttribute("data-k");
-          sortState = { key: k, asc: sortState.key === k ? !sortState.asc : true };
-          renderContent();
-        });
-      });
-
-      const tbody = table.querySelector("tbody");
+      const thead = document.createElement("thead");
+      const headTr = document.createElement("tr");
+      const cols = [
+        ["Retailer", "host"],
+        ["Price", "priceValue"],
+        ["Avail.", "availability"],
+        ["Conf.", "confidence"],
+        ["Tab", null],
+      ];
+      for (const [label, key] of cols) {
+        const th = document.createElement("th");
+        th.textContent = label;
+        if (key) {
+          th.setAttribute("data-k", key);
+          th.addEventListener("click", () => {
+            sortState = { key, asc: sortState.key === key ? !sortState.asc : true };
+            renderContent();
+          });
+        }
+        headTr.appendChild(th);
+      }
+      thead.appendChild(headTr);
+      const tbody = document.createElement("tbody");
+      table.appendChild(thead);
+      table.appendChild(tbody);
       let rows = currentData.items.filter((item) => {
         if (filterInStock && item.availability === "OutOfStock") return false;
         if (filterStructured && item.confidence !== "high") return false;

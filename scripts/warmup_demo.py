@@ -1,0 +1,112 @@
+"""1-Command Stage Warmup Script for Webx Live Demo.
+
+Checks:
+1. Local bridge health (http://127.0.0.1:8766/health)
+2. Ollama gemma3:4b warmup (keep_alive: "15m") + latency
+3. Underdog Woof TTS synthesis for Juno and Mira + latency
+4. Wikipedia REST summary fetch reachability (graceful offline fallback notice)
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from webx.visual_explainer import WIKI_USER_AGENT
+
+BRIDGE_URL = "http://127.0.0.1:8766"
+OLLAMA_URL = "http://127.0.0.1:11434"
+
+
+def _row(name: str, ok: bool, detail: str) -> None:
+    badge = "\033[92m[PASS]\033[0m" if ok else "\033[91m[FAIL]\033[0m"
+    print(f"  {badge} {name:<24} {detail}")
+
+
+def main() -> int:
+    print("============================================================")
+    print("Webx Stage Warmup & Preflight Check")
+    print("============================================================")
+    all_core_ok = True
+
+    # 1. Bridge /health
+    t0 = time.perf_counter()
+    try:
+        r = httpx.get(f"{BRIDGE_URL}/health", timeout=5.0)
+        r.raise_for_status()
+        h = r.json()
+        ms = int((time.perf_counter() - t0) * 1000)
+        _row("Bridge /health", bool(h.get("ok")), f"{ms} ms · tts={h.get('tts_ok')} stt={h.get('stt', {}).get('ok')}")
+        if not h.get("ok"):
+            all_core_ok = False
+    except Exception as exc:
+        _row("Bridge /health", False, f"Unreachable ({exc}) — run: python3 scripts/start_bridge.py")
+        all_core_ok = False
+
+    # 2. Ollama gemma3:4b warmup (keep_alive: "15m")
+    t0 = time.perf_counter()
+    try:
+        r = httpx.post(
+            f"{OLLAMA_URL}/api/chat",
+            json={
+                "model": "gemma3:4b",
+                "stream": False,
+                "keep_alive": "15m",
+                "messages": [{"role": "user", "content": "Reply with OK."}],
+                "options": {"num_predict": 8, "temperature": 0},
+            },
+            timeout=30.0,
+        )
+        r.raise_for_status()
+        ms = int((time.perf_counter() - t0) * 1000)
+        _row("Ollama gemma3:4b", True, f"{ms} ms (keep_alive=15m)")
+    except Exception as exc:
+        _row("Ollama gemma3:4b", False, f"Offline/error ({exc})")
+        all_core_ok = False
+
+    # 3. Underdog Woof Juno & Mira
+    for voice in ("Juno", "Mira"):
+        t0 = time.perf_counter()
+        try:
+            r = httpx.post(
+                f"{BRIDGE_URL}/tts",
+                json={"text": f"{voice} ready.", "voice": voice},
+                timeout=35.0,
+            )
+            ms = int((time.perf_counter() - t0) * 1000)
+            ok = r.status_code == 200 and len(r.content) > 100
+            _row(f"Woof TTS ({voice})", ok, f"{ms} ms · {len(r.content)} bytes" if ok else f"HTTP {r.status_code}")
+            if not ok:
+                all_core_ok = False
+        except Exception as exc:
+            _row(f"Woof TTS ({voice})", False, f"{exc}")
+            all_core_ok = False
+
+    # 4. Wikipedia REST summary reachability (graceful offline check)
+    t0 = time.perf_counter()
+    try:
+        r = httpx.get(
+            "https://en.wikipedia.org/api/rest_v1/page/summary/Black_hole",
+            headers={"User-Agent": WIKI_USER_AGENT, "Accept": "application/json"},
+            timeout=5.0,
+            follow_redirects=True,
+        )
+        ms = int((time.perf_counter() - t0) * 1000)
+        ok = r.status_code == 200
+        _row("Wikipedia REST API", ok, f"{ms} ms (live photos enabled)" if ok else f"HTTP {r.status_code} — offline presets ready")
+    except Exception:
+        _row("Wikipedia REST API", True, "Offline — deterministic black_hole/tree_graph presets ready")
+
+    print("============================================================")
+    print("STATUS:", "\033[92mSTAGE READY\033[0m" if all_core_ok else "\033[93mCHECK WARNINGS ABOVE\033[0m")
+    return 0 if all_core_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
