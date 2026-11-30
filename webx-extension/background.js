@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["superpowers_ui.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1859,6 +1859,31 @@ async function handleMessage(message, sender) {
       return closeDuplicateTabs(payload || {});
     case "tabs:ungroupAll":
       return ungroupAllWindowTabs(payload || {});
+    case "tabs:hibernate":
+      return hibernateIdleTabs(payload || {});
+    case "tabs:wakeHibernated":
+      return wakeHibernatedTab(payload || {});
+    case "tabs:listHibernated":
+      return listHibernatedTabs();
+    case "link:peek":
+      return peekLinkSummary(payload || {});
+    case "link:copyClean":
+      return copyCleanActiveUrl(payload || {});
+    case "sp:toggleNumbers":
+    case "sp:clickNumber":
+    case "sp:toggleHopper":
+    case "sp:unitPriceScan":
+    case "sp:toggleComfort": {
+      const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
+      return sendToTab(tab.id, type, payload || {});
+    }
+    case "workspace:save":
+      return saveContextWorkspace(payload || {});
+    case "workspace:restore":
+      return restoreContextWorkspace(payload || {});
+    case "workspace:list":
+      return listContextWorkspaces();
     case "tabs:briefing":
       return generateTwoVoiceTabBriefing(payload || {});
     case "canvas:compose":
@@ -2939,6 +2964,29 @@ async function askTaskMode(payload = {}) {
           matchedSignals: scored.matchedSignals,
         });
       }
+    }
+  }
+
+  const hibernatedRes = await chrome.storage.local.get("webx_hibernated_memory").catch(() => ({}));
+  const hibernatedList = Array.isArray(hibernatedRes && hibernatedRes.webx_hibernated_memory) ? hibernatedRes.webx_hibernated_memory : [];
+  for (const rec of hibernatedList) {
+    const hay = `${rec.title || ""} ${rec.summary || ""} ${(rec.prices || []).join(" ")} ${(rec.key_facts || []).join(" ")}`.toLowerCase();
+    const qTokens = question.toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
+    const hits = qTokens.filter((w) => hay.includes(w)).length;
+    if (hits > 0) {
+      candidates.push({
+        quote: rec.summary || rec.title || rec.url,
+        tabTitle: rec.title || rec.url,
+        url: rec.url,
+        tabId: rec.tabId || null,
+        blockIdx: 0,
+        heading: "Sleeping · RAM freed",
+        selector: "",
+        score: Number((hits * 1.5).toFixed(3)),
+        confidence: "medium",
+        matchedSignals: ["hibernated_memory"],
+        sleeping: true,
+      });
     }
   }
 
@@ -5511,5 +5559,205 @@ setInterval(async () => {
     mcpPollBusy = false;
   }
 }, 1200);
+
+async function listHibernatedTabs() {
+  const res = await chrome.storage.local.get("webx_hibernated_memory").catch(() => ({}));
+  return { ok: true, items: Array.isArray(res && res.webx_hibernated_memory) ? res.webx_hibernated_memory : [] };
+}
+
+async function hibernateIdleTabs(payload = {}) {
+  const allTabs = await chrome.tabs.query({ currentWindow: true });
+  const eligible = allTabs.filter((t) => t.id && !t.active && !t.audible && !t.pinned && isHttpUrl(t.url));
+  const curRes = await chrome.storage.local.get("webx_hibernated_memory").catch(() => ({}));
+  const memory = Array.isArray(curRes && curRes.webx_hibernated_memory) ? curRes.webx_hibernated_memory : [];
+
+  let count = 0;
+  for (const tab of eligible) {
+    const ext = await sendToTab(tab.id, "task:extractBlocks", null, 1500).catch(() => null);
+    const blocks = ext && ext.ok && Array.isArray(ext.blocks) ? ext.blocks : [];
+    const text = blocks.map((b) => String(b.text || "").trim()).filter(Boolean).join(" ").slice(0, 800);
+    const prices = [...text.matchAll(/(?:₹|Rs\.?|\$|€)\s*[\d,]+(?:\.\d{1,2})?/gi)].map((m) => m[0]).slice(0, 5);
+    const keyFacts = blocks.slice(0, 3).map((b) => String(b.text || "").slice(0, 120));
+    const entry = {
+      tabId: tab.id,
+      title: String((ext && ext.title) || tab.title || tab.url).slice(0, 100),
+      url: String(tab.url || ""),
+      summary: text.slice(0, 260) || String(tab.title || tab.url),
+      prices,
+      key_facts: keyFacts,
+      savedAt: Date.now(),
+    };
+    const existingIdx = memory.findIndex((m) => m.url === entry.url);
+    if (existingIdx >= 0) memory.splice(existingIdx, 1);
+    memory.unshift(entry);
+    if (!payload.skipDiscard) {
+      try { await chrome.tabs.discard(tab.id); } catch (_e) { }
+    }
+    count += 1;
+  }
+  await chrome.storage.local.set({ webx_hibernated_memory: memory.slice(0, 40) }).catch(() => { });
+  const ramSavedMb = count * 85;
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Webx Tab Hibernation");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) rb.events.push(ev);
+  }
+  await rb.addEvent({
+    action: "tabs_hibernate",
+    targetRole: "tab_group",
+    targetName: `${count} idle tabs hibernated`,
+    verification: "verified",
+    policyDecision: "allow",
+    details: { count, ram_saved_est_mb: ramSavedMb, local: true },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ok: true, count, ram_saved_est_mb: ramSavedMb, items: memory.slice(0, 40), receipt };
+}
+
+async function wakeHibernatedTab(payload = {}) {
+  const url = String(payload.url || "").trim();
+  if (!url) return { ok: false, error: "Missing URL" };
+  await chrome.tabs.create({ url, active: true }).catch(() => { });
+  const curRes = await chrome.storage.local.get("webx_hibernated_memory").catch(() => ({}));
+  const memory = (Array.isArray(curRes && curRes.webx_hibernated_memory) ? curRes.webx_hibernated_memory : []).filter((m) => m.url !== url);
+  await chrome.storage.local.set({ webx_hibernated_memory: memory }).catch(() => { });
+  return { ok: true, items: memory };
+}
+
+async function peekLinkSummary(payload = {}) {
+  const url = String(payload.url || "").trim();
+  if (!/^https?:\/\//i.test(url)) return { ok: false, title: url, bullets: ["Unsupported URL"] };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/link_peek", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data) return data;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) { }
+  let host = "";
+  try { host = new URL(url).hostname; } catch (_e) { }
+  return {
+    ok: false,
+    url,
+    title: host || url,
+    bullets: ["Local bridge offline — click Open tab to view directly."],
+    read_time_min: 1,
+    hostname: host,
+    safety: url.startsWith("https://") ? "HTTPS" : "HTTP",
+  };
+}
+
+async function copyCleanActiveUrl(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  const rawUrl = String((payload && payload.url) || (tab && tab.url) || "").trim();
+  if (!rawUrl) return { ok: false, error: "No active URL to clean." };
+  try {
+    const u = new URL(rawUrl);
+    const drop = new Set(["fbclid", "gclid", "dclid", "msclkid", "igshid", "si", "mc_cid", "mc_eid", "ref", "ref_", "psc", "yclid", "_hsenc", "_hsmi", "mkt_tok", "spm"]);
+    let removedCount = 0;
+    const kept = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      const kl = k.toLowerCase();
+      if (kl.startsWith("utm_") || drop.has(kl)) removedCount += 1;
+      else kept.push([k, v]);
+    }
+    u.search = "";
+    for (const [k, v] of kept) u.searchParams.append(k, v);
+    return { ok: true, cleanUrl: u.toString(), removedCount };
+  } catch (_e) {
+    return { ok: true, cleanUrl: rawUrl, removedCount: 0 };
+  }
+}
+
+async function listContextWorkspaces() {
+  const res = await chrome.storage.local.get("webx_workspaces").catch(() => ({}));
+  return { ok: true, workspaces: Array.isArray(res && res.webx_workspaces) ? res.webx_workspaces : [] };
+}
+
+async function saveContextWorkspace(payload = {}) {
+  const name = String(payload.name || "").trim() || `Workspace ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  const closeTabs = Boolean(payload.closeTabs);
+  const allTabs = await chrome.tabs.query({ currentWindow: true });
+  const httpTabs = allTabs.filter((t) => t.id && isHttpUrl(t.url));
+  if (!httpTabs.length) return { ok: false, error: "No http(s) tabs to save." };
+
+  let groupTitles = {};
+  if (chrome.tabGroups && chrome.tabGroups.query) {
+    try {
+      const gs = await chrome.tabGroups.query({ windowId: chrome.windows.WINDOW_ID_CURRENT });
+      for (const g of gs) groupTitles[g.id] = { title: g.title || "", color: g.color || "blue" };
+    } catch (_e) { }
+  }
+
+  const activeIndex = Math.max(0, httpTabs.findIndex((t) => t.active));
+  const ws = {
+    id: `ws-${Date.now()}`,
+    name,
+    activeIndex,
+    savedAt: Date.now(),
+    tabs: httpTabs.map((t) => ({
+      url: t.url,
+      title: String(t.title || t.url).slice(0, 80),
+      groupTitle: t.groupId && groupTitles[t.groupId] ? groupTitles[t.groupId].title : "",
+      groupColor: t.groupId && groupTitles[t.groupId] ? groupTitles[t.groupId].color : "blue",
+    })),
+  };
+
+  const curRes = await chrome.storage.local.get("webx_workspaces").catch(() => ({}));
+  const list = (Array.isArray(curRes && curRes.webx_workspaces) ? curRes.webx_workspaces : []).filter((w) => w.name !== name);
+  list.unshift(ws);
+  await chrome.storage.local.set({ webx_workspaces: list.slice(0, 12) }).catch(() => { });
+
+  if (closeTabs) {
+    await chrome.tabs.create({ url: "about:blank", active: true }).catch(() => { });
+    const ids = httpTabs.map((t) => t.id).filter(Boolean);
+    if (ids.length) await chrome.tabs.remove(ids).catch(() => { });
+  }
+  return { ok: true, workspace: ws, workspaces: list.slice(0, 12) };
+}
+
+async function restoreContextWorkspace(payload = {}) {
+  const id = String(payload.id || "").trim();
+  const curRes = await chrome.storage.local.get("webx_workspaces").catch(() => ({}));
+  const list = Array.isArray(curRes && curRes.webx_workspaces) ? curRes.webx_workspaces : [];
+  const ws = list.find((w) => w.id === id || w.name === id) || list[0];
+  if (!ws || !Array.isArray(ws.tabs) || !ws.tabs.length) return { ok: false, error: "Workspace not found." };
+
+  const created = [];
+  for (let i = 0; i < ws.tabs.length; i += 1) {
+    const t = ws.tabs[i];
+    const tab = await chrome.tabs.create({ url: t.url, active: i === (ws.activeIndex || 0) }).catch(() => null);
+    if (tab && tab.id) created.push({ tabId: tab.id, groupTitle: t.groupTitle || "", groupColor: t.groupColor || "blue" });
+  }
+
+  if (chrome.tabs.group && chrome.tabGroups && chrome.tabGroups.update) {
+    const byGroup = new Map();
+    for (const c of created) {
+      if (!c.groupTitle) continue;
+      if (!byGroup.has(c.groupTitle)) byGroup.set(c.groupTitle, { color: c.groupColor, ids: [] });
+      byGroup.get(c.groupTitle).ids.push(c.tabId);
+    }
+    for (const [title, info] of byGroup.entries()) {
+      try {
+        const gid = await chrome.tabs.group({ tabIds: info.ids });
+        await chrome.tabGroups.update(gid, { title, color: info.color });
+      } catch (_e) { }
+    }
+  }
+  return { ok: true, restoredCount: created.length, workspace: ws };
+}
 
 log("info", "Service worker ready");

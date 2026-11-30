@@ -109,7 +109,15 @@
           </div>
           <ul class="brief-lines" id="page-brief-lines"></ul>
           <div id="brief-price-history" style="margin: 8px 0;" hidden></div>
+          <p class="field-note" id="brief-true-total" hidden></p>
           <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
+          <div class="brief-pills" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers" style="margin-top:8px;">
+            <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
+            <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
+            <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
+            <button class="brief-pill" id="sp-hopper-btn" type="button">Clip Hopper</button>
+            <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
+          </div>
         </section>
 
         <section class="card" id="tab-organizer-card" aria-labelledby="tab-organizer-title" hidden>
@@ -120,8 +128,18 @@
           <p class="field-note" id="tab-organizer-progress" hidden></p>
           <div id="tab-organizer-duplicates" class="tab-dup-banner" hidden></div>
           <div id="tab-organizer-groups" class="tab-groups-list"></div>
-          <div class="action-row" id="tab-organizer-footer" style="margin-top:10px;" hidden>
+          <div class="action-row" id="tab-organizer-footer" style="margin-top:10px;flex-wrap:wrap;" hidden>
             <button class="btn-secondary" id="tab-ungroup-all-btn" type="button">Ungroup all</button>
+            <button class="btn-secondary" id="tab-hibernate-btn" type="button">Hibernate idle tabs</button>
+          </div>
+          <div id="hibernated-tabs-list" style="margin-top:8px;" hidden></div>
+          <div class="workspace-box" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px;">
+            <div class="action-row" style="flex-wrap:wrap;gap:6px;">
+              <input id="workspace-name-input" type="text" placeholder="Workspace name (e.g. Exam Prep)" style="flex:1 1 140px;min-height:44px;" />
+              <button class="btn-secondary" id="workspace-save-btn" type="button">Save Workspace</button>
+              <button class="btn-secondary" id="workspace-save-close-btn" type="button">Save &amp; Close Tabs</button>
+            </div>
+            <div id="workspaces-list" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
           </div>
         </section>
 

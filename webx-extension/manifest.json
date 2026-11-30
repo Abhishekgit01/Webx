@@ -71,6 +71,7 @@
         "http://localhost/*"
       ],
       "js": [
+        "superpowers_ui.js",
         "overlay.js",
         "content.js"
       ],

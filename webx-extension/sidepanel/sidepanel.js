@@ -1080,6 +1080,38 @@ async function submitCommand(text, options = {}) {
   const transcript = $("transcript");
   if (transcript) transcript.textContent = `“${command}”`;
 
+  if (/^(?:show\s+numbers|click\s+numbers)$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return send("sp:toggleNumbers");
+  }
+  const clickNumMatch = command.match(/^click\s+#?(\d+)$/i);
+  if (clickNumMatch) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return send("sp:clickNumber", { index: Number(clickNumMatch[1]) });
+  }
+  if (/^copy\s+clean\s+link$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return runCopyCleanLinkUi();
+  }
+  if (/^(?:comfort\s+lens|fix\s+this\s+website)$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return send("sp:toggleComfort");
+  }
+  if (/^(?:clip\s+hopper|clipboard\s+hopper)$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return send("sp:toggleHopper");
+  }
+  if (/^hibernate\s+idle\s+tabs$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return runHibernateIdleTabsUi();
+  }
+
   if (
     /^(?:organize\s+tabs|group\s+(?:my\s+)?tabs|clean\s+up\s+tabs)\b/i.test(command) &&
     typeof window.__webxOrganizeTabs === "function"
@@ -1760,8 +1792,18 @@ function bindEvents() {
             const hlBtn = document.createElement("button");
             hlBtn.type = "button";
             hlBtn.className = "btn-secondary";
-            hlBtn.textContent = "Highlight";
+            hlBtn.textContent = cit.sleeping ? "Wake tab" : "Highlight";
+            if (cit.sleeping) {
+              const sleepChip = document.createElement("span");
+              sleepChip.className = "tag";
+              sleepChip.textContent = "Sleeping · RAM freed";
+              item.appendChild(sleepChip);
+            }
             hlBtn.addEventListener("click", () => {
+              if (cit.sleeping && cit.url) {
+                send("tabs:wakeHibernated", { url: cit.url }).catch(() => { });
+                return;
+              }
               send("task:focusCitation", {
                 tabId: cit.tabId,
                 blockIdx: cit.blockIdx,
@@ -3311,6 +3353,114 @@ function bindEvents() {
     }
   }
   window.__webxJumpVideo = runVideoJumpUi;
+
+  async function runCopyCleanLinkUi() {
+    const res = await send("link:copyClean").catch(() => null);
+    if (!res || !res.ok || !res.cleanUrl) {
+      showToast((res && res.error) || "No active URL to clean.", true);
+      return res;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(res.cleanUrl);
+      }
+    } catch (_e) { }
+    showToast(`Removed ${res.removedCount || 0} trackers ✓`);
+    return res;
+  }
+
+  async function runHibernateIdleTabsUi() {
+    const res = await send("tabs:hibernate").catch(() => null);
+    if (!res || !res.ok) {
+      showToast((res && res.error) || "Could not hibernate tabs.", true);
+      return res;
+    }
+    if (res.receipt) updateReceiptTicket(res.receipt);
+    const listEl = $("hibernated-tabs-list");
+    if (listEl) {
+      listEl.textContent = "";
+      const items = res.items || [];
+      listEl.hidden = !items.length;
+      for (const rec of items.slice(0, 6)) {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:12px;";
+        const lbl = document.createElement("span");
+        lbl.textContent = `${rec.title} · Sleeping · RAM freed`;
+        const wakeBtn = document.createElement("button");
+        wakeBtn.type = "button";
+        wakeBtn.className = "btn-secondary";
+        wakeBtn.textContent = "Wake";
+        wakeBtn.addEventListener("click", () => {
+          send("tabs:wakeHibernated", { url: rec.url }).then(() => row.remove()).catch(() => { });
+        });
+        row.appendChild(lbl);
+        row.appendChild(wakeBtn);
+        listEl.appendChild(row);
+      }
+    }
+    showToast(`Hibernated ${res.count || 0} tab(s) (~${res.ram_saved_est_mb || 0} MB freed)`);
+    return res;
+  }
+
+  async function refreshWorkspacesList() {
+    const box = $("workspaces-list");
+    if (!box) return;
+    const res = await send("workspace:list").catch(() => null);
+    box.textContent = "";
+    const list = (res && res.workspaces) || [];
+    for (const ws of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-secondary";
+      btn.textContent = `Restore: ${ws.name} (${(ws.tabs || []).length})`;
+      btn.addEventListener("click", async () => {
+        const r = await send("workspace:restore", { id: ws.id }).catch(() => null);
+        if (r && r.ok) showToast(`Restored ${r.restoredCount || 0} tab(s) in ${ws.name}`);
+      });
+      box.appendChild(btn);
+    }
+  }
+
+  if ($("sp-clean-link-btn")) $("sp-clean-link-btn").addEventListener("click", () => runCopyCleanLinkUi());
+  if ($("sp-comfort-btn")) $("sp-comfort-btn").addEventListener("click", () => send("sp:toggleComfort").catch(() => { }));
+  if ($("sp-unit-price-btn")) {
+    $("sp-unit-price-btn").addEventListener("click", async () => {
+      const r = await send("sp:unitPriceScan").catch(() => null);
+      const totalEl = $("brief-true-total");
+      if (totalEl && r && Array.isArray(r.fees) && r.fees.length) {
+        const feeSum = r.fees.reduce((acc, f) => acc + (f.amount || 0), 0);
+        totalEl.hidden = false;
+        totalEl.textContent = `True All-In Fees detected: +${feeSum} (${r.fees.map((f) => f.label).join(", ")})`;
+      }
+      if (r) showToast(`Unit-Price X-Ray: ${r.count || 0} item(s) tagged`);
+    });
+  }
+  if ($("sp-hopper-btn")) $("sp-hopper-btn").addEventListener("click", () => send("sp:toggleHopper").catch(() => { }));
+  if ($("sp-numbers-btn")) $("sp-numbers-btn").addEventListener("click", () => send("sp:toggleNumbers").catch(() => { }));
+  if ($("tab-hibernate-btn")) $("tab-hibernate-btn").addEventListener("click", () => runHibernateIdleTabsUi());
+  if ($("workspace-save-btn")) {
+    $("workspace-save-btn").addEventListener("click", async () => {
+      const name = ($("workspace-name-input") && $("workspace-name-input").value) || "";
+      const r = await send("workspace:save", { name, closeTabs: false }).catch(() => null);
+      if (r && r.ok) {
+        if ($("workspace-name-input")) $("workspace-name-input").value = "";
+        await refreshWorkspacesList();
+        showToast(`Saved workspace "${r.workspace.name}"`);
+      }
+    });
+  }
+  if ($("workspace-save-close-btn")) {
+    $("workspace-save-close-btn").addEventListener("click", async () => {
+      const name = ($("workspace-name-input") && $("workspace-name-input").value) || "";
+      const r = await send("workspace:save", { name, closeTabs: true }).catch(() => null);
+      if (r && r.ok) {
+        if ($("workspace-name-input")) $("workspace-name-input").value = "";
+        await refreshWorkspacesList();
+        showToast(`Saved & closed ${r.workspace.tabs.length} tab(s)`);
+      }
+    });
+  }
+  refreshWorkspacesList();
 
   if ($("canvas-expand-btn")) {
     $("canvas-expand-btn").addEventListener("click", () => {

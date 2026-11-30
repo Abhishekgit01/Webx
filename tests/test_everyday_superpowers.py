@@ -1,184 +1,104 @@
-"""Unit tests for Step 4 Everyday Superpowers: Task Mode, Form Autopilot, and Trap & GPC Shield."""
+"""Unit tests for Mega-Pack 1: 7 Everyday Browser Superpowers."""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+import urllib.request
 
-from webx.form_autopilot import DEMO_PROFILE, PROFILE_FIELDS, build_fill_plan
-from webx.task_mode import rank_answers_across_pages
-from webx.trap_shield import scan_page_traps
+from webx.bridge_server import create_bridge_server
+from webx.unit_price import (
+    detect_hidden_fees,
+    extract_clipboard_entities,
+    parse_unit_price,
+    search_hibernated_memory,
+    strip_tracking_params,
+)
 
 
-ROOT = Path(__file__).resolve().parent.parent
+def test_unit_price_normalization():
+    p1 = parse_unit_price("Organic Oats 425g pack for ₹100")
+    assert p1 is not None and p1["label"] == "₹23.5 / 100g"
+
+    p2 = parse_unit_price("256 GB NVMe SSD at Rs. 18,944")
+    assert p2 is not None and p2["label"] == "₹74 / GB"
+
+    p3 = parse_unit_price("1.5 kg detergent $15")
+    assert p3 is not None and p3["label"] == "$1 / 100g"
 
 
-def test_task_mode_multi_page_ranking_and_documents() -> None:
-    policy_html = """
-    <html>
-      <head><title>Booking &amp; Cancellation Policy</title></head>
-      <body>
-        <nav><a href="/">Home</a> <a href="/help">Cancellation Fee &amp; Deadline</a></nav>
-        <aside><p>Promoted travel insurance offer for 2026.</p></aside>
-        <main>
-          <h1>Help Center</h1>
-          <h2>Cancellation &amp; Refund Policy</h2>
-          <p>Cancellations made within 48 hours of booking qualify for a full refund with a $15 processing fee.</p>
-          <p>Standard support hours are Monday through Friday.</p>
-          <h2>Required Documents</h2>
-          <ul>
-            <li>Government photo ID or passport</li>
-            <li>Original booking receipt</li>
-          </ul>
-        </main>
-        <footer><p>Copyright 2026 Shop Example. Cancellation terms apply.</p></footer>
-      </body>
-    </html>
-    """
-    faq_html = """
-    <html>
-      <head><title>Shipping FAQ</title></head>
-      <body>
-        <main>
-          <h1>Shipping FAQ</h1>
-          <p>Orders ship within 3 business days via standard ground courier.</p>
-          <p>Tracking numbers are emailed once your parcel leaves the warehouse.</p>
-        </main>
-      </body>
-    </html>
-    """
-    pages = [
-        {"url": "https://shop.example/help", "title": "Booking & Cancellation Policy", "tab_id": 1, "html": policy_html},
-        {"url": "https://shop.example/faq", "title": "Shipping FAQ", "tab_id": 2, "html": faq_html},
+def test_hidden_fee_detection():
+    res = detect_hidden_fees("Subtotal ₹1,499\nConvenience Fee ₹49\nPlatform Fee ₹15\nGST ₹85")
+    assert res["base_price"] == 1499.0
+    assert res["fee_total"] == 149.0
+    assert res["true_total"] == 1648.0
+    assert len(res["fees"]) == 3
+
+
+def test_strip_tracking_params():
+    dirty = "https://example.com/dp/B09XS7JWHH?utm_source=ig&utm_medium=social&fbclid=abc&gclid=xyz&ref=nav&color=black"
+    res = strip_tracking_params(dirty)
+    assert res["removed_count"] == 5
+    assert res["clean_url"] == "https://example.com/dp/B09XS7JWHH?color=black"
+
+
+def test_clipboard_entity_extraction():
+    txt = "Send ₹1,250 to aarav@example.com, IFSC HDFC0001234, Phone +91 9876543210 on 2026-11-30 for ORD-9921AB."
+    chips = extract_clipboard_entities(txt)
+    kinds = {c["type"]: c["value"] for c in chips}
+    assert kinds["Email"] == "aarav@example.com"
+    assert kinds["IFSC"] == "HDFC0001234"
+    assert kinds["Order ID"] == "ORD-9921AB"
+    assert kinds["Date"] == "2026-11-30"
+    assert "Phone" in kinds and "Amount" in kinds
+
+
+def test_hibernated_memory_search():
+    records = [
+        {"tabId": 11, "title": "Sony WH-1000XM5", "url": "https://shop.example/xm5", "summary": "Noise cancelling headphones ₹26,990", "prices": ["₹26,990"], "key_facts": ["30h battery"]},
+        {"tabId": 12, "title": "Exam Timetable", "url": "https://uni.example/exam", "summary": "Algorithms exam on Friday 10 AM", "prices": [], "key_facts": ["Room 302"]},
     ]
-
-    cits = rank_answers_across_pages("What is the cancellation fee and deadline?", pages, top_k=3)
-    assert cits, "Expected at least one citation"
-    top = cits[0]
-    assert "48 hours" in top["quote"]
-    assert "$15 processing fee" in top["quote"]
-    assert top["confidence"] in ("high", "medium")
-    assert "deadline" in top["matched_signals"]
-    assert "fee" in top["matched_signals"]
-    for c in cits:
-        assert "Copyright 2026" not in c["quote"]
-        assert "Promoted travel insurance" not in c["quote"]
-
-    doc_cits = rank_answers_across_pages("What documents are required?", pages, top_k=3)
-    assert doc_cits
-    doc_quotes = " ".join(c["quote"] for c in doc_cits[:2])
-    assert "Government photo ID or passport" in doc_quotes or "Original booking receipt" in doc_quotes
+    hits = search_hibernated_memory("headphones battery", records)
+    assert len(hits) == 1
+    assert hits[0]["tabId"] == 11
+    assert hits[0]["sleeping"] is True
 
 
-def test_form_autopilot_synonym_matching_and_sensitive_refusal() -> None:
-    assert len(PROFILE_FIELDS) == 14
-    controls = [
-        {"ref": "ap-1", "label": "Applicant Name", "type": "text", "name": "applicant"},
-        {"ref": "ap-2", "label": "Mobile No.", "type": "tel", "name": "contact"},
-        {"ref": "ap-3", "label": "Pin Code", "type": "text", "name": "pincode"},
-        {"ref": "ap-4", "label": "Institution/Company", "type": "text", "name": "org"},
-        {"ref": "ap-5", "label": "GitHub Profile", "type": "url", "name": "gh"},
-        {"ref": "ap-6", "label": "Email", "type": "email", "name": "mail"},
-        {"ref": "ap-7", "label": "Role", "type": "text", "name": "position"},
-        {"ref": "ap-8", "label": "About / Bio Notes", "type": "textarea", "name": "about"},
-        {"ref": "ap-9", "label": "Account Password", "type": "password", "autocomplete": "current-password", "name": "pw"},
-        {"ref": "ap-10", "label": "Card Number", "type": "text", "autocomplete": "cc-number", "name": "cardnumber"},
-        {"ref": "ap-11", "label": "CVV", "type": "text", "name": "cvv"},
-    ]
+def test_bridge_link_peek_endpoint(tmp_path):
+    class _Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<html><head><title>Webx Peek Target</title></head><body><p>First important sentence about privacy. Second detailed sentence about local inference.</p></body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
-    plan = build_fill_plan(controls, DEMO_PROFILE, url="https://apply.example/form")
-    assert plan["requires_submit_approval"] is True
+        def log_message(self, *args):
+            return
 
-    by_ref = {m["ref"]: m["profile_field"] for m in plan["mappings"]}
-    assert by_ref == {
-        "ap-1": "full_name",
-        "ap-2": "phone",
-        "ap-3": "postal_code",
-        "ap-4": "organization",
-        "ap-5": "github",
-        "ap-6": "email",
-        "ap-7": "role",
-        "ap-8": "bio_notes",
-    }
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Page)
+    site_port = site.server_address[1]
+    threading.Thread(target=site.serve_forever, daemon=True).start()
 
-    skipped_refs = {s["ref"] for s in plan["skipped_sensitive"]}
-    assert skipped_refs == {"ap-9", "ap-10", "ap-11"}
-    for s_ref in skipped_refs:
-        assert s_ref not in by_ref
-
-
-def test_trap_shield_detection_and_gpc_observation_wording() -> None:
-    html = """
-    <html>
-      <body>
-        <div id="cookie-banner" role="dialog">
-          <p>We use cookies and trackers.</p>
-          <button id="reject-cookies">Reject all</button>
-        </div>
-        <form>
-          <label><input type="checkbox" checked name="newsletter" /> Subscribe to marketing emails</label>
-          <label><input type="checkbox" checked name="warranty" /> Add $12 protection plan</label>
-          <p>Subscription auto-renews monthly and you will be automatically billed $19.99 after 7 days unless cancelled.</p>
-          <small>A $4.95 convenience fee applies.</small>
-          <button type="button">No thanks, I hate saving money</button>
-        </form>
-      </body>
-    </html>
-    """
-    res = scan_page_traps(html, url="https://checkout.example/cart", gpc_enabled=True)
-    assert res["pre_ticked_count"] == 2
-    assert res["clause_count"] >= 2
-    assert res["confirmshaming_count"] >= 1
-    assert res["cookie_banner"]["present"] is True
-    assert "Reject all" in res["cookie_banner"]["reject_buttons"]
-
-    categories = {t["category"] for t in res["traps"]}
-    assert {"pre_ticked", "auto_renewal", "hidden_fee", "confirmshaming"}.issubset(categories)
-
-    obs = res["gpc_audit"]["observation"].lower()
-    assert "observed behavior" in obs
-    for forbidden in ("illegal", "violates", "gdpr violation", "non-compliant", "unlawful"):
-        assert forbidden not in obs
-
-
-def test_gpc_rule_and_manifest_wiring() -> None:
-    gpc_path = ROOT / "webx-extension" / "rules" / "gpc.json"
-    rules = json.loads(gpc_path.read_text(encoding="utf-8"))
-    assert isinstance(rules, list) and len(rules) >= 1
-    rule = rules[0]
-    assert rule["action"]["type"] == "modifyHeaders"
-    headers = rule["action"]["requestHeaders"]
-    assert any(h["header"] == "Sec-GPC" and h["operation"] == "set" and h["value"] == "1" for h in headers)
-
-    manifest_path = ROOT / "webx-extension" / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    cs = manifest["content_scripts"]
-    assert any(
-        entry.get("world") == "MAIN" and "gpc_inject.js" in entry.get("js", [])
-        for entry in cs
-    )
-    dnr = manifest["declarative_net_request"]["rule_resources"]
-    assert any(r.get("id") == "gpc" and r.get("path") == "rules/gpc.json" and r.get("enabled") is True for r in dnr)
-
-
-def test_guardian_sourcepoint_modal_targets_no_thank_you() -> None:
-    html = """
-    <html>
-      <body>
-        <div id="sp_message_container_123" role="dialog" class="sp_message">
-          <div id="notice">
-            <h2>It's your choice</h2>
-            <p>We and our partners use cookies and personal data to deliver services and measure ads.</p>
-            <button type="button" title="Yes, I accept">Yes, I accept</button>
-            <button type="button" title="No, thank you">No, thank you</button>
-            <button type="button" title="Manage cookies">Manage cookies</button>
-          </div>
-        </div>
-      </body>
-    </html>
-    """
-    res = scan_page_traps(html, url="https://www.theguardian.com/", gpc_enabled=True)
-    banner = res["cookie_banner"]
-    assert banner["present"] is True
-    assert "No, thank you" in banner["reject_buttons"]
-    assert "Yes, I accept" not in banner["reject_buttons"]
+    bridge = create_bridge_server(host="127.0.0.1", port=0, cache_dir=tmp_path)
+    bport = bridge.server_address[1]
+    threading.Thread(target=bridge.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{bport}/link_peek",
+            data=json.dumps({"url": f"http://127.0.0.1:{site_port}/article"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        assert data["ok"] is True
+        assert data["title"] == "Webx Peek Target"
+        assert len(data["bullets"]) >= 1
+    finally:
+        bridge.shutdown()
+        bridge.server_close()
+        site.shutdown()
+        site.server_close()

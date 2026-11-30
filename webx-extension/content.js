@@ -2806,6 +2806,16 @@
         }
         return { ok: true, completed: true, healed, label };
       }
+      case "sp:toggleNumbers":
+        return toggleNumberedClickMode();
+      case "sp:clickNumber":
+        return triggerNumberedClick(Number(payload && payload.index));
+      case "sp:toggleHopper":
+        return toggleClipHopper();
+      case "sp:unitPriceScan":
+        return scanUnitPricesAndFees();
+      case "sp:toggleComfort":
+        return toggleComfortLens();
       default:
         return { ok: false, error: `Unknown content command: ${type}` };
     }
@@ -3372,4 +3382,271 @@
     startConsentSentinel();
     log("info", `Ready on ${location.href}`);
   })();
+
+  // --- Everyday Superpowers (Link Peek, Clip Hopper, Numbered Click, Unit-Price X-Ray, Comfort Lens) ---
+  let hoveredLinkEl = null;
+  let lastPointerPos = { x: 40, y: 80 };
+  let lastFocusedInputEl = null;
+  let numberedTargets = [];
+  let numberedActive = false;
+  let numberedDigits = "";
+
+  function isEditableElement(el) {
+    if (!el || !(el instanceof Element)) return false;
+    const tag = (el.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+  }
+
+  function extractClipChips(text) {
+    const s = String(text || "");
+    const chips = [];
+    const add = (type, m) => { if (m) chips.push({ type, value: m[0] }); };
+    add("Email", s.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/));
+    add("IFSC", s.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/));
+    add("Order ID", s.match(/\b(?:ORD|INV|TXN|REF|AWB)[-_#]?[A-Z0-9]{4,16}\b/i));
+    add("Phone", s.match(/(?:\+91[\s-]?)?[6-9]\d{9}\b/));
+    add("Date", s.match(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/));
+    add("Amount", s.match(/(?:₹|Rs\.?|\$|€)\s*[\d,]+(?:\.\d{1,2})?/i));
+    return chips;
+  }
+
+  async function getHopperItems() {
+    try {
+      const res = await chrome.storage.local.get("webx_clip_hopper");
+      return Array.isArray(res && res.webx_clip_hopper) ? res.webx_clip_hopper : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  async function saveHopperItems(items) {
+    try {
+      await chrome.storage.local.set({ webx_clip_hopper: items.slice(0, 12) });
+    } catch (_e) { }
+  }
+
+  async function renderHopperUi() {
+    if (!window.__webxSuperpowersUI) return;
+    const items = await getHopperItems();
+    window.__webxSuperpowersUI.showHopper(items, {
+      onStack: async () => {
+        const sel = String(window.getSelection ? window.getSelection().toString() : "").trim();
+        if (!sel) return;
+        const cur = await getHopperItems();
+        cur.unshift({ text: sel.slice(0, 600), chips: extractClipChips(sel), savedAt: Date.now() });
+        await saveHopperItems(cur);
+        renderHopperUi();
+      },
+      onPaste: async (idx) => {
+        const cur = await getHopperItems();
+        const item = cur[idx];
+        if (!item) return;
+        const target = lastFocusedInputEl && lastFocusedInputEl.isConnected ? lastFocusedInputEl : document.querySelector("input:not([type='password']):not([type='hidden']), textarea");
+        if (target && isEditableElement(target)) {
+          const tType = (target.getAttribute("type") || "").toLowerCase();
+          const tName = `${target.name || ""} ${target.id || ""} ${target.placeholder || ""}`.toLowerCase();
+          if (tType === "password" || /\b(password|passwd|cvv|csc|cardnumber|cc-number)\b/.test(tName)) {
+            return;
+          }
+          target.focus();
+          target.value = item.text;
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+          target.dispatchEvent(new Event("change", { bubbles: true }));
+          cur.splice(idx, 1);
+          await saveHopperItems(cur);
+          renderHopperUi();
+        }
+      },
+      onRemove: async (idx) => {
+        const cur = await getHopperItems();
+        cur.splice(idx, 1);
+        await saveHopperItems(cur);
+        renderHopperUi();
+      },
+    });
+  }
+
+  async function toggleClipHopper() {
+    if (!window.__webxSuperpowersUI) return { ok: false };
+    const sel = String(window.getSelection ? window.getSelection().toString() : "").trim();
+    if (sel) {
+      const cur = await getHopperItems();
+      cur.unshift({ text: sel.slice(0, 600), chips: extractClipChips(sel), savedAt: Date.now() });
+      await saveHopperItems(cur);
+      await renderHopperUi();
+      return { ok: true, stacked: true, open: true };
+    }
+    if (window.__webxSuperpowersUI.isHopperOpen()) {
+      window.__webxSuperpowersUI.clearHopper();
+      return { ok: true, open: false };
+    }
+    await renderHopperUi();
+    return { ok: true, open: true };
+  }
+
+  function toggleNumberedClickMode() {
+    if (!window.__webxSuperpowersUI) return { ok: false };
+    if (numberedActive) {
+      numberedActive = false;
+      numberedTargets = [];
+      numberedDigits = "";
+      window.__webxSuperpowersUI.clearClickNumbers();
+      return { ok: true, active: false, count: 0 };
+    }
+    const all = Array.from(document.querySelectorAll("a[href], button, input:not([type='hidden']), select, [role='button']"));
+    numberedTargets = all.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4 && r.bottom >= 0 && r.top <= window.innerHeight;
+    }).slice(0, 48);
+    numberedActive = true;
+    numberedDigits = "";
+    window.__webxSuperpowersUI.showClickNumbers(numberedTargets, "", () => {
+      numberedActive = false;
+      numberedTargets = [];
+      numberedDigits = "";
+    });
+    return { ok: true, active: true, count: numberedTargets.length };
+  }
+
+  function triggerNumberedClick(num) {
+    if (!numberedActive) toggleNumberedClickMode();
+    const idx = Number(num) - 1;
+    const target = idx >= 0 && idx < numberedTargets.length ? numberedTargets[idx] : null;
+    numberedActive = false;
+    numberedDigits = "";
+    if (window.__webxSuperpowersUI) window.__webxSuperpowersUI.clearClickNumbers();
+    if (!target) return { ok: false, error: `Target #${num} not found` };
+    const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || "").trim();
+    if (/\b(place\s+order|pay\s+now|checkout|submit\s+order|delete\s+account|confirm\s+payment)\b/i.test(label)) {
+      return { ok: false, blockedByPolicy: true, label, error: `Policy Gate paused irreversible action: "${label}"` };
+    }
+    target.focus();
+    target.click();
+    return { ok: true, clicked: num, label };
+  }
+
+  function scanUnitPricesAndFees() {
+    if (!window.__webxSuperpowersUI) return { ok: false, count: 0 };
+    const priceRe = /(₹|Rs\.?|INR|\$|€)\s*([\d,]+(?:\.\d{1,2})?)/i;
+    const qtyRe = /(\d+(?:\.\d+)?)\s*(kg|g|ml|l|ltr|gb|tb|months?|mo)\b/i;
+    const candidates = Array.from(document.querySelectorAll("article, li, tr, .product, .card, div, p"));
+    const entries = [];
+    const seenEls = new Set();
+    for (const el of candidates) {
+      if (el.children.length > 8) continue;
+      const txt = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (txt.length < 6 || txt.length > 180) continue;
+      const pm = txt.match(priceRe);
+      const qm = txt.match(qtyRe);
+      if (!pm || !qm) continue;
+      const cur = /^(?:₹|rs|inr)/i.test(pm[1]) ? "₹" : pm[1];
+      const price = parseFloat(pm[2].replace(/,/g, ""));
+      const qty = parseFloat(qm[1]);
+      if (!price || !qty) continue;
+      const u = qm[2].toLowerCase();
+      let label = "";
+      if (u === "g") label = `${cur}${((price / qty) * 100).toFixed(1).replace(/\.0$/, "")} / 100g`;
+      else if (u === "kg") label = `${cur}${((price / (qty * 1000)) * 100).toFixed(1).replace(/\.0$/, "")} / 100g`;
+      else if (u === "ml") label = `${cur}${((price / qty) * 100).toFixed(1).replace(/\.0$/, "")} / 100ml`;
+      else if (u === "l" || u === "ltr") label = `${cur}${((price / (qty * 1000)) * 100).toFixed(1).replace(/\.0$/, "")} / 100ml`;
+      else if (u === "gb") label = `${cur}${(price / qty).toFixed(0)} / GB`;
+      else if (u === "tb") label = `${cur}${(price / (qty * 1024)).toFixed(1)} / GB`;
+      else if (u.startsWith("mo")) label = `${cur}${(price / qty).toFixed(0)} / mo`;
+      if (label && !seenEls.has(el)) {
+        seenEls.add(el);
+        entries.push({ el, label });
+      }
+      if (entries.length >= 16) break;
+    }
+    window.__webxSuperpowersUI.showUnitPrices(entries);
+    const bodyText = String((document.body && document.body.innerText) || "").slice(0, 12000);
+    const feeMatches = [...bodyText.matchAll(/(convenience\s+fee|platform\s+fee|handling\s+fee|gst)\D{0,20}(₹|Rs\.?|\$|€)\s*([\d,]+(?:\.\d{1,2})?)/gi)];
+    const fees = feeMatches.map((m) => ({ label: m[1].trim(), amount: parseFloat(m[3].replace(/,/g, "")) || 0 }));
+    return { ok: true, count: entries.length, fees };
+  }
+
+  function toggleComfortLens() {
+    if (!window.__webxSuperpowersUI) return { ok: false };
+    if (window.__webxSuperpowersUI.isComfortOpen()) {
+      window.__webxSuperpowersUI.clearComfortLens();
+      return { ok: true, open: false };
+    }
+    const root = document.querySelector("article, main") || document.body;
+    const paras = Array.from(root ? root.querySelectorAll("p, h2, h3, li") : [])
+      .map((el) => String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim())
+      .filter((t) => t.length > 24)
+      .slice(0, 40);
+    window.__webxSuperpowersUI.showComfortLens({ title: document.title || "Reader", paragraphs: paras.length ? paras : ["No article paragraphs detected."] });
+    return { ok: true, open: true, paragraphs: paras.length };
+  }
+
+  if (TOP) {
+    document.addEventListener("mousemove", (e) => {
+      lastPointerPos = { x: e.clientX, y: e.clientY };
+      const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      hoveredLinkEl = a && /^https?:\/\//i.test(a.href || "") ? a : null;
+    }, { passive: true });
+
+    document.addEventListener("focusin", (e) => {
+      if (isEditableElement(e.target)) lastFocusedInputEl = e.target;
+    }, true);
+
+    document.addEventListener("keydown", async (e) => {
+      if (e.key === "Escape") {
+        if (window.__webxSuperpowersUI) {
+          window.__webxSuperpowersUI.clearLinkPeek();
+          window.__webxSuperpowersUI.clearClickNumbers();
+          window.__webxSuperpowersUI.clearComfortLens();
+        }
+        numberedActive = false;
+        numberedDigits = "";
+        return;
+      }
+
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        toggleNumberedClickMode();
+        return;
+      }
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        toggleClipHopper();
+        return;
+      }
+
+      if (numberedActive && !isEditableElement(e.target)) {
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          numberedDigits += e.key;
+          if (window.__webxSuperpowersUI) {
+            window.__webxSuperpowersUI.showClickNumbers(numberedTargets, numberedDigits, () => {
+              numberedActive = false;
+              numberedDigits = "";
+            });
+          }
+          return;
+        }
+        if (e.key === "Enter" && numberedDigits) {
+          e.preventDefault();
+          triggerNumberedClick(Number(numberedDigits));
+          return;
+        }
+      }
+
+      if (e.code === "Space" && hoveredLinkEl && !isEditableElement(e.target)) {
+        e.preventDefault();
+        const url = hoveredLinkEl.href;
+        if (window.__webxSuperpowersUI) {
+          window.__webxSuperpowersUI.showLinkPeek({ title: hoveredLinkEl.textContent.trim() || url, bullets: ["Loading preview…"] }, lastPointerPos);
+        }
+        chrome.runtime.sendMessage({ __webx: true, type: "link:peek", payload: { url } }, (res) => {
+          if (window.__webxSuperpowersUI && res) {
+            window.__webxSuperpowersUI.showLinkPeek(res, lastPointerPos, {
+              onOpen: (u) => window.open(u, "_blank", "noopener"),
+            });
+          }
+        });
+      }
+    }, true);
+  }
 })();

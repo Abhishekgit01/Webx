@@ -13,6 +13,7 @@ from collections import OrderedDict
 import hashlib
 import json
 import os
+import re
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
+import httpx
 
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
@@ -384,6 +386,55 @@ def create_bridge_server(
                     return
                 res = video_tm.jump(query=query, video_url=video_url, captions=captions)
                 self._send_json(200, res)
+                return
+
+            if path == "/link_peek":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                target_url = str(data.get("url") or "").strip()
+                if not target_url.startswith(("http://", "https://")):
+                    self._send_json(400, {"ok": False, "error": "Invalid HTTP(S) URL"})
+                    return
+                try:
+                    r = httpx.get(
+                        target_url,
+                        headers={"User-Agent": "WebxLinkPeek/1.0"},
+                        timeout=4.0,
+                        follow_redirects=True,
+                    )
+                    html = r.text[:120000]
+                    title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+                    title = re.sub(r"\s+", " ", title_m.group(1)).strip()[:100] if title_m else target_url
+                    cleaned = re.sub(r"<(?:script|style|noscript)[^>]*>[\s\S]*?</(?:script|style|noscript)>", " ", html, flags=re.I)
+                    text = re.sub(r"<[^>]+>", " ", cleaned)
+                    text = re.sub(r"\s+", " ", text).strip()
+                    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.strip()) > 20]
+                    bullets = [s[:140] for s in sents[:3]] or [text[:140] or "Preview loaded."]
+                    words = len(text.split())
+                    read_min = max(1, round(words / 220))
+                    from urllib.parse import urlparse
+                    host = urlparse(str(r.url)).hostname or ""
+                    self._send_json(200, {
+                        "ok": True,
+                        "url": str(r.url),
+                        "title": title,
+                        "bullets": bullets,
+                        "read_time_min": read_min,
+                        "hostname": host,
+                        "safety": "HTTPS Verified" if str(r.url).startswith("https://") else "HTTP (Unencrypted)",
+                    })
+                except Exception as exc:
+                    self._send_json(200, {
+                        "ok": False,
+                        "url": target_url,
+                        "title": target_url,
+                        "bullets": [f"Offline or unreachable ({str(exc)[:80]})."],
+                        "read_time_min": 1,
+                        "hostname": "",
+                        "safety": "Unverified",
+                    })
                 return
 
             if path == "/mcp/dispatch":
