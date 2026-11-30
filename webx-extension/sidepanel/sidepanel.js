@@ -1401,14 +1401,25 @@ function bindEvents() {
     const netEl = $("receipt-network-proof");
     if (netEl) {
       const evs = Array.isArray(receipt.events) ? receipt.events : [];
+      const hasElevenLabs = evs.some((e) => {
+        const d = e && e.details ? e.details : {};
+        if (Array.isArray(d.providers) && d.providers.some((p) => String(p).includes("elevenlabs"))) return true;
+        const calls = Array.isArray(e && e.provider_calls) ? e.provider_calls : [];
+        return calls.some((c) => c && String(c.provider || "").includes("elevenlabs"));
+      });
       const hasExternal = evs.some((e) => {
         const d = e && e.details ? e.details : {};
         if (d.has_photo === true) return true;
         const calls = Array.isArray(e && e.provider_calls) ? e.provider_calls : [];
         return calls.some((c) => c && (c.local === false || (c.scope && c.scope !== "local")));
       });
-      netEl.textContent = hasExternal ? "Network: Local + external media" : "Network: Local only · 0 external calls";
-      netEl.classList.toggle("receipt-network-local", !hasExternal);
+      if (hasElevenLabs) {
+        netEl.textContent = "Network: Local AI + ElevenLabs Voice";
+        netEl.classList.remove("receipt-network-local");
+      } else {
+        netEl.textContent = hasExternal ? "Network: Local + external media" : "Network: Local only · 0 external calls";
+        netEl.classList.toggle("receipt-network-local", !hasExternal);
+      }
     }
     if (exportBtn) exportBtn.hidden = false;
     const ticket = $("receipt-ticket-card");
@@ -2981,7 +2992,8 @@ function bindEvents() {
     }
 
     if (turn && turn.audio_b64) {
-      const audio = new Audio(`data:audio/wav;base64,${turn.audio_b64}`);
+      const mime = turn.mime_type || "audio/wav";
+      const audio = new Audio(`data:${mime};base64,${turn.audio_b64}`);
       briefingState.audio = audio;
       audio.onended = advanceNext;
       audio.onerror = advanceNext;
@@ -3787,6 +3799,30 @@ function bindEvents() {
   }
   refreshCommunityCount();
   refreshWebMcpBadge();
+
+  if ($("settings-tts-mode")) {
+    chrome.storage.local.get(["webxTtsMode", "webxTtsLang"]).then((r) => {
+      const mode = (r && r.webxTtsMode) || "auto";
+      const lang = (r && r.webxTtsLang) || "en";
+      $("settings-tts-mode").value = mode;
+      if ($("settings-tts-lang")) $("settings-tts-lang").value = lang;
+      if ($("engine-pill")) {
+        $("engine-pill").textContent = mode === "local_only" ? "Local Only (Underdog Woof)" : "Hybrid (ElevenLabs + Local Fallback)";
+      }
+    }).catch(() => { });
+    $("settings-tts-mode").addEventListener("change", async (e) => {
+      const mode = String(e.target.value || "auto");
+      await chrome.storage.local.set({ webxTtsMode: mode }).catch(() => { });
+      if ($("engine-pill")) {
+        $("engine-pill").textContent = mode === "local_only" ? "Local Only (Underdog Woof)" : "Hybrid (ElevenLabs + Local Fallback)";
+      }
+    });
+  }
+  if ($("settings-tts-lang")) {
+    $("settings-tts-lang").addEventListener("change", async (e) => {
+      await chrome.storage.local.set({ webxTtsLang: String(e.target.value || "en") }).catch(() => { });
+    });
+  }
 
   if ($("canvas-expand-btn")) {
     $("canvas-expand-btn").addEventListener("click", () => {

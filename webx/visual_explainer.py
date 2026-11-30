@@ -704,22 +704,47 @@ class VisualExplainerEngine:
 
         turns_with_audio: list[dict[str, Any]] = []
         tts_available = False
+        used_providers: set[str] = set()
         for turn in storyboard["turns"]:
             audio_b64: str | None = None
+            mime_type = "audio/wav"
             if synthesize_audio and self.tts is not None:
                 try:
                     spoken = format_for_speech(turn["text"]) or turn["text"]
-                    if not eager_tts and hasattr(self.tts, "get_cached"):
+                    if not eager_tts and hasattr(self.tts, "get_cached_meta"):
+                        meta = self.tts.get_cached_meta(spoken, voice=turn["speaker"])
+                        if meta:
+                            audio_b64 = meta.get("audio_b64")
+                            mime_type = meta.get("mime_type", "audio/wav")
+                            used_providers.add(str(meta.get("model") or meta.get("provider") or "woof_local"))
+                            tts_available = True
+                    elif not eager_tts and hasattr(self.tts, "get_cached"):
                         wav_bytes = self.tts.get_cached(spoken, voice=turn["speaker"])
+                        if wav_bytes:
+                            audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+                            used_providers.add("woof_local")
+                            tts_available = True
+                    elif hasattr(self.tts, "synthesize_with_meta"):
+                        meta = self.tts.synthesize_with_meta(spoken, voice=turn["speaker"])
+                        audio_b64 = meta.get("audio_b64")
+                        mime_type = meta.get("mime_type", "audio/wav")
+                        used_providers.add(str(meta.get("model") or meta.get("provider") or "woof_local"))
+                        tts_available = bool(audio_b64)
                     else:
                         wav_bytes = self.tts.synthesize(spoken, voice=turn["speaker"])
-                    if wav_bytes:
-                        audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
-                        tts_available = True
+                        if wav_bytes:
+                            audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+                            used_providers.add("woof_local")
+                            tts_available = True
                 except Exception:
                     audio_b64 = None
-            turns_with_audio.append({**turn, "audio_b64": audio_b64})
+            turns_with_audio.append({**turn, "audio_b64": audio_b64, "mime_type": mime_type})
 
+        tts_label = (
+            "elevenlabs/eleven_flash_v2_5"
+            if any("elevenlabs" in p for p in used_providers)
+            else ("woof_local/Juno+Mira" if tts_available else "browser/SpeechSynthesis")
+        )
         return {
             "ok": True,
             "topic": clean,
@@ -738,7 +763,7 @@ class VisualExplainerEngine:
             "tts_available": tts_available,
             "providers": [
                 f"ollama/{self.model}" if source == "ollama" else "deterministic/local",
-                "woof_local/Juno+Mira" if tts_available else "browser/SpeechSynthesis",
+                tts_label,
             ],
-            "local": True,
+            "local": not any("elevenlabs" in p for p in used_providers),
         }

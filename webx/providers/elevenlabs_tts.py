@@ -1,0 +1,204 @@
+"""Hybrid ElevenLabs (eleven_flash_v2_5) TTS provider with automatic local Underdog Woof failover."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+from typing import Any, Callable
+import urllib.request
+
+from .base import ProviderError, TTSProvider
+from .tts_woof import WoofLocalTTSProvider, format_for_speech
+
+DEFAULT_JUNO_VOICE = "21m00Tcm4TlvDq8ikWAM"  # Rachel
+DEFAULT_MIRA_VOICE = "pNInz6obpgDQGcFmaJgB"  # Adam
+DEFAULT_MODEL_ID = "eleven_flash_v2_5"
+FALLBACK_MULTILINGUAL_MODEL = "eleven_v4_turbo"
+FLASH_V2_5_LANGUAGES = frozenset({
+    "en", "ja", "zh", "de", "hi", "fr", "ko", "pt", "it", "es", "id", "nl", "tr",
+    "fil", "pl", "sv", "bg", "ro", "ar", "cs", "el", "fi", "hr", "ms", "sk",
+    "da", "ta", "uk", "ru", "hu", "no", "vi",
+})
+
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?:\+91[\s-]?)?[6-9]\d{9}\b|\+\d{1,3}[\s-]?\d{6,12}\b")
+_SECRET_RE = re.compile(r"\b(?:password|passwd|cvv|csc|pin|secret|token)\b", re.I)
+
+
+def contains_sensitive_pii(text: str) -> bool:
+    """Return True if text appears to contain raw email, phone, or secret keywords."""
+    s = str(text or "")
+    return bool(_EMAIL_RE.search(s) or _PHONE_RE.search(s) or _SECRET_RE.search(s))
+
+
+class ElevenLabsTTSProvider(TTSProvider):
+    """Optional cloud ElevenLabs TTS (eleven_flash_v2_5) using Python stdlib urllib.request."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        model_id: str = DEFAULT_MODEL_ID,
+        timeout: float = 8.0,
+        request_fn: Callable[[urllib.request.Request, float], bytes] | None = None,
+    ) -> None:
+        self._explicit_key = api_key
+        self.model_id = model_id
+        self.timeout = timeout
+        self._request_fn = request_fn
+        self.name = "elevenlabs"
+        self.scope = "cloud"
+        self.model = model_id
+
+    @property
+    def api_key(self) -> str:
+        if self._explicit_key is not None:
+            return str(self._explicit_key).strip()
+        return str(os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+
+    def voice_id_for(self, voice: str = "Juno") -> str:
+        v = str(voice or "Juno").strip().lower()
+        if v == "mira":
+            return str(os.environ.get("ELEVENLABS_VOICE_MIRA") or DEFAULT_MIRA_VOICE).strip()
+        return str(os.environ.get("ELEVENLABS_VOICE_JUNO") or DEFAULT_JUNO_VOICE).strip()
+
+    def health(self) -> dict[str, Any]:
+        configured = bool(self.api_key)
+        return {
+            "ok": configured,
+            "provider": self.name,
+            "detail": f"ElevenLabs ({self.model_id}) configured" if configured else "ELEVENLABS_API_KEY not set",
+        }
+
+    def model_for_language(self, language: str = "en") -> str:
+        lang = str(language or "en").strip().lower()[:5]
+        base = lang.split("-", 1)[0]
+        if base and base not in FLASH_V2_5_LANGUAGES:
+            return FALLBACK_MULTILINGUAL_MODEL
+        return self.model_id
+
+    def synthesize(self, text: str, voice: str = "Juno", language: str = "en") -> bytes:
+        key = self.api_key
+        if not key:
+            raise ProviderError("ELEVENLABS_API_KEY not configured")
+        clean = format_for_speech(text) or str(text or "").strip()
+        if not clean:
+            clean = "Done."
+        vid = self.voice_id_for(voice)
+        chosen_model = self.model_for_language(language)
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}"
+        payload_dict: dict[str, Any] = {
+            "text": clean,
+            "model_id": chosen_model,
+            "output_format": "mp3_44100_128",
+            "voice_settings": {"stability": 0.48, "similarity_boost": 0.78},
+        }
+        lang_clean = str(language or "en").strip().lower()
+        if lang_clean and lang_clean != "en":
+            payload_dict["language_code"] = lang_clean
+        body = json.dumps(payload_dict).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "xi-api-key": key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg",
+            },
+            method="POST",
+        )
+        try:
+            if self._request_fn is not None:
+                audio = self._request_fn(req, self.timeout)
+            else:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    if getattr(resp, "status", 200) >= 400:
+                        raise ProviderError(f"ElevenLabs HTTP {resp.status}")
+                    audio = resp.read()
+            if not audio:
+                raise ProviderError("ElevenLabs returned empty audio")
+            return audio
+        except ProviderError:
+            raise
+        except Exception as exc:
+            raise ProviderError(f"ElevenLabs synthesis failed: {exc}") from exc
+
+
+class HybridTTSProvider(TTSProvider):
+    """Tries ElevenLabs (auto/elevenlabs) when key+PII-safe, with automatic Underdog Woof failover."""
+
+    def __init__(
+        self,
+        *,
+        elevenlabs: ElevenLabsTTSProvider | None = None,
+        local_woof: WoofLocalTTSProvider | None = None,
+        tts_mode: str = "auto",
+    ) -> None:
+        self.elevenlabs = elevenlabs or ElevenLabsTTSProvider()
+        self.local_woof = local_woof or WoofLocalTTSProvider(voice="Juno")
+        self.tts_mode = tts_mode if tts_mode in ("auto", "local_only", "elevenlabs") else "auto"
+        self.name = "hybrid"
+        self.scope = "hybrid"
+        self.model = "elevenlabs+woof_local"
+
+    def health(self) -> dict[str, Any]:
+        woof_h = self.local_woof.health()
+        el_h = self.elevenlabs.health()
+        return {
+            "ok": bool(woof_h.get("ok") or el_h.get("ok")),
+            "provider": "hybrid" if el_h.get("ok") else "woof_local",
+            "elevenlabs_configured": bool(el_h.get("ok")),
+            "tts_mode": self.tts_mode,
+            "detail": f"{el_h.get('detail')} | {woof_h.get('detail')}",
+        }
+
+    def warmup(self, voice: str = "") -> bool:
+        return self.local_woof.warmup(voice=voice)
+
+    def synthesize_with_meta(
+        self,
+        text: str,
+        *,
+        voice: str = "Juno",
+        tts_mode: str | None = None,
+        language: str = "en",
+    ) -> dict[str, Any]:
+        mode = (tts_mode or self.tts_mode or "auto").strip().lower()
+        if mode not in ("auto", "local_only", "elevenlabs"):
+            mode = "auto"
+
+        clean = format_for_speech(text) or str(text or "").strip() or "Done."
+        fallback_used = False
+
+        if mode != "local_only" and self.elevenlabs.api_key and not contains_sensitive_pii(text):
+            try:
+                chosen_model = self.elevenlabs.model_for_language(language)
+                mp3 = self.elevenlabs.synthesize(clean, voice=voice, language=language)
+                return {
+                    "audio_bytes": mp3,
+                    "audio_b64": base64.b64encode(mp3).decode("ascii"),
+                    "mime_type": "audio/mpeg",
+                    "provider": "elevenlabs",
+                    "model": f"elevenlabs/{chosen_model}",
+                    "fallback_used": False,
+                }
+            except Exception:
+                fallback_used = True
+        elif mode == "elevenlabs":
+            fallback_used = True
+
+        wav = self.local_woof.synthesize(clean, voice=voice)
+        v_norm = (voice or "Juno").strip().capitalize()
+        return {
+            "audio_bytes": wav,
+            "audio_b64": base64.b64encode(wav).decode("ascii"),
+            "mime_type": "audio/wav",
+            "provider": "woof_local",
+            "model": f"Underdog-Woof-{v_norm}",
+            "fallback_used": fallback_used,
+        }
+
+    def synthesize(self, text: str, voice: str = "Juno") -> bytes:
+        return self.synthesize_with_meta(text, voice=voice)["audio_bytes"]

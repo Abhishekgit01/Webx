@@ -9,6 +9,7 @@ Exposes:
 
 from __future__ import annotations
 
+import base64
 from collections import OrderedDict
 import hashlib
 import json
@@ -31,6 +32,7 @@ from webx.mindmap_gen import MindmapGenerator
 from webx.pocket_export import PocketBundleStore
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
+from webx.providers.elevenlabs_tts import HybridTTSProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
 from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
@@ -59,7 +61,7 @@ class _CachedTTSProxy:
         self._max = max_entries
         self._lock = threading.Lock()
         self._synth_lock = threading.Lock()
-        self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, str, str, str], dict[str, Any]] = OrderedDict()
         self._disk_dir = (Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR) / "tts"
 
     def health(self) -> dict[str, Any]:
@@ -68,56 +70,101 @@ class _CachedTTSProxy:
     def warmup(self, voice: str = "") -> bool:
         return self._inner.warmup(voice=voice) if hasattr(self._inner, "warmup") else False
 
-    def _disk_path(self, norm_voice: str, norm_text: str) -> Path:
-        return self._disk_dir / f"{_sha256_hex(f'{norm_voice}:{norm_text}')}.wav"
+    def _disk_path(self, norm_voice: str, norm_text: str, ext: str = "wav") -> Path:
+        return self._disk_dir / f"{_sha256_hex(f'{norm_voice}:{norm_text}')}.{ext}"
 
-    def get_cached(self, text: str, voice: str = "") -> bytes | None:
-        norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
-        norm_text = format_for_speech(str(text or "")) or "Done."
-        key = (norm_voice, norm_text)
+    def _put_mem(self, key: tuple[str, str, str, str], entry: dict[str, Any]) -> None:
         with self._lock:
-            cached = self._cache.get(key)
-            if cached is not None:
-                self._cache.move_to_end(key)
-                return cached
-        disk_file = self._disk_path(norm_voice, norm_text)
-        if disk_file.is_file():
-            try:
-                wav_bytes = disk_file.read_bytes()
-                if wav_bytes:
-                    with self._lock:
-                        self._cache[key] = wav_bytes
-                        self._cache.move_to_end(key)
-                        while len(self._cache) > self._max:
-                            self._cache.popitem(last=False)
-                    return wav_bytes
-            except Exception:
-                pass
-        return None
-
-    def synthesize(self, text: str, voice: str = "") -> bytes:
-        cached = self.get_cached(text, voice=voice)
-        if cached is not None:
-            return cached
-        norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
-        norm_text = format_for_speech(str(text or "")) or "Done."
-        key = (norm_voice, norm_text)
-        with self._synth_lock:
-            cached_again = self.get_cached(text, voice=voice)
-            if cached_again is not None:
-                return cached_again
-            wav_bytes = self._inner.synthesize(norm_text, voice=voice)
-        with self._lock:
-            self._cache[key] = wav_bytes
+            self._cache[key] = entry
             self._cache.move_to_end(key)
             while len(self._cache) > self._max:
                 self._cache.popitem(last=False)
+
+    def get_cached_meta(self, text: str, voice: str = "", tts_mode: str | None = None, language: str = "en") -> dict[str, Any] | None:
+        norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
+        norm_lang = (language or "en").strip().lower()
+        norm_text = format_for_speech(str(text or "")) or "Done."
+        mode = (tts_mode or "auto").strip().lower()
+        prov_order = ("woof_local",) if mode == "local_only" else ("elevenlabs", "woof_local")
+        for prov in prov_order:
+            key = (prov, norm_voice, norm_lang, norm_text)
+            with self._lock:
+                cached = self._cache.get(key)
+                if cached is not None:
+                    self._cache.move_to_end(key)
+                    return cached
+            ext = "mp3" if prov == "elevenlabs" else "wav"
+            disk_file = self._disk_path(f"{prov}:{norm_voice}:{norm_lang}" if prov == "elevenlabs" else norm_voice, norm_text, ext=ext)
+            if disk_file.is_file():
+                try:
+                    raw = disk_file.read_bytes()
+                    if raw:
+                        entry = {
+                            "audio_bytes": raw,
+                            "audio_b64": base64.b64encode(raw).decode("ascii"),
+                            "mime_type": "audio/mpeg" if ext == "mp3" else "audio/wav",
+                            "provider": prov,
+                            "model": "elevenlabs/eleven_flash_v2_5" if prov == "elevenlabs" else f"Underdog-Woof-{norm_voice.capitalize()}",
+                            "fallback_used": False,
+                        }
+                        self._put_mem(key, entry)
+                        return entry
+                except Exception:
+                    pass
+        return None
+
+    def get_cached(self, text: str, voice: str = "") -> bytes | None:
+        meta = self.get_cached_meta(text, voice=voice)
+        return meta["audio_bytes"] if meta else None
+
+    def synthesize_with_meta(self, text: str, voice: str = "", tts_mode: str | None = None, language: str = "en") -> dict[str, Any]:
+        cached = self.get_cached_meta(text, voice=voice, tts_mode=tts_mode, language=language)
+        if cached is not None:
+            return cached
+        norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
+        norm_lang = (language or "en").strip().lower()
+        norm_text = format_for_speech(str(text or "")) or "Done."
+        with self._synth_lock:
+            cached_again = self.get_cached_meta(text, voice=voice, tts_mode=tts_mode, language=language)
+            if cached_again is not None:
+                return cached_again
+            if hasattr(self._inner, "synthesize_with_meta"):
+                try:
+                    res = self._inner.synthesize_with_meta(norm_text, voice=voice, tts_mode=tts_mode, language=norm_lang)
+                except TypeError:
+                    res = self._inner.synthesize_with_meta(norm_text, voice=voice, tts_mode=tts_mode)
+                raw = res["audio_bytes"]
+                mime = res.get("mime_type", "audio/wav")
+                prov = res.get("provider", "woof_local")
+                model = res.get("model", f"Underdog-Woof-{norm_voice.capitalize()}")
+                fallback_used = bool(res.get("fallback_used", False))
+            else:
+                raw = self._inner.synthesize(norm_text, voice=voice)
+                mime = "audio/wav"
+                prov = getattr(self._inner, "name", "woof_local")
+                model = getattr(self._inner, "model", f"Underdog-Woof-{norm_voice.capitalize()}")
+                fallback_used = False
+        entry = {
+            "audio_bytes": raw,
+            "audio_b64": base64.b64encode(raw).decode("ascii"),
+            "mime_type": mime,
+            "provider": prov,
+            "model": model,
+            "fallback_used": fallback_used,
+        }
+        key = (prov, norm_voice, norm_lang, norm_text)
+        self._put_mem(key, entry)
         try:
             self._disk_dir.mkdir(parents=True, exist_ok=True)
-            self._disk_path(norm_voice, norm_text).write_bytes(wav_bytes)
+            ext = "mp3" if mime == "audio/mpeg" else "wav"
+            dpath = self._disk_path(f"{prov}:{norm_voice}:{norm_lang}" if prov == "elevenlabs" else norm_voice, norm_text, ext=ext)
+            dpath.write_bytes(raw)
         except Exception:
             pass
-        return wav_bytes
+        return entry
+
+    def synthesize(self, text: str, voice: str = "") -> bytes:
+        return self.synthesize_with_meta(text, voice=voice)["audio_bytes"]
 
 
 class _BridgeLLMRouter:
@@ -176,7 +223,7 @@ def create_bridge_server(
         scope="local",
     )
     resolved_cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
-    raw_tts = tts_provider or WoofLocalTTSProvider(voice="Juno")
+    raw_tts = tts_provider or HybridTTSProvider()
     tts = _CachedTTSProxy(raw_tts, max_entries=64, cache_dir=resolved_cache_dir)
     stt = stt_provider or WhisperLocalSTTProvider()
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
@@ -210,6 +257,7 @@ def create_bridge_server(
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Expose-Headers", "X-Webx-TTS-Provider, X-Webx-TTS-Model, X-Webx-TTS-Fallback")
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
             body = json.dumps(payload).encode("utf-8")
@@ -242,6 +290,10 @@ def create_bridge_server(
                         "ok": True,
                         "llm": llm_h,
                         "tts": "woof_local",
+                        "tts_mode": tts_h.get("tts_mode", "auto"),
+                        "tts_provider": tts_h.get("provider", "woof_local"),
+                        "active_tts_provider": tts_h.get("provider", "woof_local"),
+                        "elevenlabs_configured": bool(tts_h.get("elevenlabs_configured", False)),
                         "tts_ok": bool(tts_h.get("ok")),
                         "tts_detail": tts_h.get("detail", ""),
                         "stt": stt_h,
@@ -532,7 +584,8 @@ def create_bridge_server(
                 turns = data.get("turns") if isinstance(data.get("turns"), list) else []
                 try:
                     base = f"http://{server.server_address[0]}:{server.server_address[1]}"
-                    res = pocket_store.create_bundle(topic=topic, turns=turns, base_url=base)
+                    fallback_local = raw_tts.local_woof if hasattr(raw_tts, "local_woof") else raw_tts
+                    res = pocket_store.create_bundle(topic=topic, turns=turns, base_url=base, fallback_tts=fallback_local)
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
@@ -624,16 +677,23 @@ def create_bridge_server(
                     data = {}
                 text = format_for_speech(str(data.get("text") or ""))
                 voice = str(data.get("voice") or "Juno")
+                tts_mode = data.get("tts_mode")
+                language = str(data.get("language") or "en")
                 if not text:
                     text = "Done."
                 try:
-                    wav_bytes = tts.synthesize(text, voice=voice)
+                    meta = tts.synthesize_with_meta(text, voice=voice, tts_mode=tts_mode, language=language)
+                    audio_bytes = meta["audio_bytes"]
+                    mime = meta.get("mime_type", "audio/wav")
                     self.send_response(200)
                     self._send_cors_headers()
-                    self.send_header("Content-Type", "audio/wav")
-                    self.send_header("Content-Length", str(len(wav_bytes)))
+                    self.send_header("Content-Type", mime)
+                    self.send_header("X-Webx-TTS-Provider", str(meta.get("provider", "woof_local")))
+                    self.send_header("X-Webx-TTS-Model", str(meta.get("model", "Underdog-Woof-Juno")))
+                    self.send_header("X-Webx-TTS-Fallback", "true" if meta.get("fallback_used") else "false")
+                    self.send_header("Content-Length", str(len(audio_bytes)))
                     self.end_headers()
-                    self.wfile.write(wav_bytes)
+                    self.wfile.write(audio_bytes)
                 except Exception as exc:
                     self._send_json(503, {"ok": False, "error": str(exc)})
                 return

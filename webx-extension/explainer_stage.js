@@ -581,18 +581,28 @@
       const ctrl = new AbortController();
       inflightControllers.add(ctrl);
       const timer = setTimeout(() => ctrl.abort(), 35000);
+      const ttsMode = typeof handlers.getTtsMode === "function" ? handlers.getTtsMode() : "auto";
+      const ttsLang = typeof handlers.getTtsLang === "function" ? handlers.getTtsLang() : "en";
       const p = fetch("http://127.0.0.1:8766/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: turn.text, voice: turn.speaker || "Juno" }),
+        body: JSON.stringify({ text: turn.text, voice: turn.speaker || "Juno", tts_mode: ttsMode, language: ttsLang }),
         signal: ctrl.signal,
       })
         .then(async (res) => {
           if (!res.ok) return null;
+          const ct = String(res.headers.get("Content-Type") || "audio/wav").toLowerCase();
+          const provHdr = String(res.headers.get("X-Webx-TTS-Provider") || "");
           const buf = await res.arrayBuffer();
           if (!buf || !buf.byteLength) return null;
           const b64 = arrayBufferToBase64(buf);
           turn.audio_b64 = b64;
+          turn.mime_type = ct.includes("mpeg") ? "audio/mpeg" : "audio/wav";
+          if (provHdr === "elevenlabs") {
+            attr.textContent = "Voice by ElevenLabs (eleven_flash_v2_5)";
+          } else {
+            attr.textContent = "Voice by Underdog Woof";
+          }
           return b64;
         })
         .catch(() => null)
@@ -660,7 +670,8 @@
       }
 
       if (turn.audio_b64 && typeof Audio !== "undefined") {
-        const audio = new Audio(`data:audio/wav;base64,${turn.audio_b64}`);
+        const mime = turn.mime_type || "audio/wav";
+        const audio = new Audio(`data:${mime};base64,${turn.audio_b64}`);
         currentAudio = audio;
         audio.addEventListener("ended", advance);
         audio.addEventListener("error", () => speakBrowserFallback(turn, advance));

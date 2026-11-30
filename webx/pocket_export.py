@@ -12,8 +12,8 @@ import wave
 from typing import Any
 
 
-def stitch_wav_turns(turns: list[dict[str, Any]]) -> bytes:
-    """Stitch ordered Juno & Mira audio_b64 WAV turns into a single valid WAV stream."""
+def stitch_wav_turns(turns: list[dict[str, Any]], fallback_tts: Any | None = None) -> bytes:
+    """Stitch ordered Juno & Mira turns into a single valid WAV stream (synthesizing WAV fallback if turn is MP3)."""
     frames: list[bytes] = []
     params: tuple[int, int, int] | None = None  # (nchannels, sampwidth, framerate)
 
@@ -21,9 +21,18 @@ def stitch_wav_turns(turns: list[dict[str, Any]]) -> bytes:
         if not isinstance(turn, dict):
             continue
         b64 = turn.get("audio_b64")
-        if not b64:
+        raw: bytes | None = None
+        if b64:
+            decoded = base64.b64decode(str(b64).split(",", 1)[-1])
+            if decoded[:4] == b"RIFF":
+                raw = decoded
+        if raw is None and fallback_tts is not None and turn.get("text"):
+            try:
+                raw = fallback_tts.synthesize(str(turn["text"]), voice=str(turn.get("speaker") or "Juno"))
+            except Exception:
+                raw = None
+        if not raw or raw[:4] != b"RIFF":
             continue
-        raw = base64.b64decode(str(b64).split(",", 1)[-1])
         with wave.open(io.BytesIO(raw), "rb") as wf:
             cur_params = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
             if params is None:
@@ -83,8 +92,8 @@ class PocketBundleStore:
         self.ttl = ttl_seconds
         self._items: dict[str, tuple[float, str, bytes]] = {}
 
-    def create_bundle(self, topic: str, turns: list[dict[str, Any]], base_url: str = "http://127.0.0.1:8766") -> dict[str, Any]:
-        wav_bytes = stitch_wav_turns(turns)
+    def create_bundle(self, topic: str, turns: list[dict[str, Any]], base_url: str = "http://127.0.0.1:8766", fallback_tts: Any | None = None) -> dict[str, Any]:
+        wav_bytes = stitch_wav_turns(turns, fallback_tts=fallback_tts)
         token = uuid.uuid4().hex[:16]
         slug = re.sub(r"[^a-z0-9]+", "_", str(topic or "briefing").lower()).strip("_")[:32] or "briefing"
         filename = f"webx_briefing_{slug}.wav"

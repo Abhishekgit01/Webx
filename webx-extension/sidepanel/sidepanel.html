@@ -94,7 +94,8 @@
           </div>
           <p class="approval-message" id="approval-message">Review this action before continuing.</p>
           <div id="guardian-pin-wrap" hidden style="margin:8px 0;">
-            <label class="field"><span>Guardian Family PIN (4 digits)</span><input id="guardian-pin-entry" type="password" inputmode="numeric" maxlength="4" placeholder="••••" /></label>
+            <label class="field"><span>Guardian Family PIN (4 digits)</span><input id="guardian-pin-entry"
+                type="password" inputmode="numeric" maxlength="4" placeholder="••••" /></label>
           </div>
           <div class="approval-actions">
             <button class="btn-secondary" id="approval-cancel" type="button">Stop</button>
@@ -143,7 +144,8 @@
             <button class="text-button danger" id="memory-clear-btn" type="button">Clear local memory</button>
           </div>
           <div class="action-row" style="gap:6px;">
-            <input id="memory-query-input" type="text" placeholder="What did I compare? Which sites got my phone?" style="flex:1 1 160px;min-height:44px;" />
+            <input id="memory-query-input" type="text" placeholder="What did I compare? Which sites got my phone?"
+              style="flex:1 1 160px;min-height:44px;" />
             <button class="btn-secondary" id="memory-search-btn" type="button">Search</button>
           </div>
           <div id="memory-results" style="margin-top:8px;"></div>
@@ -583,8 +585,23 @@
       <div class="settings-body">
         <section>
           <h3>Voice</h3>
-          <span class="tag" id="engine-pill">Underdog Woof (Juno)</span>
-          <p class="field-note" id="voice-note">Local Underdog Woof (Juno) with browser SpeechSynthesis fallback.</p>
+          <span class="tag" id="engine-pill">ElevenLabs Studio (Auto-Fallback)</span>
+          <p class="field-note" id="voice-note">Uses ElevenLabs (eleven_flash_v2_5) when configured, with automatic
+            local Underdog Woof failover.</p>
+          <label class="field"><span>Voice Engine</span>
+            <select id="settings-tts-mode" style="min-height:44px;">
+              <option value="auto">Hybrid (ElevenLabs + Local Fallback)</option>
+              <option value="local_only">Local Only (Underdog Woof)</option>
+            </select>
+          </label>
+          <label class="field"><span>Narration Language</span>
+            <select id="settings-tts-lang" style="min-height:44px;">
+              <option value="en">English (en)</option>
+              <option value="hi">Hindi (hi)</option>
+              <option value="ta">Tamil (ta)</option>
+              <option value="kn">Kannada (kn)</option>
+            </select>
+          </label>
           <label class="field"><span>ElevenLabs API key</span><input id="settings-key" type="password"
               autocomplete="off" placeholder="xi-…"></label>
           <label class="field"><span>Voice ID</span><input id="settings-voice" type="text" autocomplete="off"
@@ -614,9 +631,11 @@
         </section>
         <section>
           <h3>Guardian Mode &amp; Safety</h3>
-          <label class="check-row"><input id="guardian-enabled-toggle" type="checkbox"><span>Enable Guardian Mode (Calm Voice + Trap Shield + Family PIN)</span></label>
+          <label class="check-row"><input id="guardian-enabled-toggle" type="checkbox"><span>Enable Guardian Mode (Calm
+              Voice + Trap Shield + Family PIN)</span></label>
           <div class="action-row" style="gap:6px;margin-top:6px;">
-            <input id="guardian-pin-set" type="password" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" style="flex:1 1 100px;min-height:44px;" />
+            <input id="guardian-pin-set" type="password" inputmode="numeric" maxlength="4" placeholder="4-digit PIN"
+              style="flex:1 1 100px;min-height:44px;" />
             <button class="btn-secondary" id="guardian-save-btn" type="button">Save PIN</button>
           </div>
         </section>
