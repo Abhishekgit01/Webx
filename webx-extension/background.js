@@ -1877,9 +1877,15 @@ async function handleMessage(message, sender) {
     case "sp:toggleHopper":
     case "sp:unitPriceScan":
     case "sp:toggleComfort": {
-      const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
       if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
-      return sendToTab(tab.id, type, payload || {});
+      return sendToActiveTabSafe(tab.id, { type, payload: payload || {} });
+    }
+    case "tab:sendSafe": {
+      const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
+      if (!tab || !tab.id) return { ok: false, error: "No active tab is available." };
+      if (!payload.messageType) return { ok: false, error: "No message type provided." };
+      return sendToActiveTabSafe(tab.id, { type: payload.messageType, payload: payload.messagePayload || {} });
     }
     case "workspace:save":
       return saveContextWorkspace(payload || {});
@@ -1922,6 +1928,12 @@ async function handleMessage(message, sender) {
       return runVisualExplainer(payload || {});
     case "video:jump":
       return runVideoTimeMachine(payload || {});
+    case "video:chapters":
+      return runVideoChapters(payload || {});
+    case "video:seek":
+      return seekVideoTimestamp(payload || {});
+    case "video:mindmap":
+      return mindmapVideo(payload || {});
     case "receipt:logAction":
       return logCustomReceiptAction(payload || {});
     case "price:checkHistory":
@@ -3853,12 +3865,13 @@ async function explainElement(payload = {}) {
 }
 
 async function toggleExplainMode(payload = {}) {
-  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
-  if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab for Cursor Explain." };
-  await ensureContentScript(tab.id).catch(() => { });
-  const cur = await sendToTab(tab.id, "explain:getState", null, 3000).catch(() => ({ enabled: false }));
+  const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    return { ok: false, error: "Switch to a normal webpage tab to use Cursor Explain.", restricted: true };
+  }
+  const cur = await sendToActiveTabSafe(tab.id, { type: "explain:getState", payload: {} }).catch(() => ({ enabled: false }));
   const next = typeof payload.enabled === "boolean" ? payload.enabled : !(cur && cur.enabled);
-  const res = await sendToTab(tab.id, "explain:setMode", { enabled: next }, 3000).catch(() => ({ ok: false }));
+  const res = await sendToActiveTabSafe(tab.id, { type: "explain:setMode", payload: { enabled: next } });
   return { ok: true, tabId: tab.id, enabled: Boolean(res && res.enabled) };
 }
 
@@ -4167,6 +4180,7 @@ async function getSmartPageBrief(payload = {}) {
     pills,
     tableCount: info.tableCount || 0,
     tableRows: counts.table_rows || 0,
+    hasVideo: Boolean(info.hasVideo),
     priceHistorySvg,
     lowestPrice,
   };
@@ -4483,12 +4497,11 @@ async function groupWebxTabs(tabIds, title = "Webx") {
 }
 
 async function startCircleSearch(payload = {}) {
-  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) {
     return { ok: false, error: "Open an http(s) webpage to use Circle to Search." };
   }
-  await ensureContentScript(tab.id);
-  return sendToTab(tab.id, "circle:start", { pageUrl: tab.url }, 4000);
+  return sendToActiveTabSafe(tab.id, { type: "circle:start", payload: { pageUrl: tab.url } });
 }
 
 async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
@@ -5439,6 +5452,20 @@ function matchCaptionFallback(query, captions) {
   return { start: Number(best.start || 0), text: String(best.text || "") };
 }
 
+function extractYoutubeIdJs(url) {
+  const m = String(url || "").match(/(?:[?&]v=|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : "";
+}
+
+function formatTsJs(sec) {
+  const total = Math.max(0, Math.round(Number(sec || 0)));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 async function runVideoTimeMachine(payload = {}) {
   const query = String(payload.query || "").trim() || "key concept";
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
@@ -5449,6 +5476,7 @@ async function runVideoTimeMachine(payload = {}) {
   const capRes = await sendToTab(tab.id, "video:extractCaptions", null, 3000).catch(() => null);
   const captions = (capRes && Array.isArray(capRes.captions)) ? capRes.captions : [];
   const videoUrl = (capRes && capRes.videoUrl) || tab.url || "";
+  const domSource = (capRes && capRes.transcriptSource) || "none";
 
   let jumpRes = null;
   await withKeepAlive(async () => {
@@ -5459,7 +5487,7 @@ async function runVideoTimeMachine(payload = {}) {
         const resp = await fetch("http://127.0.0.1:8766/video_jump", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query, video_url: videoUrl, captions }),
+          body: JSON.stringify({ query, video_url: videoUrl, captions, transcript_source: domSource }),
           signal: ctrl.signal,
         });
         if (resp.ok) {
@@ -5474,16 +5502,16 @@ async function runVideoTimeMachine(payload = {}) {
 
   if (!jumpRes) {
     const m = matchCaptionFallback(query, captions);
-    const sec = Math.max(0, Math.round(m.start));
-    const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-    const ss = String(sec % 60).padStart(2, "0");
+    const fmt = formatTsJs(m.start);
     jumpRes = {
       ok: true,
+      video_id: extractYoutubeIdJs(videoUrl),
       timestamp_sec: m.start,
-      formatted_time: `${mm}:${ss}`,
+      formatted_time: fmt,
       matched_caption: m.text,
-      summary: m.text ? `Jumped to ${mm}:${ss}: ${m.text}` : `Jumped to ${mm}:${ss}`,
+      summary: m.text ? `Jumped to ${fmt}: ${m.text}` : `Jumped to ${fmt}`,
       source: "client_fallback",
+      transcript_source: domSource,
       local: true,
     };
   }
@@ -5502,22 +5530,158 @@ async function runVideoTimeMachine(payload = {}) {
     }
   } catch (_e) { }
 
+  const videoId = jumpRes.video_id || extractYoutubeIdJs(videoUrl) || "";
+  const transcriptSource = jumpRes.transcript_source || domSource || "cache";
   const logged = await logCustomReceiptAction({
     action: "video_timemachine",
     targetRole: "video",
     targetName: jumpRes.matched_caption || query,
     details: {
+      video_id: videoId,
       timestamp_sec: jumpRes.timestamp_sec,
       formatted_time: jumpRes.formatted_time,
-      local: true,
+      transcript_source: transcriptSource,
+      local: jumpRes.local !== false,
     },
   });
 
   return {
     ...jumpRes,
+    video_id: videoId,
+    transcript_source: transcriptSource,
     cropDataUrl,
     receipt: logged.receipt,
   };
+}
+
+async function runVideoChapters(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    return { ok: false, error: "Open a page with a <video> first." };
+  }
+  await ensureContentScript(tab.id).catch(() => { });
+  const capRes = await sendToTab(tab.id, "video:extractCaptions", null, 3000).catch(() => null);
+  const captions = (capRes && Array.isArray(capRes.captions)) ? capRes.captions : [];
+  const videoUrl = (capRes && capRes.videoUrl) || tab.url || "";
+  const domSource = (capRes && capRes.transcriptSource) || "none";
+  const title = (capRes && capRes.videoTitle) || tab.title || "Video Lecture";
+
+  let chRes = null;
+  await withKeepAlive(async () => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/video_chapters", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ video_url: videoUrl, captions, transcript_source: domSource, title }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok) chRes = data;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_e) { }
+  });
+
+  if (!chRes) {
+    const chapters = captions.slice(0, 8).map((c) => {
+      const start = Number(c.start || 0);
+      const txt = String(c.text || "").trim();
+      return {
+        start,
+        formatted_time: formatTsJs(start),
+        title: txt.split(/\s+/).slice(0, 7).join(" "),
+        summary: txt.slice(0, 160),
+      };
+    });
+    chRes = {
+      ok: true,
+      video_id: extractYoutubeIdJs(videoUrl),
+      title,
+      chapters,
+      captions: captions.slice(0, 60),
+      summary_text: chapters.map((c) => c.summary).join(" ").slice(0, 500),
+      transcript_source: domSource,
+      local: true,
+    };
+  }
+
+  const videoId = chRes.video_id || extractYoutubeIdJs(videoUrl) || "";
+  const transcriptSource = chRes.transcript_source || domSource || "cache";
+  const firstTs = chRes.chapters && chRes.chapters[0] ? chRes.chapters[0].start : 0;
+  const logged = await logCustomReceiptAction({
+    action: "video_chapters",
+    targetRole: "video",
+    targetName: title,
+    details: {
+      video_id: videoId,
+      timestamp_sec: firstTs,
+      transcript_source: transcriptSource,
+      count: (chRes.chapters || []).length,
+      local: chRes.local !== false,
+    },
+  });
+
+  return {
+    ...chRes,
+    video_id: videoId,
+    transcript_source: transcriptSource,
+    receipt: logged.receipt,
+  };
+}
+
+async function seekVideoTimestamp(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id) return { ok: false, error: "No active video tab." };
+  await ensureContentScript(tab.id).catch(() => { });
+  const ts = Math.max(0, Number(payload.timestamp_sec || 0));
+  const formatted = payload.formatted_time || formatTsJs(ts);
+  return sendToTab(tab.id, "video:seekAndPause", { timestamp_sec: ts, formatted_time: formatted }, 3000);
+}
+
+async function mindmapVideo(payload = {}) {
+  const chRes = await runVideoChapters(payload);
+  if (!chRes || !chRes.ok) return chRes || { ok: false, error: "Could not read video transcript." };
+  const chapters = Array.isArray(chRes.chapters) ? chRes.chapters : [];
+  const docTitle = chRes.title || "Video Lecture Mindmap";
+  const docText = chapters.map((c) => `${c.formatted_time} ${c.title}: ${c.summary}`).join("\n");
+
+  let tree = null;
+  if (chapters.length) {
+    tree = {
+      root: docTitle.slice(0, 44),
+      children: chapters.map((c) => ({
+        label: `${c.formatted_time} ${c.title}`.slice(0, 44),
+        detail: c.summary,
+        timestamp_sec: c.start,
+        formatted_time: c.formatted_time,
+        children: [],
+      })),
+    };
+  } else {
+    const mm = await generateMindmap({ doc_title: docTitle, doc_text: docText || docTitle });
+    tree = mm && mm.tree ? mm.tree : { root: docTitle, children: [] };
+  }
+
+  await chrome.storage.local.set({ webxActiveMindmapTree: tree }).catch(() => { });
+  const logged = await logCustomReceiptAction({
+    action: "video_mindmap",
+    targetRole: "video",
+    targetName: docTitle,
+    details: {
+      video_id: chRes.video_id || "",
+      timestamp_sec: chapters[0] ? chapters[0].start : 0,
+      transcript_source: chRes.transcript_source || "cache",
+      local: true,
+    },
+  });
+
+  return { ok: true, tree, chapters, summary_text: chRes.summary_text || "", receipt: logged.receipt };
 }
 
 async function executeMcpTask(task) {

@@ -86,7 +86,9 @@
         bTxt.textContent = String(branch.label || "").slice(0, 22);
         gBranch.appendChild(bTxt);
         gBranch.addEventListener("click", () => {
-          if (branch.tabId && handlers.onFocusTab) handlers.onFocusTab(branch.tabId);
+          if (typeof branch.timestamp_sec === "number" && handlers.onSeekVideo) {
+            handlers.onSeekVideo(branch.timestamp_sec, branch.formatted_time || "");
+          } else if (branch.tabId && handlers.onFocusTab) handlers.onFocusTab(branch.tabId);
           else if (handlers.onExplainNode) handlers.onExplainNode(branch);
         });
         gBranch.addEventListener("dblclick", () => {
@@ -112,7 +114,9 @@
           lTxt.textContent = String(leaf.label || "").slice(0, 24);
           gLeaf.appendChild(lTxt);
           gLeaf.addEventListener("click", () => {
-            if (leaf.tabId && handlers.onFocusTab) handlers.onFocusTab(leaf.tabId);
+            if (typeof leaf.timestamp_sec === "number" && handlers.onSeekVideo) {
+              handlers.onSeekVideo(leaf.timestamp_sec, leaf.formatted_time || "");
+            } else if (leaf.tabId && handlers.onFocusTab) handlers.onFocusTab(leaf.tabId);
             else if (handlers.onExplainNode) handlers.onExplainNode(leaf);
           });
           svg.appendChild(gLeaf);

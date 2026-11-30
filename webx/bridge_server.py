@@ -459,10 +459,36 @@ def create_bridge_server(
                 query = str(data.get("query") or "").strip()
                 video_url = str(data.get("video_url") or "")
                 captions = data.get("captions") if isinstance(data.get("captions"), list) else []
+                transcript_source = str(data.get("transcript_source") or "")
                 if not query:
                     self._send_json(400, {"ok": False, "error": "Missing query"})
                     return
-                res = video_tm.jump(query=query, video_url=video_url, captions=captions)
+                res = video_tm.jump(
+                    query=query,
+                    video_url=video_url,
+                    captions=captions,
+                    transcript_source=transcript_source,
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/video_chapters":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                video_url = str(data.get("video_url") or "")
+                captions = data.get("captions") if isinstance(data.get("captions"), list) else []
+                transcript_source = str(data.get("transcript_source") or "")
+                title = str(data.get("title") or "")
+                max_chapters = int(data.get("max_chapters") or 8)
+                res = video_tm.chapters(
+                    video_url=video_url,
+                    captions=captions,
+                    transcript_source=transcript_source,
+                    title=title,
+                    max_chapters=max_chapters,
+                )
                 self._send_json(200, res)
                 return
 

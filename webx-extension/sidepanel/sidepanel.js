@@ -2678,6 +2678,13 @@ function bindEvents() {
       if (brief.url && $("empty-state")) {
         $("empty-state").hidden = true;
       }
+      const videoCard = $("video-copilot-card");
+      if (videoCard) {
+        const isVideoPage = Boolean(
+          brief.hasVideo || /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(brief.url || "")
+        );
+        videoCard.hidden = !isVideoPage;
+      }
       return brief;
     } catch (_e) {
       return null;
@@ -3367,10 +3374,38 @@ function bindEvents() {
   }
   window.__webxOpenVisualExplainer = runVisualExplainerUi;
 
+  async function runToolWithProgress(labelText, taskFn) {
+    const row = $("video-progress-row");
+    const label = $("video-progress-label");
+    const fill = $("video-progress-fill");
+    const card = $("video-copilot-card");
+    if (card) card.classList.add("is-scanning");
+    if (row) row.hidden = false;
+    if (label) label.textContent = labelText || "Working…";
+    if (fill) fill.style.width = "22%";
+    const t1 = setTimeout(() => { if (fill) fill.style.width = "64%"; }, 140);
+    const t2 = setTimeout(() => { if (fill) fill.style.width = "88%"; }, 420);
+    try {
+      const out = await taskFn();
+      if (fill) fill.style.width = "100%";
+      return out;
+    } finally {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      if (card) card.classList.remove("is-scanning");
+      setTimeout(() => {
+        if (row) row.hidden = true;
+        if (fill) fill.style.width = "0%";
+      }, 280);
+    }
+  }
+
   async function runVideoJumpUi(query) {
     setStatusPill("working", "Jumping in video…", "●");
     try {
-      const res = await send("video:jump", { query });
+      const res = await runToolWithProgress("Seeking & analyzing paused video frame…", () =>
+        send("video:jump", { query })
+      );
       if (!res || !res.ok) {
         showToast((res && res.error) || "Could not jump in video.", true);
         return res;
@@ -3390,6 +3425,123 @@ function bindEvents() {
     }
   }
   window.__webxJumpVideo = runVideoJumpUi;
+
+  function renderVideoChapterPills(chapters) {
+    const listEl = $("video-chapters-list");
+    if (!listEl) return;
+    listEl.textContent = "";
+    const items = Array.isArray(chapters) ? chapters : [];
+    listEl.hidden = !items.length;
+    for (const ch of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "brief-pill";
+      btn.setAttribute("data-testid", "video-chapter-pill");
+      btn.style.minHeight = "44px";
+      btn.textContent = `${ch.formatted_time || "00:00"} · ${ch.title || "Moment"}`;
+      btn.addEventListener("click", async () => {
+        await send("video:seek", { timestamp_sec: ch.start, formatted_time: ch.formatted_time }).catch(() => null);
+        showToast(`Seeked to ${ch.formatted_time || "00:00"}`);
+      });
+      listEl.appendChild(btn);
+    }
+  }
+
+  async function runVideoChaptersUi() {
+    setStatusPill("working", "Extracting chapters…", "●");
+    try {
+      const res = await runToolWithProgress("Extracting clickable video chapters…", () =>
+        send("video:chapters", {})
+      );
+      if (!res || !res.ok) {
+        showToast((res && res.error) || "Could not extract chapters.", true);
+        return res;
+      }
+      if (res.receipt) updateReceiptTicket(res.receipt);
+      renderVideoChapterPills(res.chapters || []);
+      showToast(`Loaded ${(res.chapters || []).length} clickable chapters`);
+      return res;
+    } finally {
+      setStatusPill("ready", "Ready", "●");
+    }
+  }
+
+  async function runVideoMindmapUi() {
+    setStatusPill("working", "Building video mindmap…", "●");
+    try {
+      const res = await runToolWithProgress("Generating interactive video mindmap…", () =>
+        send("video:mindmap", {})
+      );
+      if (!res || !res.ok || !res.tree) {
+        showToast((res && res.error) || "Could not mindmap video.", true);
+        return res;
+      }
+      if (res.receipt) updateReceiptTicket(res.receipt);
+      if ($("empty-state")) $("empty-state").hidden = true;
+      setActiveStageCard("mindmap-stage-card");
+      if ($("mindmap-status")) $("mindmap-status").hidden = true;
+      const mount = $("mindmap-mount");
+      if (mount && window.WebxMindmapRenderer) {
+        window.WebxMindmapRenderer.render(mount, res.tree, {
+          onSeekVideo: (ts, fmt) => send("video:seek", { timestamp_sec: ts, formatted_time: fmt }).catch(() => { }),
+          onFocusTab: (tabId) => send("tab:focus", { tabId }).catch(() => { }),
+          onExplainNode: (node) => runVisualExplainerUi(node.label, { context: node.detail || "" }),
+        });
+      }
+      showToast("Video Mindmap ready");
+      return res;
+    } finally {
+      setStatusPill("ready", "Ready", "●");
+    }
+  }
+
+  async function runVideoVoiceSummaryUi() {
+    setStatusPill("working", "Summarizing video…", "●");
+    try {
+      const res = await runToolWithProgress("Building Juno & Mira voice summary…", () =>
+        send("video:chapters", {})
+      );
+      if (!res || !res.ok) {
+        showToast((res && res.error) || "Could not summarize video.", true);
+        return res;
+      }
+      if (res.receipt) updateReceiptTicket(res.receipt);
+      const topic = res.title || "Video Lecture Summary";
+      const ctx = res.summary_text || (res.chapters || []).map((c) => `${c.formatted_time} ${c.summary}`).join(" ");
+      return await runVisualExplainerUi(topic, { context: ctx });
+    } finally {
+      setStatusPill("ready", "Ready", "●");
+    }
+  }
+
+  if ($("video-jump-btn")) {
+    $("video-jump-btn").addEventListener("click", () => {
+      const q = ($("video-jump-input") && $("video-jump-input").value.trim()) || "key concept";
+      runVideoJumpUi(q);
+    });
+  }
+  if ($("video-jump-input")) {
+    $("video-jump-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const q = e.target.value.trim() || "key concept";
+        runVideoJumpUi(q);
+      }
+    });
+  }
+  if ($("video-chapters-btn")) $("video-chapters-btn").addEventListener("click", () => runVideoChaptersUi());
+  if ($("video-mindmap-btn")) $("video-mindmap-btn").addEventListener("click", () => runVideoMindmapUi());
+  if ($("video-voice-btn")) $("video-voice-btn").addEventListener("click", () => runVideoVoiceSummaryUi());
+  if ($("video-popout-btn")) {
+    $("video-popout-btn").addEventListener("click", () => {
+      popOutStageNode($("video-copilot-card"), "video");
+    });
+  }
+  if ($("mindmap-popout-btn")) {
+    $("mindmap-popout-btn").addEventListener("click", () => {
+      popOutStageNode($("mindmap-stage-card"), "mindmap");
+    });
+  }
 
   async function runCopyCleanLinkUi() {
     const res = await send("link:copyClean").catch(() => null);

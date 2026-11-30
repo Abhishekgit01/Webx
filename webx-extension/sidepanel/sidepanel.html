@@ -26,20 +26,14 @@
             <span class="state-glyph" aria-hidden="true">●</span>
             <span id="state-label">Ready</span>
           </span>
+          <button class="engine-pill" id="engine-pill" type="button" aria-label="Voice engine settings"
+            title="Voice engine">ElevenLabs</button>
           <button class="btn-icon" id="theme-toggle-btn" type="button" aria-pressed="false"
             aria-label="Toggle dark theme" title="Toggle theme">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linejoin="round" />
             </svg>
-          </button>
-          <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true"
-            aria-label="Toggle spoken voice narration" title="Voice narration">
-            Voice on
-          </button>
-          <button class="text-button" id="site-pause-toggle-btn" type="button" aria-pressed="false"
-            aria-label="Pause Webx on this site" title="Pause on this site">
-            Pause site
           </button>
           <button class="btn-icon" id="settings-button" type="button" aria-label="Open settings" title="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -50,7 +44,7 @@
                 fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
             </svg>
           </button>
-          <button class="btn-icon" id="close-sidepanel-btn" type="button" aria-label="Close side panel"
+          <button class="btn-icon topbar-close" id="close-sidepanel-btn" type="button" aria-label="Close side panel"
             title="Close side panel">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2"
@@ -127,6 +121,37 @@
             <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
             <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
           </div>
+        </section>
+
+        <section class="card glass" id="video-copilot-card" aria-labelledby="video-copilot-title" hidden>
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 id="video-copilot-title">Video Co-Pilot</h2>
+              <span class="tag" id="video-copilot-tag">YouTube · Local</span>
+            </div>
+            <button class="btn-secondary popout-pill-btn" id="video-popout-btn" type="button"
+              data-testid="video-popout-btn">Pop out</button>
+          </div>
+          <div class="canvas-progress-row" id="video-progress-row" hidden style="margin-bottom:8px;">
+            <span class="canvas-progress-label" id="video-progress-label">Analyzing video…</span>
+            <div class="canvas-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+              aria-valuenow="0">
+              <div class="canvas-progress-fill" id="video-progress-fill"></div>
+            </div>
+          </div>
+          <div class="action-row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <input id="video-jump-input" type="text" placeholder="Jump to where they explain…"
+              aria-label="Jump to video topic" style="flex:1 1 160px;min-height:44px;" />
+            <button class="btn-primary" id="video-jump-btn" type="button" style="min-height:44px;">Jump</button>
+          </div>
+          <div class="brief-pills" role="group" aria-label="Video Co-Pilot actions">
+            <button class="brief-pill" id="video-chapters-btn" type="button" style="min-height:44px;">Chapters</button>
+            <button class="brief-pill" id="video-mindmap-btn" type="button" style="min-height:44px;">Mindmap This
+              Video</button>
+            <button class="brief-pill" id="video-voice-btn" type="button" style="min-height:44px;">Voice Summary</button>
+          </div>
+          <div class="brief-pills" id="video-chapters-list" role="group" aria-label="Clickable video chapters"
+            style="margin-top:8px;" hidden></div>
         </section>
 
         <section class="card glass" id="dev-studio-card" aria-labelledby="dev-studio-title" hidden>
@@ -253,7 +278,11 @@
         <section class="card glass" id="mindmap-stage-card" aria-labelledby="mindmap-stage-title" hidden>
           <div class="card-head">
             <h2 id="mindmap-stage-title">Web-to-Mindmap</h2>
-            <button class="btn-secondary" id="mindmap-expand-btn" type="button">Expand</button>
+            <div class="action-row" style="gap:6px;">
+              <button class="btn-secondary popout-pill-btn" id="mindmap-popout-btn" type="button"
+                data-testid="mindmap-popout-btn">Pop out</button>
+              <button class="btn-secondary" id="mindmap-expand-btn" type="button">Expand</button>
+            </div>
           </div>
           <p class="field-note" id="mindmap-status" hidden></p>
           <div id="mindmap-mount"></div>

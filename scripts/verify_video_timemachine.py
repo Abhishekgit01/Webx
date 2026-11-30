@@ -64,12 +64,27 @@ def main() -> int:
                 sp.wait_for_timeout(450)
 
                 page.bring_to_front()
-                sp.fill("#command-input", "Jump to where they explain time complexity")
-                sp.press("#command-input", "Enter")
+                # Refresh brief so Video Co-Pilot auto-detects <video>
+                sp.evaluate("() => window.__webxRefreshBrief && window.__webxRefreshBrief()")
+                sp.wait_for_selector("#video-copilot-card:not([hidden])", timeout=8000)
+
+                # 1. Test Chapters pill extraction + click-to-seek
+                sp.click("#video-chapters-btn")
+                sp.wait_for_selector("[data-testid='video-chapter-pill']", timeout=8000)
+                pills = sp.locator("[data-testid='video-chapter-pill']")
+                assert pills.count() >= 3, f"Expected >= 3 chapter pills, got {pills.count()}"
+                pills.nth(2).click()
+                sp.wait_for_timeout(400)
+                chap_seek = page.evaluate("() => document.getElementById('lecture-video')?.currentTime ?? -1")
+                assert 30 <= chap_seek <= 35, f"Expected chapter pill seek to ~32s, got {chap_seek}"
+
+                # 2. Test Time-Machine Jump via Video Co-Pilot input + progress bar
+                sp.fill("#video-jump-input", "Jump to where they explain time complexity")
+                sp.click("#video-jump-btn")
                 sp.wait_for_selector("#explainer-stage-card .wx-explainer-stage", timeout=10000)
                 sp.wait_for_timeout(400)
 
-                # 1. Verify <video> sought to ~18s and paused + emerald ring rendered with dom_untouched
+                # 3. Verify <video> sought to ~18s and paused + emerald ring rendered with dom_untouched
                 vid_state = page.evaluate(
                     """() => {
                         const v = document.getElementById('lecture-video');
@@ -86,33 +101,41 @@ def main() -> int:
                 assert vid_state["paused"] is True, "Expected video paused"
                 assert vid_state["hasHighlight"] is True, "Expected emerald target ring on video"
 
-                # 2. Verify Pop out button >= 44x44px and zero overflow at 360px
+                # 4. Verify Pop out buttons >= 44x44px and zero overflow at 360px
                 pop_metrics = sp.evaluate(
                     """() => {
                         const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
                         const btn = document.querySelector('[data-testid="explainer-popout-btn"]');
+                        const vbtn = document.querySelector('[data-testid="video-popout-btn"]');
                         const r = btn ? btn.getBoundingClientRect() : { width: 0, height: 0 };
-                        return { overflow, width: r.width, height: r.height };
+                        const vr = vbtn ? vbtn.getBoundingClientRect() : { width: 0, height: 0 };
+                        return { overflow, width: r.width, height: r.height, vWidth: vr.width, vHeight: vr.height };
                     }"""
                 )
                 assert not pop_metrics["overflow"], "Horizontal overflow at 360px"
-                assert pop_metrics["width"] >= 44 and pop_metrics["height"] >= 44, f"Pop out button < 44px: {pop_metrics}"
+                assert pop_metrics["width"] >= 44 and pop_metrics["height"] >= 44, f"Explainer pop out < 44px: {pop_metrics}"
+                assert pop_metrics["vWidth"] >= 44 and pop_metrics["vHeight"] >= 44, f"Video pop out < 44px: {pop_metrics}"
 
-                # 3. Verify Ed25519 receipt logged video_timemachine
+                # 5. Verify Ed25519 receipt logged video_timemachine and video_chapters
                 receipt_res = sp.evaluate(
                     "() => new Promise(r => chrome.runtime.sendMessage({__webx:true, type:'loop:exportReceipt', payload:{}}, r))"
                 )
                 events = ((receipt_res or {}).get("receipt") or {}).get("events") or []
                 actions = [e.get("action") for e in events]
                 assert "video_timemachine" in actions, f"Expected video_timemachine in receipt actions, got {actions}"
+                assert "video_chapters" in actions, f"Expected video_chapters in receipt actions, got {actions}"
 
                 report = {
                     "passed": True,
+                    "video_copilot_autodetected": True,
+                    "chapter_pills_count": pills.count(),
+                    "chapter_seek_time": chap_seek,
                     "video_currentTime": vid_state["currentTime"],
-                    "video_paused": vid_state["video_paused"] if "video_paused" in vid_state else vid_state["paused"],
+                    "video_paused": vid_state["paused"],
                     "emerald_ring_mounted": vid_state["hasHighlight"],
                     "dom_untouched": vid_state["domUntouched"],
                     "popout_btn_size": [pop_metrics["width"], pop_metrics["height"]],
+                    "video_popout_btn_size": [pop_metrics["vWidth"], pop_metrics["vHeight"]],
                     "overflow_at_360": pop_metrics["overflow"],
                     "receipt_actions": actions,
                 }

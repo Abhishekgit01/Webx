@@ -1,15 +1,19 @@
-"""Video Lecture Time-Machine: BM25/token-overlap caption matching + optional Ollama refinement."""
+"""Video Lecture Time-Machine: BM25/token-overlap caption matching, v1.2.x YouTube transcripts, disk cache & chapters."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "gemma3:4b"
+DEFAULT_TRANSCRIPT_CACHE_DIR = Path(".webx_cache") / "transcripts"
+DEFAULT_PREFERRED_LANGUAGES = ("en", "hi", "ta", "kn")
 
 _STOPWORDS = frozenset({
     "the", "a", "an", "is", "are", "was", "were", "to", "of", "in", "on", "at",
@@ -19,11 +23,11 @@ _STOPWORDS = frozenset({
 
 
 def extract_youtube_id(url: str) -> str | None:
-    """Extract 11-char YouTube video ID from watch, youtu.be, or embed URLs."""
+    """Extract 11-char YouTube video ID from watch, youtu.be, shorts, or embed URLs."""
     s = str(url or "").strip()
     if not s:
         return None
-    m = re.search(r"(?:v=|youtu\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{11})", s)
+    m = re.search(r"(?:[?&]v=|youtu\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{11})", s)
     return m.group(1) if m else None
 
 
@@ -37,25 +41,82 @@ def format_timestamp(seconds: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
-def fetch_youtube_captions(video_url: str) -> list[dict[str, Any]]:
-    """Fetch timestamped captions via optional youtube_transcript_api; fail-soft to []."""
+def _normalize_caption_items(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in raw or []:
+        if isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            start = item.get("start") or 0.0
+        else:
+            text = str(getattr(item, "text", "") or "").strip()
+            start = getattr(item, "start", 0.0) or 0.0
+        if text:
+            out.append({"start": float(start), "text": re.sub(r"\s+", " ", text)})
+    return out
+
+
+def fetch_youtube_captions(
+    video_url: str,
+    *,
+    languages: tuple[str, ...] | list[str] = DEFAULT_PREFERRED_LANGUAGES,
+    cache_dir: Path | None = None,
+    return_source: bool = False,
+) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], str]:
+    """Fetch timestamped captions via disk cache + youtube_transcript_api v1.2.x (with legacy fallback); fail-soft."""
     vid = extract_youtube_id(video_url)
     if not vid:
-        return []
+        return ([], "none") if return_source else []
+
+    cdir = Path(cache_dir) if cache_dir is not None else DEFAULT_TRANSCRIPT_CACHE_DIR
+    cache_file = cdir / f"{vid}.json"
+    if cache_file.exists():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            items = _normalize_caption_items(cached.get("captions") if isinstance(cached, dict) else cached)
+            if items:
+                return (items, "cache") if return_source else items
+        except Exception:
+            pass
+
+    langs = list(languages or DEFAULT_PREFERRED_LANGUAGES)
+    out: list[dict[str, Any]] = []
     try:
         from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
 
-        raw = YouTubeTranscriptApi.get_transcript(vid)
-        out: list[dict[str, Any]] = []
-        for item in raw or []:
-            if isinstance(item, dict) and item.get("text"):
-                out.append({
-                    "start": float(item.get("start") or 0.0),
-                    "text": str(item.get("text") or "").strip(),
-                })
-        return out
+        raw: Any = None
+        api = YouTubeTranscriptApi()
+        if hasattr(api, "fetch"):
+            try:
+                fetched = api.fetch(vid, languages=langs)
+                raw = fetched.to_raw_data() if hasattr(fetched, "to_raw_data") else list(fetched)
+            except Exception:
+                if hasattr(api, "list"):
+                    tlist = list(api.list(vid))
+                    manual = [t for t in tlist if not getattr(t, "is_generated", False)]
+                    generated = [t for t in tlist if getattr(t, "is_generated", False)]
+                    ordered = manual + generated
+                    if ordered:
+                        fetched = ordered[0].fetch()
+                        raw = fetched.to_raw_data() if hasattr(fetched, "to_raw_data") else list(fetched)
+        elif hasattr(YouTubeTranscriptApi, "get_transcript"):
+            raw = YouTubeTranscriptApi.get_transcript(vid, languages=langs)
+
+        out = _normalize_caption_items(raw)
     except Exception:
-        return []
+        out = []
+
+    if out:
+        try:
+            cdir.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(
+                json.dumps({"video_id": vid, "captions": out}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+        return (out, "youtube_api") if return_source else out
+
+    return ([], "none") if return_source else []
 
 
 def _tokenize(text: str) -> list[str]:
@@ -113,19 +174,81 @@ def score_captions(query: str, captions: list[dict[str, Any]]) -> dict[str, Any]
     return {**clean_caps[best_idx], "score": round(best_score, 4)}
 
 
+def extract_chapters_from_captions(
+    captions: list[dict[str, Any]],
+    *,
+    max_chapters: int = 8,
+) -> list[dict[str, Any]]:
+    """Distill timestamped captions into 4-8 clean clickable chapters/key moments."""
+    clean_caps = _normalize_caption_items(captions)
+    if not clean_caps:
+        return []
+    limit = max(1, min(8, int(max_chapters)))
+    if len(clean_caps) <= limit:
+        selected = clean_caps
+    else:
+        target = max(4, limit)
+        step = len(clean_caps) / target
+        selected = []
+        seen_idx: set[int] = set()
+        for i in range(target):
+            idx = min(len(clean_caps) - 1, int(i * step))
+            if idx not in seen_idx:
+                seen_idx.add(idx)
+                selected.append(clean_caps[idx])
+
+    chapters: list[dict[str, Any]] = []
+    for item in selected:
+        start = float(item["start"])
+        text = item["text"]
+        words = text.split()
+        short_title = " ".join(words[:7]).rstrip(".,;:")
+        if len(words) > 7:
+            short_title += "…"
+        chapters.append({
+            "start": round(start, 2),
+            "formatted_time": format_timestamp(start),
+            "title": short_title or format_timestamp(start),
+            "summary": text[:160],
+        })
+    return chapters
+
+
 class VideoTimeMachineEngine:
-    """Matches user lecture queries to exact video timestamps."""
+    """Matches user lecture queries to exact video timestamps and extracts clickable chapters."""
 
     def __init__(
         self,
         *,
         model: str = DEFAULT_OLLAMA_MODEL,
         base_url: str = DEFAULT_OLLAMA_BASE_URL,
+        cache_dir: Path | None = None,
         chat_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
+        self.cache_dir = cache_dir
         self._chat_fn = chat_fn
+
+    def _resolve_captions(
+        self,
+        *,
+        video_url: str = "",
+        captions: list[dict[str, Any]] | None = None,
+        transcript_source: str = "",
+    ) -> tuple[list[dict[str, Any]], str, str]:
+        vid = extract_youtube_id(video_url) or ""
+        caps = _normalize_caption_items(captions or [])
+        if caps:
+            return caps, (transcript_source or "dom_track"), vid
+        if video_url:
+            fetched, src = fetch_youtube_captions(
+                video_url,
+                cache_dir=self.cache_dir,
+                return_source=True,
+            )
+            return fetched, src, vid
+        return [], "none", vid
 
     def jump(
         self,
@@ -133,21 +256,26 @@ class VideoTimeMachineEngine:
         query: str,
         video_url: str = "",
         captions: list[dict[str, Any]] | None = None,
+        transcript_source: str = "",
         timeout: float = 6.0,
     ) -> dict[str, Any]:
-        caps = list(captions or [])
-        if not caps and video_url:
-            caps = fetch_youtube_captions(video_url)
+        caps, src, vid = self._resolve_captions(
+            video_url=video_url,
+            captions=captions,
+            transcript_source=transcript_source,
+        )
 
         best = score_captions(query, caps)
         if best is None:
             return {
                 "ok": True,
+                "video_id": vid,
                 "timestamp_sec": 0.0,
                 "formatted_time": "00:00",
                 "matched_caption": "",
                 "summary": f"No timestamped captions found for '{query}'.",
                 "source": "deterministic_fallback",
+                "transcript_source": src,
                 "local": True,
             }
 
@@ -188,10 +316,39 @@ class VideoTimeMachineEngine:
 
         return {
             "ok": True,
+            "video_id": vid,
             "timestamp_sec": ts,
             "formatted_time": format_timestamp(ts),
             "matched_caption": matched,
             "summary": summary,
             "source": source,
+            "transcript_source": src,
+            "local": True,
+        }
+
+    def chapters(
+        self,
+        *,
+        video_url: str = "",
+        captions: list[dict[str, Any]] | None = None,
+        transcript_source: str = "",
+        title: str = "",
+        max_chapters: int = 8,
+    ) -> dict[str, Any]:
+        caps, src, vid = self._resolve_captions(
+            video_url=video_url,
+            captions=captions,
+            transcript_source=transcript_source,
+        )
+        items = extract_chapters_from_captions(caps, max_chapters=max_chapters)
+        summary_text = " ".join(c["summary"] for c in items[:5])[:500]
+        return {
+            "ok": True,
+            "video_id": vid,
+            "title": str(title or "").strip(),
+            "chapters": items,
+            "captions": caps[:60],
+            "summary_text": summary_text,
+            "transcript_source": src,
             "local": True,
         }

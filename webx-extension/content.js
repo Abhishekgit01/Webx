@@ -2719,47 +2719,93 @@
       }
       case "video:extractCaptions": {
         const video = document.querySelector("video");
-        if (!video) return { ok: true, hasVideo: false, videoUrl: location.href, captions: [] };
+        const isYouTube = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href);
+        if (!video && !isYouTube) return { ok: true, hasVideo: false, isYouTube: false, videoUrl: location.href, captions: [], transcriptSource: "none" };
         const captions = [];
-        try {
-          for (const track of Array.from(video.textTracks || [])) {
-            if (track.mode === "disabled") track.mode = "hidden";
-            for (const cue of Array.from(track.cues || [])) {
-              const txt = clampText(cue.text || "", 260);
-              if (txt) captions.push({ start: Number(cue.startTime || 0), text: txt });
-            }
-          }
-        } catch (_e) { }
-        if (!captions.length) {
+        let transcriptSource = "none";
+
+        // 1. <track> WebVTT cues (HTML5 <video> / lecture_fixture.html)
+        if (video) {
           try {
-            const trackEl = video.querySelector("track[src^='data:text/vtt']");
-            if (trackEl) {
-              const src = trackEl.getAttribute("src") || "";
-              const comma = src.indexOf(",");
-              if (comma >= 0) {
-                const vtt = decodeURIComponent(src.slice(comma + 1));
-                const blocks = vtt.split(/\r?\n\r?\n+/);
-                for (const blk of blocks) {
-                  const lines = blk.trim().split(/\r?\n/);
-                  const tsLine = lines.find((l) => l.includes("-->"));
-                  if (!tsLine) continue;
-                  const m = tsLine.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
-                  if (!m) continue;
-                  const sec = m[3] !== undefined
-                    ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
-                    : Number(m[1]) * 60 + Number(m[2]);
-                  const textLines = lines.slice(lines.indexOf(tsLine) + 1).join(" ").trim();
-                  if (textLines) captions.push({ start: sec, text: textLines });
-                }
+            for (const track of Array.from(video.textTracks || [])) {
+              if (track.mode === "disabled") track.mode = "hidden";
+              for (const cue of Array.from(track.cues || [])) {
+                const txt = clampText(cue.text || "", 260);
+                if (txt) captions.push({ start: Number(cue.startTime || 0), text: txt });
               }
             }
           } catch (_e) { }
+          if (!captions.length) {
+            try {
+              const trackEl = video.querySelector("track[src^='data:text/vtt']");
+              if (trackEl) {
+                const src = trackEl.getAttribute("src") || "";
+                const comma = src.indexOf(",");
+                if (comma >= 0) {
+                  const vtt = decodeURIComponent(src.slice(comma + 1));
+                  const blocks = vtt.split(/\r?\n\r?\n+/);
+                  for (const blk of blocks) {
+                    const lines = blk.trim().split(/\r?\n/);
+                    const tsLine = lines.find((l) => l.includes("-->"));
+                    if (!tsLine) continue;
+                    const m = tsLine.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+                    if (!m) continue;
+                    const sec = m[3] !== undefined
+                      ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+                      : Number(m[1]) * 60 + Number(m[2]);
+                    const textLines = lines.slice(lines.indexOf(tsLine) + 1).join(" ").trim();
+                    if (textLines) captions.push({ start: sec, text: textLines });
+                  }
+                }
+              }
+            } catch (_e) { }
+          }
+          if (captions.length) transcriptSource = "dom_track";
         }
-        const rect = video.getBoundingClientRect();
+
+        // 2. YouTube visible caption segments (.ytp-caption-segment)
+        if (!captions.length) {
+          try {
+            const segs = Array.from(document.querySelectorAll(".ytp-caption-segment"));
+            const joined = segs.map((el) => clampText(el.textContent || "", 120)).filter(Boolean).join(" ").trim();
+            if (joined) {
+              captions.push({ start: video ? Number(video.currentTime || 0) : 0, text: joined });
+              transcriptSource = "dom_track";
+            }
+          } catch (_e) { }
+        }
+
+        // 3. Video description / chapter timestamps (0:00, 02:15, 1:04:30)
+        if (!captions.length) {
+          try {
+            const containers = Array.from(document.querySelectorAll(
+              "#description, #structured-description, ytd-macro-markers-list-item-renderer, .chapters, .chapter, main"
+            ));
+            const rawText = containers.map((el) => el.innerText || el.textContent || "").join("\n");
+            const seenTs = new Set();
+            for (const line of rawText.split(/\r?\n/)) {
+              const m = line.trim().match(/^(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–—|]?\s*(.{2,140})$/);
+              if (!m) continue;
+              const parts = m[1].split(":").map((n) => Number(n));
+              const sec = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+              if (seenTs.has(sec)) continue;
+              seenTs.add(sec);
+              captions.push({ start: sec, text: clampText(m[2], 160) });
+              if (captions.length >= 24) break;
+            }
+            if (captions.length) transcriptSource = "dom_chapters";
+          } catch (_e) { }
+        }
+
+        const rect = video ? video.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+        const titleEl = document.querySelector("h1.ytd-watch-metadata, h1 yt-formatted-string, h1");
         return {
           ok: true,
-          hasVideo: true,
+          hasVideo: Boolean(video || isYouTube),
+          isYouTube,
+          videoTitle: clampText((titleEl && titleEl.textContent) || document.title || "", 120),
           videoUrl: location.href,
+          transcriptSource,
           rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
           dpr: window.devicePixelRatio || 1,
           captions,
@@ -3190,7 +3236,7 @@
       leadSentences,
       hasPrice,
       hasPriceHistory,
-      hasVideo: Boolean(document.querySelector("video")),
+      hasVideo: Boolean(document.querySelector("video") || /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href)),
       asin,
       tableCount: pageTables.length,
       tableRows,
