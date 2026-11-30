@@ -1866,16 +1866,16 @@ async function handleMessage(message, sender) {
         disarm_traps: () => sendToTab(tId, "gauntlet:disarm", {}, 8000),
         guide_form:   () => sendToTab(tId, "explain:toggle", { mode: "guide_form" }, 8000),
         video_jump:   () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "video_jump" }).catch(() => {}),
-        video_chapters: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "video_chapters" }).catch(() => {}),
+        video_chapters: () => runVideoChapters({ tabId: tId }),
         unit_price:   () => sendToTab(tId, "unit_price:scan", {}, 8000),
         compare_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "compare_tabs" }).catch(() => {}),
         visual_explain: () => sendToTab(tId, "explain:toggle", { mode: "visual_explain" }, 8000),
         comfort_lens: () => sendToTab(tId, "comfort:toggle", {}, 8000),
-        organize_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "organize_tabs" }).catch(() => {}),
+        organize_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "organize_tabs" }).catch(() => { }),
       };
       const handler = intents[intent];
       if (!handler) return { ok: false, error: `Unknown intent: ${intent}` };
-      await handler().catch(() => {});
+      await handler().catch(() => { });
       return { ok: true, intent };
     }
     case "circle:start":
@@ -5713,6 +5713,10 @@ async function runVideoChapters(payload = {}) {
       local: chRes.local !== false,
     },
   });
+
+  if (Array.isArray(chRes.chapters) && chRes.chapters.length > 0) {
+    sendToTab(tab.id, "context:showChapters", { chapters: chRes.chapters }, 2500).catch(() => { });
+  }
 
   return {
     ...chRes,

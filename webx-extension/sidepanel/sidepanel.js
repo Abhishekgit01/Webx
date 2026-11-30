@@ -4135,6 +4135,10 @@ function bindEvents() {
       }
       if (res.receipt) updateReceiptTicket(res.receipt);
       renderVideoChapterPills(res.chapters || []);
+      // Also show floating chapter strip ON the YouTube page
+      if (res.chapters && res.chapters.length > 0) {
+        send("tab:sendToActive", { type: "context:showChapters", payload: { chapters: res.chapters } }).catch(() => { });
+      }
       showToast(`Loaded ${(res.chapters || []).length} clickable chapters`);
       return res;
     } finally {

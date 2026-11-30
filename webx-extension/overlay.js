@@ -2534,6 +2534,227 @@
       if (host) host.remove();
       return true;
     },
+
+    /* ── On-video floating chapter strip (Shadow DOM, dom_untouched) ── */
+    renderChapterOverlay: (chapters) => {
+      if (!Array.isArray(chapters) || chapters.length === 0) return false;
+
+      const STRIP_STYLES = `
+        :host { all: initial; }
+        .webx-chapter-strip {
+          position: fixed;
+          bottom: 70px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 2147483645;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 6px;
+          pointer-events: none;
+          font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+          animation: webxChaptersIn 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes webxChaptersIn {
+          from { opacity: 0; transform: translateX(-50%) translateY(14px); }
+          to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+        }
+        @keyframes webxChaptersOut {
+          from { opacity: 1; transform: translateX(-50%) translateY(0); }
+          to   { opacity: 0; transform: translateX(-50%) translateY(10px); }
+        }
+        .webx-chapter-strip.dismissing {
+          animation: webxChaptersOut 200ms ease-in forwards;
+        }
+        .webx-chapter-header {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 5px 12px;
+          border-radius: 999px;
+          background: rgba(13, 20, 20, 0.75);
+          backdrop-filter: blur(12px);
+          -webkit-backdrop-filter: blur(12px);
+          border: 1px solid rgba(13, 148, 98, 0.35);
+          pointer-events: auto;
+        }
+        .webx-chapter-logo {
+          font-size: 11px;
+          font-weight: 700;
+          color: #0D9462;
+          letter-spacing: -0.01em;
+        }
+        .webx-chapter-label {
+          font-size: 11px;
+          font-weight: 600;
+          color: rgba(255,255,255,0.65);
+          letter-spacing: 0.03em;
+          text-transform: uppercase;
+        }
+        .webx-chapter-close {
+          background: none;
+          border: none;
+          color: rgba(255,255,255,0.45);
+          font-size: 12px;
+          cursor: pointer;
+          padding: 0 2px;
+          line-height: 1;
+          pointer-events: auto;
+          min-width: 20px;
+          min-height: 20px;
+        }
+        .webx-chapter-close:hover { color: #fff; }
+        .webx-chapter-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          justify-content: center;
+          max-width: 580px;
+          pointer-events: auto;
+        }
+        .webx-chapter-pill {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          padding: 7px 13px;
+          border-radius: 999px;
+          background: rgba(13, 20, 20, 0.82);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
+          border: 1px solid rgba(255,255,255,0.10);
+          cursor: pointer;
+          min-height: 36px;
+          box-sizing: border-box;
+          transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
+        }
+        .webx-chapter-pill:hover {
+          background: rgba(13, 148, 98, 0.22);
+          border-color: rgba(13, 148, 98, 0.55);
+          transform: translateY(-2px);
+        }
+        .webx-chapter-pill:active { transform: scale(0.96); }
+        .webx-chapter-pill-time {
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #34D399;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        .webx-chapter-pill-name {
+          font-size: 12px;
+          font-weight: 500;
+          color: rgba(255,255,255,0.88);
+          white-space: nowrap;
+          max-width: 100px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .webx-chapter-strip, .webx-chapter-strip.dismissing { animation: none !important; }
+          .webx-chapter-pill { transition: none !important; }
+        }
+      `;
+
+      // Remove existing chapter overlay
+      const existingHost = document.getElementById("__webx_chapter_overlay_host");
+      if (existingHost) existingHost.remove();
+
+      const host = document.createElement("div");
+      host.id = "__webx_chapter_overlay_host";
+      host.style.cssText = "all:initial;position:fixed;bottom:70px;left:0;right:0;z-index:2147483645;pointer-events:none;";
+
+      const shadow = host.attachShadow({ mode: "closed" });
+
+      const style = document.createElement("style");
+      style.textContent = STRIP_STYLES;
+      shadow.appendChild(style);
+
+      const strip = document.createElement("div");
+      strip.className = "webx-chapter-strip";
+
+      // Header row
+      const header = document.createElement("div");
+      header.className = "webx-chapter-header";
+      const logo = document.createElement("span");
+      logo.className = "webx-chapter-logo";
+      logo.textContent = "Webx";
+      const lbl = document.createElement("span");
+      lbl.className = "webx-chapter-label";
+      lbl.textContent = "Chapters";
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "webx-chapter-close";
+      closeBtn.setAttribute("aria-label", "Close chapter overlay");
+      closeBtn.textContent = "✕";
+      header.appendChild(logo);
+      header.appendChild(lbl);
+      header.appendChild(closeBtn);
+
+      // Pills row
+      const pillsRow = document.createElement("div");
+      pillsRow.className = "webx-chapter-pills";
+
+      for (const ch of chapters) {
+        const pill = document.createElement("button");
+        pill.className = "webx-chapter-pill";
+        pill.setAttribute("type", "button");
+        pill.setAttribute("aria-label", `Jump to ${ch.formatted_time || "00:00"} — ${ch.title || ch.summary || ""}`);
+
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "webx-chapter-pill-time";
+        timeSpan.textContent = ch.formatted_time || "00:00";
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "webx-chapter-pill-name";
+        nameSpan.textContent = ch.title || ch.summary || "";
+
+        pill.appendChild(timeSpan);
+        pill.appendChild(nameSpan);
+
+        pill.addEventListener("click", () => {
+          const startSec = Number(ch.start_sec ?? ch.start ?? 0);
+          // Seek the video directly on the page first
+          const video = document.querySelector("video");
+          if (video && Number.isFinite(startSec)) {
+            video.currentTime = startSec;
+            video.play().catch(() => {});
+          }
+          // Also notify background for receipt/logging
+          chrome.runtime.sendMessage({
+            __webx: true,
+            type: "video:seek",
+            payload: { timestamp_sec: startSec, formatted_time: ch.formatted_time },
+          }).catch(() => {});
+          // Flash the pill briefly to confirm
+          pill.style.background = "rgba(13,148,98,0.45)";
+          setTimeout(() => { pill.style.background = ""; }, 400);
+        });
+
+        pillsRow.appendChild(pill);
+      }
+
+      strip.appendChild(header);
+      strip.appendChild(pillsRow);
+      shadow.appendChild(strip);
+      document.documentElement.appendChild(host);
+
+      const dismiss = () => {
+        strip.classList.add("dismissing");
+        setTimeout(() => { host.remove(); }, 210);
+      };
+      closeBtn.addEventListener("click", dismiss);
+
+      // Auto-dismiss after 25 seconds (long enough to pick a chapter)
+      const timer = setTimeout(dismiss, 25000);
+      closeBtn.addEventListener("click", () => clearTimeout(timer), { once: true });
+
+      return true;
+    },
+
+    destroyChapterOverlay: () => {
+      const host = document.getElementById("__webx_chapter_overlay_host");
+      if (host) host.remove();
+      return true;
+    },
   };
 
   const isLocalTestHost = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost");
