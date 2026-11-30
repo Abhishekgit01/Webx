@@ -239,6 +239,15 @@ class VideoTimeMachineEngine:
     ) -> tuple[list[dict[str, Any]], str, str]:
         vid = extract_youtube_id(video_url) or ""
         caps = _normalize_caption_items(captions or [])
+        # On YouTube, prefer full transcript via youtube_transcript_api/cache over a 1-line live .ytp-caption-segment
+        if vid and (not caps or transcript_source == "dom_caption"):
+            fetched, src = fetch_youtube_captions(
+                video_url,
+                cache_dir=self.cache_dir,
+                return_source=True,
+            )
+            if fetched:
+                return fetched, src, vid
         if caps:
             return caps, (transcript_source or "dom_track"), vid
         if video_url:
@@ -284,22 +293,37 @@ class VideoTimeMachineEngine:
         summary = f"Jumped to {format_timestamp(ts)}: {matched}"
         source = "bm25_local"
 
-        # Optional lightweight local Ollama summary refinement (fail-soft)
+        # Optional lightweight local Ollama semantic timestamp + summary refinement (fail-soft)
         if self._chat_fn is not None or len(caps) > 1:
             try:
+                if len(caps) > 3:
+                    # Sample up to 14 evenly-spaced transcript segments (including start & end) so semantic queries
+                    # like "last game" can match segments even without exact keyword overlap.
+                    step = max(1, len(caps) // 14)
+                    sampled = [caps[i] for i in range(0, len(caps), step)][:14]
+                    if best and all(abs(c["start"] - ts) > 1.0 for c in sampled):
+                        sampled.insert(0, {"start": ts, "text": matched})
+                    cand_lines = "\n".join(
+                        f"[{format_timestamp(c['start'])}] {c['text'][:110]}" for c in sampled[:14]
+                    )
+                    prompt_text = (
+                        f"User asked: {query}\n"
+                        f"Transcript moments:\n{cand_lines}\n"
+                        "Pick the single best matching timestamp [MM:SS] from the list above, "
+                        "then write one crisp 1-sentence explanation. Format: [MM:SS] explanation"
+                    )
+                else:
+                    prompt_text = (
+                        f"User asked: {query}\n"
+                        f"Matched video caption at {format_timestamp(ts)}: {matched}\n"
+                        "Write one crisp 1-sentence explanation of what this slide/segment covers."
+                    )
                 payload = {
                     "model": self.model,
                     "stream": False,
                     "keep_alive": "10m",
-                    "messages": [{
-                        "role": "user",
-                        "content": (
-                            f"User asked: {query}\n"
-                            f"Matched video caption at {format_timestamp(ts)}: {matched}\n"
-                            "Write one crisp 1-sentence explanation of what this slide/segment covers."
-                        ),
-                    }],
-                    "options": {"num_predict": 64, "temperature": 0.2},
+                    "messages": [{"role": "user", "content": prompt_text}],
+                    "options": {"num_predict": 80, "temperature": 0.1},
                 }
                 if self._chat_fn is not None:
                     data = self._chat_fn(payload)
@@ -309,6 +333,17 @@ class VideoTimeMachineEngine:
                     data = r.json()
                 txt = str(((data or {}).get("message") or {}).get("content") or "").strip()
                 if txt:
+                    if len(caps) > 3:
+                        m_ts = re.search(r"\[?(\d{1,2}):(\d{2})(?::(\d{2}))?\]?", txt)
+                        if m_ts:
+                            picked_sec = (
+                                int(m_ts.group(1)) * 3600 + int(m_ts.group(2)) * 60 + int(m_ts.group(3))
+                                if m_ts.group(3) is not None
+                                else int(m_ts.group(1)) * 60 + int(m_ts.group(2))
+                            )
+                            nearest = min(caps, key=lambda c: abs(float(c["start"]) - picked_sec))
+                            ts = float(nearest["start"])
+                            matched = nearest["text"]
                     summary = txt[:220]
                     source = "ollama"
             except Exception:

@@ -84,6 +84,15 @@ const ui = {
   clearedBefore: null,
   liveTimer: null,
   toastTimer: null,
+  heroRunSeq: 0,
+  heroRunning: false,
+  heroCancelled: false,
+  heroPct: 0,
+  heroStartedAt: 0,
+  heroTimer: null,
+  heroRetry: null,
+  bridgeOffline: false,
+  allToolsOpen: false,
 };
 
 function log(level, ...args) {
@@ -117,6 +126,645 @@ function showToast(message, isError = false) {
   clearTimeout(ui.toastTimer);
   ui.toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 4200);
 }
+
+/* --- Live Stage: determinate progress, preview cards & self-healing errors --- */
+const HERO_DEFAULT_STEPS = [
+  { pct: 15, label: "Starting…" },
+  { pct: 45, label: "Working locally…" },
+  { pct: 78, label: "Preparing preview…" },
+];
+
+function setHeaderStatus(state, label, glyph = "●") {
+  const pill = $("state-pill");
+  const lbl = $("state-label");
+  const gl = pill && pill.querySelector(".state-glyph");
+  if (pill) pill.setAttribute("data-state", state);
+  if (lbl) lbl.textContent = label;
+  if (gl) gl.textContent = glyph;
+  const appEl = document.querySelector(".app");
+  if (appEl) appEl.dataset.busy = state === "working" ? "true" : "false";
+}
+
+function setHeroProgress(pct, label) {
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  ui.heroPct = clamped;
+  const box = $("hero-progress");
+  const fill = $("hero-progress-fill");
+  const pctEl = $("hero-progress-pct");
+  const labelEl = $("hero-progress-label");
+  const bar = $("hero-progress-bar");
+  if (box) {
+    box.hidden = false;
+    box.classList.remove("is-error");
+    box.classList.toggle("is-done", clamped >= 100);
+  }
+  if (fill) fill.style.width = `${clamped}%`;
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+  if (labelEl) labelEl.textContent = label || "Working…";
+  if (bar) bar.setAttribute("aria-valuenow", String(clamped));
+  setHeaderStatus("working", `Running · ${clamped}%`, "●");
+}
+
+function startHeroClock() {
+  stopHeroClock();
+  ui.heroStartedAt = performance.now();
+  const tick = () => {
+    const elapsed = $("hero-elapsed");
+    if (elapsed) elapsed.textContent = `${((performance.now() - ui.heroStartedAt) / 1000).toFixed(1)}s`;
+  };
+  tick();
+  ui.heroTimer = setInterval(tick, 100);
+}
+
+function stopHeroClock() {
+  if (ui.heroTimer) {
+    clearInterval(ui.heroTimer);
+    ui.heroTimer = null;
+  }
+}
+
+function hideHeroError() {
+  const box = $("hero-error");
+  if (box) box.hidden = true;
+}
+
+function showHeroError(message) {
+  const text = messageOf(message);
+  const box = $("hero-error");
+  const textEl = $("hero-error-text");
+  const retry = $("hero-retry-btn");
+  if (textEl) textEl.textContent = text;
+  if (box) box.hidden = false;
+  if (retry) retry.disabled = typeof ui.heroRetry !== "function";
+  const bridgeLike = /bridge|127\.0\.0\.1|fetch|offline|timed out|took too long|did not respond/i.test(text);
+  setHeaderStatus("error", bridgeLike ? "Bridge Offline" : "Action failed", "!");
+  showToast(text, true);
+}
+
+function heroResultCard(title, subtitle) {
+  const card = document.createElement("article");
+  card.className = "hero-result-card";
+  const head = document.createElement("div");
+  head.className = "hero-result-head";
+  const copy = document.createElement("div");
+  const h = document.createElement("h2");
+  h.textContent = title;
+  copy.appendChild(h);
+  if (subtitle) {
+    const p = document.createElement("p");
+    p.className = "hero-result-sub";
+    p.textContent = subtitle;
+    copy.appendChild(p);
+  }
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "hero-result-close";
+  close.setAttribute("aria-label", "Dismiss preview");
+  close.textContent = "×";
+  close.addEventListener("click", () => {
+    const wrap = $("hero-result");
+    if (wrap) {
+      wrap.replaceChildren();
+      wrap.hidden = true;
+    }
+    const idle = $("hero-idle");
+    if (idle) idle.hidden = false;
+  });
+  head.appendChild(copy);
+  head.appendChild(close);
+  const body = document.createElement("div");
+  body.className = "hero-result-body";
+  const actions = document.createElement("div");
+  actions.className = "hero-result-actions";
+  card.appendChild(head);
+  card.appendChild(body);
+  card.appendChild(actions);
+  return { card, body, actions };
+}
+
+function heroAddRow(body, label, value) {
+  const row = document.createElement("div");
+  row.className = "hero-result-row";
+  const key = document.createElement("span");
+  key.textContent = label;
+  const val = document.createElement("strong");
+  val.textContent = String(value === undefined || value === null || value === "" ? "—" : value);
+  row.appendChild(key);
+  row.appendChild(val);
+  body.appendChild(row);
+}
+
+function heroAddCode(body, value) {
+  const code = document.createElement("p");
+  code.className = "hero-code";
+  code.textContent = String(value || "");
+  body.appendChild(code);
+}
+
+function heroAddList(body, items) {
+  const list = document.createElement("ul");
+  list.className = "hero-mini-list";
+  for (const item of items || []) {
+    if (!item) continue;
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = String(item);
+    li.appendChild(span);
+    list.appendChild(li);
+  }
+  if (list.children.length) body.appendChild(list);
+}
+
+function heroAddPill(body, text) {
+  const pill = document.createElement("span");
+  pill.className = "hero-pill";
+  pill.textContent = text;
+  body.appendChild(pill);
+}
+
+function heroAddAction(actions, label, handler, primary = false) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `hero-action-btn${primary ? " is-primary" : ""}`;
+  btn.textContent = label;
+  btn.addEventListener("click", handler);
+  actions.appendChild(btn);
+  return btn;
+}
+
+function showHeroResult(card) {
+  const wrap = $("hero-result");
+  if (!wrap) return;
+  wrap.replaceChildren(card);
+  wrap.hidden = false;
+  const idle = $("hero-idle");
+  if (idle) idle.hidden = true;
+  try {
+    wrap.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (_error) {
+    wrap.scrollTop = 0;
+  }
+}
+
+function heroCopyCard(res, copied) {
+  const { card, body, actions } = heroResultCard("Clean link ready", copied ? "Copied to your clipboard ✓" : "Clipboard blocked — copy manually");
+  heroAddRow(body, "Removed", `${res.removedCount || 0} tracker${res.removedCount === 1 ? "" : "s"}`);
+  heroAddCode(body, res.cleanUrl);
+  heroAddAction(actions, copied ? "Copied ✓" : "Copy again", async () => {
+    try {
+      await navigator.clipboard.writeText(res.cleanUrl);
+      showToast("Copied clean link");
+    } catch (_error) {
+      showToast("Clipboard is unavailable. Select the URL above.", true);
+    }
+  }, true);
+  return card;
+}
+
+function heroOrganizeCard(res) {
+  const groups = Array.isArray(res.groups) ? res.groups : [];
+  const duplicates = Array.isArray(res.duplicates) ? res.duplicates : [];
+  const { card, body, actions } = heroResultCard(
+    "Tabs organized",
+    res.spokenSummary || `Scanned ${res.totalScanned || 0} open tabs`
+  );
+  heroAddRow(body, "Groups", groups.length);
+  heroAddRow(body, "Tabs grouped", res.tabsGrouped || 0);
+  heroAddRow(body, "Duplicates", duplicates.length);
+  if (groups.length) {
+    heroAddList(body, groups.slice(0, 4).map((g) => `${g.title || "Group"} · ${(g.tabs || []).length} tabs`));
+  }
+  if (duplicates.length) {
+    heroAddAction(actions, `Close ${duplicates.length} duplicate${duplicates.length === 1 ? "" : "s"}`, () => {
+      runToolWithProgress("Close duplicate tabs", [
+        { pct: 20, label: "Checking duplicate tabs…" },
+        { pct: 60, label: "Closing duplicate tabs…" },
+        { pct: 85, label: "Refreshing organizer…" },
+      ], async (ctx) => {
+        const tabIds = duplicates.map((d) => d.tabId).filter((id) => typeof id === "number");
+        const closed = await send("tabs:closeDuplicates", { tabIds });
+        ctx.setStep(85, "Refreshing organizer…");
+        const refreshed = await window.__webxOrganizeTabs();
+        ctx.renderResult(heroOrganizeCard(refreshed || res));
+        showToast(`Closed ${(closed && closed.closedCount) || tabIds.length} duplicate tab(s) ✓`);
+        return closed;
+      });
+    }, true);
+  }
+  return card;
+}
+
+function heroBriefingCard(res) {
+  const turns = Array.isArray(res.turns) ? res.turns : [];
+  const { card, body, actions } = heroResultCard(res.headline || "Tab briefing ready", `${turns.length} voice turns · Juno & Mira`);
+  heroAddRow(body, "Tabs covered", res.tabs_used || turns.length);
+  heroAddRow(body, "Source", res.source === "deterministic_fallback" ? "Local fallback" : "Local Gemma 3 + Woof");
+  heroAddList(body, turns.slice(0, 3).map((t) => `${t.speaker || "Juno"}: ${String(t.text || "").slice(0, 72)}${String(t.text || "").length > 72 ? "…" : ""}`));
+  heroAddAction(actions, "Open briefing", () => {
+    const cardEl = $("tab-briefing-card");
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      cardEl.classList.add("hero-pulse");
+      setTimeout(() => cardEl.classList.remove("hero-pulse"), 900);
+    }
+  }, true);
+  return card;
+}
+
+function heroExplainerCard(res) {
+  const spec = (res && res.spec) || {};
+  const { card, body, actions } = heroResultCard(spec.title || "Visual explainer ready", spec.subtitle || "Interactive diagram + Juno & Mira walkthrough");
+  heroAddRow(body, "Hotspots", Array.isArray(spec.hotspots) ? spec.hotspots.length : 0);
+  heroAddRow(body, "Voice turns", Array.isArray(spec.turns) ? spec.turns.length : 0);
+  if (Array.isArray(spec.hotspots) && spec.hotspots.length) {
+    heroAddList(body, spec.hotspots.slice(0, 3).map((h) => h.label || h.title || "Hotspot"));
+  }
+  heroAddAction(actions, "Open explainer", () => {
+    const cardEl = $("explainer-stage-card");
+    if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, true);
+  return card;
+}
+
+function heroCanvasCard(res) {
+  const spec = (res && res.spec) || {};
+  const components = Array.isArray(spec.components) ? spec.components : [];
+  const { card, body, actions } = heroResultCard(spec.title || "Mini-app ready", spec.subtitle || "Declarative Webx Canvas");
+  heroAddRow(body, "Components", components.length);
+  heroAddRow(body, "Source", res.source === "bridge" ? "Local Gemma 3" : "Local fallback");
+  heroAddAction(actions, "Open canvas", () => {
+    const cardEl = $("canvas-stage-card");
+    if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, true);
+  return card;
+}
+
+function heroMindmapCard(res) {
+  const tree = (res && res.tree) || {};
+  const children = Array.isArray(tree.children) ? tree.children : [];
+  const { card, body, actions } = heroResultCard(tree.root || "Mindmap ready", `${children.length} branches mapped from open tabs`);
+  heroAddList(body, children.slice(0, 4).map((c) => c.label || "Branch"));
+  heroAddAction(actions, "Open mindmap", () => {
+    const cardEl = $("mindmap-stage-card");
+    if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, true);
+  return card;
+}
+
+function heroComfortCard(res) {
+  const open = Boolean(res && res.open);
+  const { card, body, actions } = heroResultCard(
+    open ? "Comfort Lens is active on this page" : "Comfort Lens is off",
+    open ? "Distraction-free reading view is on. Press Turn Off to restore the page." : "Tap Turn On to extract a calm reading view."
+  );
+  if (res && res.paragraphs) heroAddRow(body, "Paragraphs", res.paragraphs);
+  heroAddAction(actions, open ? "Turn Off" : "Turn On", () => {
+    runToolWithProgress("Comfort Lens", [
+      { pct: 20, label: "Connecting to page…" },
+      { pct: 55, label: open ? "Restoring page view…" : "Extracting readable view…" },
+      { pct: 85, label: "Preparing preview…" },
+    ], async (ctx) => {
+      ctx.setStep(55, open ? "Restoring page view…" : "Extracting readable view…");
+      const next = await send("sp:toggleComfort");
+      if (!next || next.ok === false) throw new Error((next && next.error) || "Comfort Lens could not toggle.");
+      ctx.renderResult(heroComfortCard(next));
+      showToast(next.open ? "Comfort Lens active" : "Comfort Lens off");
+      return next;
+    });
+  }, true);
+  return card;
+}
+
+function heroUnitPriceCard(res) {
+  const fees = Array.isArray(res && res.fees) ? res.fees : [];
+  const count = (res && res.count) || 0;
+  const { card, body, actions } = heroResultCard(
+    `Unit-Price X-Ray found ${count} price${count === 1 ? "" : "s"}`,
+    fees.length ? `${fees.length} hidden fee${fees.length === 1 ? "" : "s"} detected` : "Normalized unit prices tagged on the page"
+  );
+  heroAddRow(body, "Tagged prices", count);
+  if (fees.length) {
+    heroAddList(body, fees.slice(0, 6).map((f) => `${f.label}: +${f.amount}`));
+    heroAddAction(actions, "Preview list", () => {
+      showToast(`Fees: ${fees.map((f) => `${f.label} +${f.amount}`).join(", ")}`);
+    }, true);
+  }
+  return card;
+}
+
+function heroCursorCard(res) {
+  const enabled = Boolean(res && res.enabled);
+  const { card, body, actions } = heroResultCard(
+    enabled ? "Cursor Explain armed" : "Cursor Explain disarmed",
+    enabled ? "Hover or Tab to any element on the page to inspect it." : "Element explanations are off for this page."
+  );
+  heroAddAction(actions, enabled ? "Turn Off" : "Turn On", () => {
+    runToolWithProgress("Cursor Explain", [
+      { pct: 25, label: "Connecting to page…" },
+      { pct: 60, label: enabled ? "Disarming inspector…" : "Arming inspector…" },
+      { pct: 88, label: "Preparing preview…" },
+    ], async (ctx) => {
+      ctx.setStep(60, enabled ? "Disarming inspector…" : "Arming inspector…");
+      const next = await send("explain:toggle", { enabled: !enabled });
+      if (!next || next.ok === false) throw new Error((next && next.error) || "Cursor Explain could not toggle.");
+      ctx.renderResult(heroCursorCard(next));
+      showToast(next.enabled ? "Cursor Explain enabled" : "Cursor Explain disabled");
+      return next;
+    });
+  }, true);
+  return card;
+}
+
+function heroCircleCard(res) {
+  const { card, body, actions } = heroResultCard(
+    "Circle-to-Search armed",
+    "Drag on the page to circle anything — then release to search or explain it."
+  );
+  heroAddRow(body, "Shortcut", "Alt+Shift+S");
+  heroAddAction(actions, "Disarm overlay", () => {
+    runToolWithProgress("Disarm circle overlay", [
+      { pct: 30, label: "Connecting to page…" },
+      { pct: 75, label: "Clearing overlay…" },
+    ], async () => {
+      const sent = await send("tab:sendSafe", { messageType: "overlay:destroy", messagePayload: {} });
+      showToast("Circle-to-Search disarmed");
+      return sent;
+    });
+  });
+  return card;
+}
+
+function heroHopperCard(res) {
+  const open = Boolean(res && res.open);
+  const { card, body, actions } = heroResultCard(
+    open ? "Clip Hopper is open" : "Clip Hopper is closed",
+    open ? "Select text to stack clips, then paste them into any form." : "Open the hopper to collect and reuse snippets."
+  );
+  heroAddAction(actions, open ? "Close Hopper" : "Open Hopper", () => {
+    runToolWithProgress("Clip Hopper", [
+      { pct: 25, label: "Connecting to page…" },
+      { pct: 70, label: open ? "Closing hopper…" : "Opening hopper…" },
+    ], async (ctx) => {
+      const next = await send("sp:toggleHopper");
+      if (!next || next.ok === false) throw new Error((next && next.error) || "Clip Hopper could not toggle.");
+      ctx.renderResult(heroHopperCard(next));
+      showToast(next.open ? "Clip Hopper open" : "Clip Hopper closed");
+      return next;
+    });
+  }, true);
+  return card;
+}
+
+function heroNumbersCard(res) {
+  const count = (res && res.count) || 0;
+  const { card, body, actions } = heroResultCard(
+    `Numbered Click armed · ${count} target${count === 1 ? "" : "s"}`,
+    "Type a number on the page to click that target instantly."
+  );
+  heroAddAction(actions, "Disarm numbers", () => {
+    runToolWithProgress("Disarm numbered click", [
+      { pct: 30, label: "Connecting to page…" },
+      { pct: 75, label: "Clearing badges…" },
+    ], async (ctx) => {
+      const next = await send("sp:toggleNumbers");
+      ctx.renderResult(heroNumbersCard(next));
+      showToast("Numbered Click disarmed");
+      return next;
+    });
+  });
+  return card;
+}
+
+function heroDevStudioCard(res) {
+  const readiness = (res && res.readiness) || {};
+  const tools = Array.isArray(res && res.tools) ? res.tools : [];
+  const { card, body, actions } = heroResultCard(
+    "Site readiness ready",
+    res && res.mode === "native" ? "Native WebMCP detected" : `WebMCP polyfilled · ${tools.length} tools`
+  );
+  heroAddRow(body, "Overall", `${readiness.overall ?? "—"}/100`);
+  heroAddRow(body, "Accessibility", readiness.accessibility_score ?? "—");
+  heroAddRow(body, "Hygiene", readiness.dark_pattern_score ?? "—");
+  heroAddRow(body, "Agent/WebMCP", readiness.agent_readiness_score ?? "—");
+  heroAddAction(actions, "Open Dev Studio", () => {
+    const cardEl = $("dev-studio-card");
+    if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, true);
+  return card;
+}
+
+function heroTrapsCard(res, verb = "Scanned") {
+  const disarmed = Array.isArray(res && res.disarmedCheckboxes) ? res.disarmedCheckboxes : [];
+  const traps = Array.isArray(res && res.traps) ? res.traps : [];
+  const warnings = Array.isArray(res && res.remainingWarnings) ? res.remainingWarnings : [];
+  const { card, body } = heroResultCard(
+    `${verb} traps`,
+    res && res.consentRejected ? "Consent banner rejected · Sec-GPC active" : "Sec-GPC signal active on this page"
+  );
+  heroAddRow(body, "Disarmed opt-ins", disarmed.length);
+  heroAddRow(body, "Remaining warnings", warnings.length || traps.length);
+  if (disarmed.length) heroAddList(body, disarmed.slice(0, 4).map((c) => c.text || "Opt-in unchecked"));
+  if (res && res.gpcObservation) heroAddRow(body, "GPC", res.gpcObservation);
+  return card;
+}
+
+function heroSuccessCard(title, subtitle, rows) {
+  const { card, body } = heroResultCard(title, subtitle);
+  for (const row of rows || []) heroAddRow(body, row.label, row.value);
+  return card;
+}
+
+function heroDropzoneCard() {
+  const { card, body, actions } = heroResultCard(
+    "File Dropzone ready",
+    "Drop a PDF, DOCX, image or notes file into the card below — processed locally."
+  );
+  heroAddAction(actions, "Choose file", () => {
+    const input = $("dropzone-file-input");
+    if (input) input.click();
+  }, true);
+  return card;
+}
+
+async function runToolWithProgress(toolName, steps, asyncFn, options = {}) {
+  const seq = ++ui.heroRunSeq;
+  ui.heroRunning = true;
+  ui.heroCancelled = false;
+  ui.heroRetry = () => runToolWithProgress(toolName, steps, asyncFn, options);
+  const list = Array.isArray(steps) && steps.length ? steps : HERO_DEFAULT_STEPS;
+  let stepIdx = 0;
+  const started = performance.now();
+
+  hideHeroError();
+  const resultWrap = $("hero-result");
+  if (resultWrap) {
+    resultWrap.replaceChildren();
+    resultWrap.hidden = true;
+  }
+  const idle = $("hero-idle");
+  if (idle) idle.hidden = true;
+  const progress = $("hero-progress");
+  if (progress) {
+    progress.hidden = false;
+    progress.classList.remove("is-done", "is-error");
+  }
+  stopHeroClock();
+  startHeroClock();
+  setHeroProgress(list[0].pct ?? 15, list[0].label || "Starting…");
+
+  const autoTimer = setInterval(() => {
+    if (seq !== ui.heroRunSeq) return;
+    if (stepIdx < list.length - 1) {
+      stepIdx += 1;
+      const next = list[stepIdx];
+      if ((next.pct || 0) > ui.heroPct) setHeroProgress(next.pct, next.label);
+    } else if (ui.heroPct < 90) {
+      setHeroProgress(Math.min(90, ui.heroPct + 1), list[list.length - 1].label);
+    }
+  }, 900);
+
+  const ctx = {
+    __rendered: false,
+    setStep(pct, label) {
+      if (seq !== ui.heroRunSeq || ui.heroCancelled) return;
+      if (pct > ui.heroPct) setHeroProgress(pct, label);
+    },
+    renderResult(node) {
+      if (seq !== ui.heroRunSeq || ui.heroCancelled || !node) return;
+      ctx.__rendered = true;
+      showHeroResult(node);
+    },
+    isCancelled() {
+      return seq !== ui.heroRunSeq || ui.heroCancelled;
+    },
+    toast: showToast,
+  };
+
+  try {
+    const timeoutMs = options.timeout || 45000;
+    const result = await Promise.race([
+      Promise.resolve().then(() => asyncFn(ctx)),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error("This tool took too long. The local bridge may be offline.")), timeoutMs);
+      }),
+    ]);
+    if (seq !== ui.heroRunSeq || ui.heroCancelled) return null;
+    if (result === false || (result && result.ok === false)) {
+      throw new Error((result && result.error) || `${toolName} did not finish.`);
+    }
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    setHeroProgress(100, `Done in ${seconds}s`);
+    const fill = $("hero-progress-fill");
+    if (fill) fill.style.width = "100%";
+    const elapsed = $("hero-elapsed");
+    if (elapsed) elapsed.textContent = `${seconds}s`;
+    stopHeroClock();
+    ui.heroRunning = false;
+    if (!ctx.__rendered) {
+      showHeroResult(heroSuccessCard(`${toolName} complete`, "Confirmed in the Live stage", [
+        { label: "Elapsed", value: `${seconds}s` },
+      ]));
+    }
+    setTimeout(() => {
+      if (seq === ui.heroRunSeq && !ui.heroRunning) {
+        setHeaderStatus(ui.bridgeOffline ? "error" : "ready", ui.bridgeOffline ? "Bridge Offline" : "Ready", ui.bridgeOffline ? "○" : "●");
+      }
+    }, 1300);
+    return result;
+  } catch (error) {
+    if (seq !== ui.heroRunSeq || ui.heroCancelled) return null;
+    stopHeroClock();
+    ui.heroRunning = false;
+    const progressEl = $("hero-progress");
+    if (progressEl) progressEl.classList.add("is-error");
+    const pctEl = $("hero-progress-pct");
+    if (pctEl) pctEl.textContent = `${ui.heroPct || 15}%`;
+    const labelEl = $("hero-progress-label");
+    if (labelEl) labelEl.textContent = "Stopped";
+    showHeroError(error);
+    return null;
+  } finally {
+    clearInterval(autoTimer);
+  }
+}
+
+function cancelHeroRun() {
+  if (!ui.heroRunning) return;
+  ui.heroRunSeq += 1;
+  ui.heroCancelled = true;
+  ui.heroRunning = false;
+  stopHeroClock();
+  const progress = $("hero-progress");
+  if (progress) progress.hidden = true;
+  const error = $("hero-error");
+  if (error) error.hidden = true;
+  const idle = $("hero-idle");
+  if (idle) idle.hidden = false;
+  setHeaderStatus(ui.bridgeOffline ? "error" : "ready", ui.bridgeOffline ? "Bridge Offline" : "Ready", ui.bridgeOffline ? "○" : "●");
+  showToast("Cancelled.");
+}
+
+async function refreshHeroPreview() {
+  const titleEl = $("hero-page-title");
+  const domainEl = $("hero-page-domain");
+  const hintEl = $("hero-hint");
+  const img = $("hero-favicon");
+  const letter = $("hero-favicon-letter");
+  const stage = $("hero-stage");
+  let tab = null;
+  try {
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    tab = (tabs && tabs[0]) || null;
+  } catch (_error) {
+    tab = null;
+  }
+  if (!tab) {
+    if (titleEl) titleEl.textContent = "No active webpage";
+    if (domainEl) domainEl.textContent = "Open a normal webpage to begin";
+    if (hintEl) hintEl.textContent = "Pick a tool below or ask Webx anything";
+    if (stage) stage.dataset.restricted = "true";
+    return null;
+  }
+  const rawUrl = String(tab.url || "");
+  const restricted = !/^https?:\/\//i.test(rawUrl);
+  let host = "";
+  try {
+    host = new URL(rawUrl).hostname.replace(/^www\./, "");
+  } catch (_error) {
+    host = rawUrl;
+  }
+  if (titleEl) titleEl.textContent = tab.title || (restricted ? "Browser page" : host || "Untitled page");
+  if (domainEl) domainEl.textContent = restricted ? host || "Built-in browser page" : host || rawUrl;
+  if (hintEl) {
+    hintEl.textContent = restricted
+      ? "Switch to a normal webpage tab to use every tool."
+      : "Pick a tool below or ask Webx anything";
+  }
+  if (stage) stage.dataset.restricted = String(restricted);
+  if (img && letter) {
+    const icon = String(tab.favIconUrl || "");
+    if (/^(https?:|data:image\/)/i.test(icon) && !restricted) {
+      img.src = icon;
+      img.hidden = false;
+      letter.hidden = true;
+    } else {
+      img.removeAttribute("src");
+      img.hidden = true;
+      letter.hidden = false;
+      letter.textContent = (host || "W").slice(0, 1).toUpperCase();
+    }
+  }
+  const trackers = (ui.lastState && ui.lastState.metrics && ui.lastState.metrics.trackersBlocked) || 0;
+  const shield = $("hero-shield-pill");
+  if (shield) shield.textContent = trackers ? `Trap Shield · ${trackers} blocked` : "Trap Shield";
+  return tab;
+}
+
+function updateHeroWebMcpLabel(text) {
+  const pill = $("hero-webmcp-pill");
+  if (pill && text) pill.textContent = text.replace(/^WebMCP:\s*/i, "WebMCP · ");
+}
+
 
 function formatDuration(ms) {
   const seconds = Math.max(0, Number(ms) || 0) / 1000;
@@ -173,7 +821,7 @@ function updateEngineBadge() {
   const settings = ui.settings || {};
   const hasKey = Boolean(String(settings.elevenLabsApiKey || "").trim());
   const badge = $("engine-pill");
-  if (badge) badge.textContent = hasKey ? "ElevenLabs voice" : "Browser voice";
+  if (badge) badge.textContent = hasKey ? "ElevenLabs" : "Local Woof";
   const note = $("voice-note");
   if (note) {
     note.textContent = hasKey
@@ -1263,25 +1911,6 @@ function bindEvents() {
     submitCommand(input ? input.value : "");
   });
 
-  document.querySelector(".quick-actions").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-action]");
-    if (!button) return;
-    if (button.dataset.action === "composeCanvas" && typeof window.__webxComposeCanvas === "function") {
-      window.__webxComposeCanvas("");
-      return;
-    }
-    if (button.dataset.action === "briefTabs" && typeof window.__webxBriefTabs === "function") {
-      window.__webxBriefTabs();
-      return;
-    }
-    if (button.dataset.action === "organizeTabs" && typeof window.__webxOrganizeTabs === "function") {
-      window.__webxOrganizeTabs();
-      return;
-    }
-    const command = QUICK_COMMANDS[button.dataset.action];
-    if (command) submitCommand(command, { source: "quick" });
-  });
-
   const exampleList = document.querySelector(".example-list");
   if (exampleList) {
     exampleList.addEventListener("click", (event) => {
@@ -1369,14 +1998,7 @@ function bindEvents() {
   let voiceEnabled = true;
 
   function setStatusPill(state, label, glyph = "●") {
-    const pill = $("state-pill");
-    const lbl = $("state-label");
-    const gl = pill && pill.querySelector(".state-glyph");
-    if (pill) pill.setAttribute("data-state", state);
-    if (lbl) lbl.textContent = label;
-    if (gl) gl.textContent = glyph;
-    const appEl = document.querySelector(".app");
-    if (appEl) appEl.dataset.busy = state === "working" ? "true" : "false";
+    setHeaderStatus(state, label, glyph);
   }
 
   function updateReceiptTicket(receipt) {
@@ -1712,16 +2334,26 @@ function bindEvents() {
   }
 
   if ($("plan-btn")) {
-    $("plan-btn").addEventListener("click", async () => {
+    $("plan-btn").addEventListener("click", () => {
       const goal = ($("command-input") && $("command-input").value || "").trim();
       if (!goal) { showToast("Enter a goal first.", true); return; }
-      try {
+      runToolWithProgress("Generate plan", [
+        { pct: 25, label: "Sending goal to the local planner…" },
+        { pct: 60, label: "Drafting safe steps…" },
+        { pct: 85, label: "Preparing approval card…" },
+      ], async (ctx) => {
         const res = await send("loop:plan", { goal });
-        if (res && res.ok) renderLoopPlan(res.plan, null);
-        else showToast((res && res.error) || "Planning failed", true);
-      } catch (err) {
-        showToast(messageOf(err), true);
-      }
+        if (!res || res.ok === false) throw new Error((res && res.error) || "Planning failed");
+        if (res.plan) {
+          renderLoopPlan(res.plan, null);
+          ctx.renderResult(heroSuccessCard("Plan ready", "Review the steps, then approve the run.", [
+            { label: "Goal", value: goal },
+            { label: "Steps", value: (res.plan.steps || []).length },
+          ]));
+        }
+        showToast("Plan ready — review the steps.");
+        return res;
+      });
     });
   }
 
@@ -3400,6 +4032,7 @@ function bindEvents() {
     }
   }
 
+  let lastVideoJumpResult = null;
   async function runVideoJumpUi(query) {
     setStatusPill("working", "Jumping in video…", "●");
     try {
@@ -3410,12 +4043,17 @@ function bindEvents() {
         showToast((res && res.error) || "Could not jump in video.", true);
         return res;
       }
+      lastVideoJumpResult = { query, res };
       if (res.receipt) updateReceiptTicket(res.receipt);
-      showToast(`Jumped to ${res.formatted_time || "00:00"}`);
-      const explainTopic = res.matched_caption || query;
-      if (explainTopic) {
-        await runVisualExplainerUi(explainTopic, { context: res.summary || "" });
+      const resultBox = $("video-jump-result");
+      if (resultBox) {
+        resultBox.hidden = false;
+        if ($("video-jump-ts")) $("video-jump-ts").textContent = res.formatted_time || "00:00";
+        if ($("video-jump-source")) $("video-jump-source").textContent = `Source: ${res.transcript_source || "cache"}`;
+        if ($("video-jump-quote")) $("video-jump-quote").textContent = res.matched_caption || query;
+        if ($("video-jump-summary")) $("video-jump-summary").textContent = res.summary || "";
       }
+      showToast(`Jumped to ${res.formatted_time || "00:00"}`);
       return res;
     } catch (err) {
       showToast(messageOf(err), true);
@@ -3425,6 +4063,16 @@ function bindEvents() {
     }
   }
   window.__webxJumpVideo = runVideoJumpUi;
+
+  if ($("video-explain-frame-btn")) {
+    $("video-explain-frame-btn").addEventListener("click", () => {
+      if (!lastVideoJumpResult) return;
+      const { query, res } = lastVideoJumpResult;
+      runVisualExplainerUi(query, {
+        context: [res.matched_caption, res.summary].filter(Boolean).join(" — "),
+      });
+    });
+  }
 
   function renderVideoChapterPills(chapters) {
     const listEl = $("video-chapters-list");
@@ -3610,22 +4258,89 @@ function bindEvents() {
     }
   }
 
-  if ($("sp-clean-link-btn")) $("sp-clean-link-btn").addEventListener("click", () => runCopyCleanLinkUi());
-  if ($("sp-comfort-btn")) $("sp-comfort-btn").addEventListener("click", () => send("sp:toggleComfort").catch(() => { }));
-  if ($("sp-unit-price-btn")) {
-    $("sp-unit-price-btn").addEventListener("click", async () => {
-      const r = await send("sp:unitPriceScan").catch(() => null);
-      const totalEl = $("brief-true-total");
-      if (totalEl && r && Array.isArray(r.fees) && r.fees.length) {
-        const feeSum = r.fees.reduce((acc, f) => acc + (f.amount || 0), 0);
-        totalEl.hidden = false;
-        totalEl.textContent = `True All-In Fees detected: +${feeSum} (${r.fees.map((f) => f.label).join(", ")})`;
+  function wireToolButton(id, toolName, steps, task) {
+    const button = $(id);
+    if (!button) return;
+    button.addEventListener("click", () => {
+      if (ui.heroRunning) {
+        showToast("A tool is already running. Wait for it or press Cancel.", true);
+        return;
       }
-      if (r) showToast(`Unit-Price X-Ray: ${r.count || 0} item(s) tagged`);
+      runToolWithProgress(toolName, steps, task);
     });
   }
-  if ($("sp-hopper-btn")) $("sp-hopper-btn").addEventListener("click", () => send("sp:toggleHopper").catch(() => { }));
-  if ($("sp-numbers-btn")) $("sp-numbers-btn").addEventListener("click", () => send("sp:toggleNumbers").catch(() => { }));
+
+  wireToolButton("sp-clean-link-btn", "Copy Clean Link", [
+    { pct: 25, label: "Reading the active URL…" },
+    { pct: 60, label: "Stripping trackers…" },
+    { pct: 88, label: "Preparing clean link…" },
+  ], async (ctx) => {
+    const res = await send("link:copyClean");
+    if (!res || !res.cleanUrl) throw new Error((res && res.error) || "No active URL to clean.");
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(res.cleanUrl);
+        copied = true;
+      }
+    } catch (_error) { }
+    ctx.renderResult(heroCopyCard(res, copied));
+    showToast(`Removed ${res.removedCount || 0} trackers ✓`);
+    return res;
+  });
+
+  wireToolButton("sp-comfort-btn", "Comfort Lens", [
+    { pct: 25, label: "Connecting to page…" },
+    { pct: 60, label: "Preparing calm reading view…" },
+    { pct: 88, label: "Preparing preview…" },
+  ], async (ctx) => {
+    const res = await send("sp:toggleComfort");
+    if (!res || res.ok === false) throw new Error((res && res.error) || "Comfort Lens could not toggle.");
+    ctx.renderResult(heroComfortCard(res));
+    showToast(res.open ? "Comfort Lens active" : "Comfort Lens off");
+    return res;
+  });
+
+  wireToolButton("sp-unit-price-btn", "Unit-Price X-Ray", [
+    { pct: 25, label: "Scanning prices…" },
+    { pct: 58, label: "Normalizing units…" },
+    { pct: 85, label: "Detecting hidden fees…" },
+  ], async (ctx) => {
+    const res = await send("sp:unitPriceScan");
+    if (!res || res.ok === false) throw new Error((res && res.error) || "Unit-Price X-Ray could not scan this page.");
+    const totalEl = $("brief-true-total");
+    if (totalEl && Array.isArray(res.fees) && res.fees.length) {
+      const feeSum = res.fees.reduce((acc, f) => acc + (f.amount || 0), 0);
+      totalEl.hidden = false;
+      totalEl.textContent = `True All-In Fees detected: +${feeSum} (${res.fees.map((f) => f.label).join(", ")})`;
+    }
+    ctx.renderResult(heroUnitPriceCard(res));
+    showToast(`Unit-Price X-Ray: ${res.count || 0} item(s) tagged`);
+    return res;
+  });
+
+  wireToolButton("sp-hopper-btn", "Clip Hopper", [
+    { pct: 25, label: "Connecting to page…" },
+    { pct: 68, label: "Toggling clip hopper…" },
+    { pct: 88, label: "Preparing preview…" },
+  ], async (ctx) => {
+    const res = await send("sp:toggleHopper");
+    if (!res || res.ok === false) throw new Error((res && res.error) || "Clip Hopper could not toggle.");
+    ctx.renderResult(heroHopperCard(res));
+    showToast(res.open ? "Clip Hopper open" : "Clip Hopper closed");
+    return res;
+  });
+
+  wireToolButton("sp-numbers-btn", "Numbered Click", [
+    { pct: 25, label: "Connecting to page…" },
+    { pct: 68, label: "Marking clickable targets…" },
+    { pct: 88, label: "Ready…" },
+  ], async (ctx) => {
+    const res = await send("sp:toggleNumbers");
+    if (!res || res.ok === false) throw new Error((res && res.error) || "Numbered Click could not toggle.");
+    showToast(res.active ? `Numbered Click armed · ${res.count || 0} targets` : "Numbered Click disarmed");
+    return res;
+  });
   if ($("tab-hibernate-btn")) $("tab-hibernate-btn").addEventListener("click", () => runHibernateIdleTabsUi());
   if ($("workspace-save-btn")) {
     $("workspace-save-btn").addEventListener("click", async () => {
@@ -3680,7 +4395,16 @@ function bindEvents() {
   }
   window.__webxOpenMindmap = runMindmapUi;
 
-  if ($("sp-mindmap-btn")) $("sp-mindmap-btn").addEventListener("click", () => runMindmapUi());
+  wireToolButton("sp-mindmap-btn", "Web Mindmap", [
+    { pct: 22, label: "Reading open tabs…" },
+    { pct: 55, label: "Mapping branches…" },
+    { pct: 84, label: "Rendering mindmap…" },
+  ], async (ctx) => {
+    const res = await runMindmapUi();
+    if (!res || !res.tree) throw new Error((res && res.error) || "Could not generate the mindmap.");
+    ctx.renderResult(heroMindmapCard(res));
+    return res;
+  });
   if ($("mindmap-expand-btn")) {
     $("mindmap-expand-btn").addEventListener("click", () => {
       if (chrome.tabs && chrome.tabs.create) {
@@ -3786,7 +4510,22 @@ function bindEvents() {
     return res;
   }
   window.__webxRunUnifiedMission = runUnifiedMissionUi;
-  if ($("sp-mission-btn")) $("sp-mission-btn").addEventListener("click", () => runUnifiedMissionUi("Full Webx Mission"));
+  wireToolButton("sp-mission-btn", "Mission Mode", [
+    { pct: 15, label: "Organizing tabs…" },
+    { pct: 38, label: "Disarming traps…" },
+    { pct: 60, label: "Analyzing tabs…" },
+    { pct: 80, label: "Building mindmap…" },
+    { pct: 92, label: "Writing Juno & Mira summary…" },
+  ], async (ctx) => {
+    const res = await runUnifiedMissionUi("Full Webx Mission");
+    if (!res || res.ok === false) throw new Error((res && res.error) || "Unified Mission did not finish.");
+    const steps = Array.isArray(res.steps) ? res.steps : [];
+    ctx.renderResult(heroSuccessCard("Mission complete", "All five steps finished · receipt signed", [
+      { label: "Steps passed", value: `${steps.filter((s) => s.ok).length}/${steps.length || 5}` },
+      { label: "Receipt", value: res.receipt ? "Signed" : "Local only" },
+    ]));
+    return res;
+  });
 
   // --- Mega-Pack 3: WebMCP Dev Studio, Local SQLite Memory, Guardian Mode, Pocket WAV & Community Lists ---
   let lastWebMcpResult = null;
@@ -3806,12 +4545,12 @@ function bindEvents() {
     const card = $("dev-studio-card");
     const scoresEl = $("dev-studio-scores");
     const jsonEl = $("dev-studio-json");
-    if (!card) return;
+    if (!card) return null;
     card.hidden = false;
     const res = await send("webmcp:inspect").catch(() => null);
     if (!res || !res.ok) {
       if (scoresEl) scoresEl.textContent = "Open an http(s) tab to inspect WebMCP & Site Readiness.";
-      return;
+      return null;
     }
     lastWebMcpResult = res;
     const r = res.readiness || {};
@@ -3819,8 +4558,19 @@ function bindEvents() {
       scoresEl.textContent = `Overall ${r.overall}/100 · Accessibility ${r.accessibility_score} · Hygiene ${r.dark_pattern_score} · Agent/WebMCP ${r.agent_readiness_score}`;
     }
     if (jsonEl) jsonEl.textContent = JSON.stringify(res.tools || [], null, 2);
+    return res;
   }
-  if ($("sp-dev-studio-btn")) $("sp-dev-studio-btn").addEventListener("click", () => openDevStudioUi());
+  wireToolButton("sp-dev-studio-btn", "Dev Studio", [
+    { pct: 25, label: "Inspecting WebMCP…" },
+    { pct: 60, label: "Scoring site readiness…" },
+    { pct: 86, label: "Preparing report…" },
+  ], async (ctx) => {
+    const res = await openDevStudioUi();
+    if (!res) throw new Error("Open a normal webpage tab to inspect WebMCP & site readiness.");
+    ctx.renderResult(heroDevStudioCard(res));
+    showToast("Dev Studio report ready");
+    return res;
+  });
   if ($("dev-studio-copy-btn")) {
     $("dev-studio-copy-btn").addEventListener("click", async () => {
       if (!lastWebMcpResult) await openDevStudioUi();

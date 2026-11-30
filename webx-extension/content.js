@@ -2770,7 +2770,7 @@
             const joined = segs.map((el) => clampText(el.textContent || "", 120)).filter(Boolean).join(" ").trim();
             if (joined) {
               captions.push({ start: video ? Number(video.currentTime || 0) : 0, text: joined });
-              transcriptSource = "dom_track";
+              transcriptSource = "dom_caption";
             }
           } catch (_e) { }
         }

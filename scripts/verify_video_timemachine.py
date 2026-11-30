@@ -81,6 +81,8 @@ def main() -> int:
                 # 2. Test Time-Machine Jump via Video Co-Pilot input + progress bar
                 sp.fill("#video-jump-input", "Jump to where they explain time complexity")
                 sp.click("#video-jump-btn")
+                sp.wait_for_selector("#video-jump-result:not([hidden])", timeout=10000)
+                sp.click("#video-explain-frame-btn")
                 sp.wait_for_selector("#explainer-stage-card .wx-explainer-stage", timeout=10000)
                 sp.wait_for_timeout(400)
 
