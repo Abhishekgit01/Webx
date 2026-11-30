@@ -74,14 +74,22 @@
   };
 
   const setStatus = (label, mode) => {
-    statusPill.dataset.state = mode || "";
-    statusPill.innerHTML = `<i></i> ${label}`;
+    statusPill.dataset.state = mode || "idle";
+    const textEl = statusPill.querySelector(".status-text");
+    if (textEl) {
+      textEl.textContent = label;
+    } else {
+      statusPill.innerHTML = `<span class="status-icon" aria-hidden="true"></span><span class="status-text">${label}</span>`;
+    }
   };
 
   const setConn = (online) => {
     const conn = $("conn");
+    if (!conn) return;
     conn.classList.toggle("offline", !online);
-    conn.innerHTML = online ? "<i></i> live" : "<i></i> reconnecting";
+    conn.innerHTML = online
+      ? '<span class="conn-dot" aria-hidden="true"></span><span>Live</span>'
+      : '<span class="conn-dot" aria-hidden="true"></span><span>Reconnecting</span>';
   };
 
   const setPhase = (phase) => {
@@ -104,25 +112,29 @@
   };
 
   const setMetrics = (data = {}) => {
-    if (typeof data.trackers_blocked === "number") {
-      $("metric-trackers").textContent = String(data.trackers_blocked);
+    const trackersEl = $("metric-trackers");
+    const tabsEl = $("metric-tabs");
+    const priceEl = $("metric-price");
+    const productEl = $("metric-product");
+    if (trackersEl && typeof data.trackers_blocked === "number") {
+      trackersEl.textContent = String(data.trackers_blocked);
     }
-    if (typeof data.tabs === "number" && data.tabs > 0) {
-      $("metric-tabs").textContent = String(data.tabs);
+    if (tabsEl && typeof data.tabs === "number" && data.tabs > 0) {
+      tabsEl.textContent = String(data.tabs);
     }
-    if (data.price) {
-      $("metric-price").textContent = data.price;
+    if (priceEl && data.price) {
+      priceEl.textContent = data.price;
     }
-    if (data.product) {
-      $("metric-product").textContent = data.product;
+    if (productEl && data.product) {
+      productEl.textContent = data.product;
     }
   };
 
   const resetMetrics = () => {
-    $("metric-trackers").textContent = "0";
-    $("metric-tabs").textContent = "0";
-    $("metric-price").textContent = "—";
-    $("metric-product").textContent = "no run yet";
+    if ($("metric-trackers")) $("metric-trackers").textContent = "0";
+    if ($("metric-tabs")) $("metric-tabs").textContent = "0";
+    if ($("metric-price")) $("metric-price").textContent = "—";
+    if ($("metric-product")) $("metric-product").textContent = "no run yet";
   };
 
   const showShot = (relative) => {
@@ -226,13 +238,13 @@
       if (!Number.isFinite(eventAge) || eventAge < 6000) speak(event.narration);
     }
     if (event.kind === "error" && statusPill.dataset.state !== "error") {
-      setStatus("error", "error");
+      setStatus("Stopped", "error");
     }
 
     if (event.kind === "run" && /mission complete/i.test(event.title || "")) finish(true, event);
     if (event.kind === "run" && /mission failed/i.test(event.title || "")) finish(false, event);
     if (event.kind === "run" && /webx online/i.test(event.title || "")) {
-      enterRunning("Agent working");
+      enterRunning("Working");
     }
     if (event.kind === "success" && /evidence package/i.test(event.title || "")) {
       reportLink.hidden = false;
@@ -249,7 +261,7 @@
     const empty = document.createElement("div");
     empty.className = "timeline-empty";
     empty.id = "timeline-empty";
-    empty.innerHTML = '<span class="empty-mark">✳</span><div><strong>Mission queued.</strong><p>The trace begins as soon as the agent opens the storefront.</p></div>';
+    empty.innerHTML = '<div><strong>Mission queued.</strong><p>The trace begins as soon as the agent opens the storefront.</p></div>';
     timeline.appendChild(empty);
   };
 
@@ -259,8 +271,8 @@
       document.body.classList.add("is-running");
       runButton.disabled = true;
       runButton.classList.add("is-running");
-      runLabel.textContent = label || "Agent working";
-      setStatus("running", "running");
+      runLabel.textContent = label || "Working";
+      setStatus("Working", "running");
       startTimer();
     }
   };
@@ -272,7 +284,7 @@
     runButton.disabled = false;
     runButton.classList.remove("is-running");
     runLabel.textContent = "Run again";
-    setStatus(ok ? "complete" : "failed", ok ? "success" : "error");
+    setStatus(ok ? "Done, verified" : "Stopped", ok ? "success" : "error");
     const data = (event && event.data) || {};
     if (data.duration_seconds) stopTimer(data.duration_seconds);
     else stopTimer();
@@ -293,8 +305,8 @@
     document.body.classList.add("is-running");
     runButton.disabled = true;
     runButton.classList.add("is-running");
-    runLabel.textContent = "Agent working";
-    setStatus("running", "running");
+    runLabel.textContent = "Working";
+    setStatus("Working", "running");
     setPhase("open");
     resetMetrics();
     resetTimeline();
@@ -344,7 +356,7 @@
       runButton.disabled = false;
       runButton.classList.remove("is-running");
       runLabel.textContent = "Run mission";
-      setStatus("error", "error");
+      setStatus("Stopped", "error");
       stopTimer(0);
       toast(`Could not start the mission: ${error.message}`);
     }
@@ -399,6 +411,7 @@
     recognition.onerror = (event) => {
       state.listening = false;
       micButton.classList.remove("listening");
+      micButton.setAttribute("aria-pressed", "false");
       if (event.error !== "no-speech" && event.error !== "aborted") {
         toast(`Microphone error: ${event.error}. You can type the brief instead.`);
       }
@@ -497,12 +510,12 @@
         document.body.classList.add("is-running");
         runButton.disabled = true;
         runButton.classList.add("is-running");
-        runLabel.textContent = "Agent working";
-        setStatus("running", "running");
+        runLabel.textContent = "Working";
+        setStatus("Working", "running");
         startTimer();
       } else if (snapshot.last_result) {
         const result = snapshot.last_result;
-        setStatus(result.success ? "complete" : "failed", result.success ? "success" : "error");
+        setStatus(result.success ? "Done, verified" : "Stopped", result.success ? "success" : "error");
         if (result.success) setPhase("done");
         setMetrics(result);
         if (result.duration_seconds) timerEl.textContent = formatDuration(result.duration_seconds);

@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "pin_count": 3,
+  "radius_before": "24",
+  "radius_after": "43",
+  "readout_before": "10 M\u2609",
+  "readout_after": "40 M\u2609",
+  "callout_title": "3. Relativistic Jet",
+  "overflow_at_360": false,
+  "small_controls": [],
+  "zero_innerHTML_and_eval": true,
+  "receipt_actions": [
+    "visual_explainer"
+  ]
+}

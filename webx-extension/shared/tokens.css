@@ -1,0 +1,411 @@
+/* Webx shared design tokens — used by both dashboard and extension side panel. */
+
+@font-face {
+  font-family: "Webx Sans";
+  src: url("./fonts/NotoSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Webx Sans";
+  src: url("./fonts/NotoSans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Webx Sans";
+  src: url("./fonts/NotoSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Webx Mono";
+  src: url("./fonts/NotoSansMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Webx Mono";
+  src: url("./fonts/NotoSansMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Typography */
+  --font-sans: "Webx Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Webx Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.375rem;
+  --text-2xl: clamp(1.625rem, 1.2rem + 1.6vw, 2.25rem);
+
+  /* Radii by role */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Sizing */
+  --tap-target: 44px;
+
+  /* Light theme defaults */
+  --bg-canvas-light: #f6f6f7;
+  --bg-surface-light: #ffffff;
+  --bg-subtle-light: #efeff1;
+  --fg-primary-light: #111113;
+  --fg-secondary-light: #52525b;
+  --fg-muted-light: #63636e;
+  --border-hairline-light: rgba(17, 17, 19, 0.11);
+  --border-strong-light: rgba(17, 17, 19, 0.24);
+
+  --btn-primary-bg-light: #18181b;
+  --btn-primary-fg-light: #fafafa;
+  --btn-primary-hover-light: #27272a;
+  --btn-secondary-bg-light: #ffffff;
+  --btn-secondary-hover-light: #f4f4f5;
+
+  --glass-bg-light: rgba(255, 255, 255, 0.78);
+  --glass-border-light: rgba(17, 17, 19, 0.12);
+
+  --sem-green-fg-light: #15803d;
+  --sem-green-bg-light: rgba(21, 128, 61, 0.1);
+  --sem-green-border-light: rgba(21, 128, 61, 0.34);
+
+  --sem-amber-fg-light: #b45309;
+  --sem-amber-bg-light: rgba(180, 83, 9, 0.1);
+  --sem-amber-border-light: rgba(180, 83, 9, 0.35);
+
+  --sem-red-fg-light: #b91c1c;
+  --sem-red-bg-light: rgba(185, 28, 28, 0.1);
+  --sem-red-border-light: rgba(185, 28, 28, 0.35);
+
+  --focus-ring-light: #18181b;
+  --scrollbar-track-light: #efeff1;
+  --scrollbar-thumb-light: #71717a;
+
+  /* Dark theme values */
+  --bg-canvas-dark: #0c0d0f;
+  --bg-surface-dark: #141518;
+  --bg-subtle-dark: #1c1d21;
+  --fg-primary-dark: #f4f4f6;
+  --fg-secondary-dark: #a1a1aa;
+  --fg-muted-dark: #8c8c96;
+  --border-hairline-dark: rgba(244, 244, 246, 0.11);
+  --border-strong-dark: rgba(244, 244, 246, 0.24);
+
+  --btn-primary-bg-dark: #f4f4f6;
+  --btn-primary-fg-dark: #111113;
+  --btn-primary-hover-dark: #ffffff;
+  --btn-secondary-bg-dark: #1c1d21;
+  --btn-secondary-hover-dark: #27272c;
+
+  --glass-bg-dark: rgba(18, 19, 22, 0.78);
+  --glass-border-dark: rgba(244, 244, 246, 0.12);
+
+  --sem-green-fg-dark: #4ade80;
+  --sem-green-bg-dark: rgba(34, 197, 94, 0.14);
+  --sem-green-border-dark: rgba(74, 222, 128, 0.36);
+
+  --sem-amber-fg-dark: #fbbf24;
+  --sem-amber-bg-dark: rgba(245, 158, 11, 0.14);
+  --sem-amber-border-dark: rgba(251, 191, 36, 0.38);
+
+  --sem-red-fg-dark: #f87171;
+  --sem-red-bg-dark: rgba(239, 68, 68, 0.14);
+  --sem-red-border-dark: rgba(248, 113, 113, 0.38);
+
+  --focus-ring-dark: #f4f4f6;
+  --scrollbar-track-dark: #141518;
+  --scrollbar-thumb-dark: #71717a;
+
+  /* Active tokens: fallback to light, then dark media query, then light-dark() */
+  --bg-canvas: var(--bg-canvas-light);
+  --bg-surface: var(--bg-surface-light);
+  --bg-subtle: var(--bg-subtle-light);
+  --fg-primary: var(--fg-primary-light);
+  --fg-secondary: var(--fg-secondary-light);
+  --fg-muted: var(--fg-muted-light);
+  --border-hairline: var(--border-hairline-light);
+  --border-strong: var(--border-strong-light);
+
+  --btn-primary-bg: var(--btn-primary-bg-light);
+  --btn-primary-fg: var(--btn-primary-fg-light);
+  --btn-primary-hover: var(--btn-primary-hover-light);
+  --btn-secondary-bg: var(--btn-secondary-bg-light);
+  --btn-secondary-hover: var(--btn-secondary-hover-light);
+
+  --glass-bg: var(--glass-bg-light);
+  --glass-border: var(--glass-border-light);
+  --glass-blur: blur(16px) saturate(1.15);
+
+  --sem-green-fg: var(--sem-green-fg-light);
+  --sem-green-bg: var(--sem-green-bg-light);
+  --sem-green-border: var(--sem-green-border-light);
+
+  --sem-amber-fg: var(--sem-amber-fg-light);
+  --sem-amber-bg: var(--sem-amber-bg-light);
+  --sem-amber-border: var(--sem-amber-border-light);
+
+  --sem-red-fg: var(--sem-red-fg-light);
+  --sem-red-bg: var(--sem-red-bg-light);
+  --sem-red-border: var(--sem-red-border-light);
+
+  --focus-ring: var(--focus-ring-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: var(--bg-canvas-dark);
+    --bg-surface: var(--bg-surface-dark);
+    --bg-subtle: var(--bg-subtle-dark);
+    --fg-primary: var(--fg-primary-dark);
+    --fg-secondary: var(--fg-secondary-dark);
+    --fg-muted: var(--fg-muted-dark);
+    --border-hairline: var(--border-hairline-dark);
+    --border-strong: var(--border-strong-dark);
+
+    --btn-primary-bg: var(--btn-primary-bg-dark);
+    --btn-primary-fg: var(--btn-primary-fg-dark);
+    --btn-primary-hover: var(--btn-primary-hover-dark);
+    --btn-secondary-bg: var(--btn-secondary-bg-dark);
+    --btn-secondary-hover: var(--btn-secondary-hover-dark);
+
+    --glass-bg: var(--glass-bg-dark);
+    --glass-border: var(--glass-border-dark);
+
+    --sem-green-fg: var(--sem-green-fg-dark);
+    --sem-green-bg: var(--sem-green-bg-dark);
+    --sem-green-border: var(--sem-green-border-dark);
+
+    --sem-amber-fg: var(--sem-amber-fg-dark);
+    --sem-amber-bg: var(--sem-amber-bg-dark);
+    --sem-amber-border: var(--sem-amber-border-dark);
+
+    --sem-red-fg: var(--sem-red-fg-dark);
+    --sem-red-bg: var(--sem-red-bg-dark);
+    --sem-red-border: var(--sem-red-border-dark);
+
+    --focus-ring: var(--focus-ring-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
+    --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
+    --bg-subtle: light-dark(var(--bg-subtle-light), var(--bg-subtle-dark));
+    --fg-primary: light-dark(var(--fg-primary-light), var(--fg-primary-dark));
+    --fg-secondary: light-dark(var(--fg-secondary-light), var(--fg-secondary-dark));
+    --fg-muted: light-dark(var(--fg-muted-light), var(--fg-muted-dark));
+    --border-hairline: light-dark(var(--border-hairline-light), var(--border-hairline-dark));
+    --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
+
+    --btn-primary-bg: light-dark(var(--btn-primary-bg-light), var(--btn-primary-bg-dark));
+    --btn-primary-fg: light-dark(var(--btn-primary-fg-light), var(--btn-primary-fg-dark));
+    --btn-primary-hover: light-dark(var(--btn-primary-hover-light), var(--btn-primary-hover-dark));
+    --btn-secondary-bg: light-dark(var(--btn-secondary-bg-light), var(--btn-secondary-bg-dark));
+    --btn-secondary-hover: light-dark(var(--btn-secondary-hover-light), var(--btn-secondary-hover-dark));
+
+    --glass-bg: light-dark(var(--glass-bg-light), var(--glass-bg-dark));
+    --glass-border: light-dark(var(--glass-border-light), var(--glass-border-dark));
+
+    --sem-green-fg: light-dark(var(--sem-green-fg-light), var(--sem-green-fg-dark));
+    --sem-green-bg: light-dark(var(--sem-green-bg-light), var(--sem-green-bg-dark));
+    --sem-green-border: light-dark(var(--sem-green-border-light), var(--sem-green-border-dark));
+
+    --sem-amber-fg: light-dark(var(--sem-amber-fg-light), var(--sem-amber-fg-dark));
+    --sem-amber-bg: light-dark(var(--sem-amber-bg-light), var(--sem-amber-bg-dark));
+    --sem-amber-border: light-dark(var(--sem-amber-border-light), var(--sem-amber-border-dark));
+
+    --sem-red-fg: light-dark(var(--sem-red-fg-light), var(--sem-red-fg-dark));
+    --sem-red-bg: light-dark(var(--sem-red-bg-light), var(--sem-red-bg-dark));
+    --sem-red-border: light-dark(var(--sem-red-border-light), var(--sem-red-border-dark));
+
+    --focus-ring: light-dark(var(--focus-ring-light), var(--focus-ring-dark));
+    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: var(--bg-surface);
+    --glass-border: var(--border-strong);
+    --glass-blur: none;
+  }
+}
+
+/* Base reset & accessibility primitives */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--fg-primary);
+  color: var(--bg-canvas);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* Shared button primitives */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--tap-target);
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--tap-target);
+  padding: 0 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--btn-secondary-bg);
+  color: var(--fg-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--btn-secondary-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--btn-secondary-bg);
+  color: var(--fg-primary);
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.btn-icon:hover:not(:disabled) {
+  background: var(--btn-secondary-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Forced colors fallback */
+@media (forced-colors: active) {
+  :root {
+    --bg-canvas: Canvas;
+    --bg-surface: Canvas;
+    --bg-subtle: Canvas;
+    --fg-primary: CanvasText;
+    --fg-secondary: CanvasText;
+    --fg-muted: GrayText;
+    --border-hairline: CanvasText;
+    --border-strong: CanvasText;
+    --glass-bg: Canvas;
+    --glass-border: CanvasText;
+    --glass-blur: none;
+    --focus-ring: Highlight;
+  }
+
+  .btn-primary {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .btn-secondary,
+  .btn-icon {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

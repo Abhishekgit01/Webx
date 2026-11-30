@@ -113,6 +113,9 @@ def create_app(settings: Settings, demo: DemoServer) -> FastAPI:
     app.state.webx = state
     app.mount("/artifacts", StaticFiles(directory=str(artifacts)), name="artifacts")
     app.mount("/static", StaticFiles(directory=str(DASHBOARD_DIR)), name="static")
+    shared_dir = PROJECT_ROOT / "webx-extension" / "shared"
+    if shared_dir.exists():
+        app.mount("/shared", StaticFiles(directory=str(shared_dir)), name="shared")
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
