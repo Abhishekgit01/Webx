@@ -570,6 +570,17 @@ async function sendToTab(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
   }
 }
 
+async function sendToActiveTabSafe(tabId, msgOrType, payload = {}) {
+  const msgType = typeof msgOrType === "string" ? msgOrType : String((msgOrType && msgOrType.type) || "");
+  const msgPayload = typeof msgOrType === "string" ? payload : ((msgOrType && msgOrType.payload) || {});
+  if (!tabId || !msgType) return { ok: false, error: "Invalid tab or message type." };
+  try {
+    return await sendToTab(tabId, msgType, msgPayload);
+  } catch (error) {
+    return { ok: false, error: messageOf(error, 180) };
+  }
+}
+
 async function waitForTabReady(tabId, timeout = 16000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
@@ -5695,7 +5706,7 @@ async function executeMcpTask(task) {
     } else if (action === "scan_traps") {
       res = await scanTrapsOnActiveTab(params);
     } else if (action === "page_brief") {
-      res = await extractSmartPageBrief(params);
+      res = await getSmartPageBrief(params);
     } else if (action === "run_skill") {
       res = await replaySavedSkill(params);
     }
