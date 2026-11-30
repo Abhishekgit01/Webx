@@ -76,8 +76,8 @@ def main() -> int:
         try:
             r = httpx.post(
                 f"{BRIDGE_URL}/tts",
-                json={"text": f"{voice} ready.", "voice": voice},
-                timeout=35.0,
+                json={"text": f"{voice} is warmed up and ready for stage.", "voice": voice},
+                timeout=45.0,
             )
             ms = int((time.perf_counter() - t0) * 1000)
             ok = r.status_code == 200 and len(r.content) > 100
@@ -110,7 +110,7 @@ def main() -> int:
             r = httpx.post(
                 f"{BRIDGE_URL}/visual_explain",
                 json={"topic": topic, "eager_tts": True},
-                timeout=90.0,
+                timeout=120.0,
             )
             ms = int((time.perf_counter() - t0) * 1000)
             ok = r.status_code == 200 and bool(r.json().get("ok"))

@@ -10,6 +10,7 @@ Exposes:
 from __future__ import annotations
 
 from collections import OrderedDict
+import hashlib
 import json
 import os
 import tempfile
@@ -36,22 +37,32 @@ DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = int(os.getenv("WEBX_BRIDGE_PORT", "8766"))
 DEFAULT_OLLAMA_OPENAI_URL = os.getenv("WEBX_OLLAMA_V1_URL", "http://127.0.0.1:11434/v1")
 DEFAULT_OLLAMA_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+DEFAULT_CACHE_DIR = Path(os.getenv("WEBX_CACHE_DIR") or (Path(__file__).resolve().parent.parent / ".webx_cache"))
+
+
+def _sha256_hex(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class _CachedTTSProxy:
-    """Thread-safe LRU cache (max 64 entries) around a TTS provider."""
+    """Thread-safe memory + disk LRU cache around a TTS provider."""
 
-    def __init__(self, inner: Any, max_entries: int = 64) -> None:
+    def __init__(self, inner: Any, max_entries: int = 64, cache_dir: str | Path | None = None) -> None:
         self._inner = inner
         self._max = max_entries
         self._lock = threading.Lock()
+        self._synth_lock = threading.Lock()
         self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._disk_dir = (Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR) / "tts"
 
     def health(self) -> dict[str, Any]:
         return self._inner.health() if hasattr(self._inner, "health") else {"ok": False}
 
     def warmup(self, voice: str = "") -> bool:
         return self._inner.warmup(voice=voice) if hasattr(self._inner, "warmup") else False
+
+    def _disk_path(self, norm_voice: str, norm_text: str) -> Path:
+        return self._disk_dir / f"{_sha256_hex(f'{norm_voice}:{norm_text}')}.wav"
 
     def get_cached(self, text: str, voice: str = "") -> bytes | None:
         norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
@@ -61,23 +72,44 @@ class _CachedTTSProxy:
             cached = self._cache.get(key)
             if cached is not None:
                 self._cache.move_to_end(key)
-            return cached
+                return cached
+        disk_file = self._disk_path(norm_voice, norm_text)
+        if disk_file.is_file():
+            try:
+                wav_bytes = disk_file.read_bytes()
+                if wav_bytes:
+                    with self._lock:
+                        self._cache[key] = wav_bytes
+                        self._cache.move_to_end(key)
+                        while len(self._cache) > self._max:
+                            self._cache.popitem(last=False)
+                    return wav_bytes
+            except Exception:
+                pass
+        return None
 
     def synthesize(self, text: str, voice: str = "") -> bytes:
+        cached = self.get_cached(text, voice=voice)
+        if cached is not None:
+            return cached
         norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
         norm_text = format_for_speech(str(text or "")) or "Done."
         key = (norm_voice, norm_text)
-        with self._lock:
-            cached = self._cache.get(key)
-            if cached is not None:
-                self._cache.move_to_end(key)
-                return cached
-        wav_bytes = self._inner.synthesize(norm_text, voice=voice)
+        with self._synth_lock:
+            cached_again = self.get_cached(text, voice=voice)
+            if cached_again is not None:
+                return cached_again
+            wav_bytes = self._inner.synthesize(norm_text, voice=voice)
         with self._lock:
             self._cache[key] = wav_bytes
             self._cache.move_to_end(key)
             while len(self._cache) > self._max:
                 self._cache.popitem(last=False)
+        try:
+            self._disk_dir.mkdir(parents=True, exist_ok=True)
+            self._disk_path(norm_voice, norm_text).write_bytes(wav_bytes)
+        except Exception:
+            pass
         return wav_bytes
 
 
@@ -125,6 +157,7 @@ def create_bridge_server(
     canvas_composer: Any | None = None,
     visual_explainer: Any | None = None,
     video_timemachine: Any | None = None,
+    cache_dir: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
     llm = llm_provider or OpenAICompatibleLLMProvider(
@@ -133,8 +166,9 @@ def create_bridge_server(
         model=DEFAULT_OLLAMA_MODEL,
         scope="local",
     )
+    resolved_cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
     raw_tts = tts_provider or WoofLocalTTSProvider(voice="Juno")
-    tts = _CachedTTSProxy(raw_tts, max_entries=64)
+    tts = _CachedTTSProxy(raw_tts, max_entries=64, cache_dir=resolved_cache_dir)
     stt = stt_provider or WhisperLocalSTTProvider()
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
     vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
@@ -144,6 +178,7 @@ def create_bridge_server(
     video_tm = video_timemachine or VideoTimeMachineEngine(model=DEFAULT_OLLAMA_MODEL)
     visual_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
     visual_cache_lock = threading.Lock()
+    visual_disk_dir = resolved_cache_dir / "visual"
     VISUAL_CACHE_MAX = 16
     mcp_lock = threading.Lock()
     mcp_queue: list[dict[str, Any]] = []
@@ -295,11 +330,30 @@ def create_bridge_server(
                     self._send_json(400, {"ok": False, "error": "Missing topic"})
                     return
                 cache_key = (clean_topic_query(topic).lower(), follow_up.strip().lower())
+                disk_file = visual_disk_dir / f"{_sha256_hex(f'{cache_key[0]}::{cache_key[1]}')}.json"
                 if not nocache:
+                    cached_res: dict[str, Any] | None = None
                     with visual_cache_lock:
-                        cached_res = visual_cache.get(cache_key)
-                        if cached_res is not None and (not eager_tts or cached_res.get("tts_available")):
+                        hit = visual_cache.get(cache_key)
+                        if hit is not None:
                             visual_cache.move_to_end(cache_key)
+                            cached_res = hit
+                    if cached_res is None and disk_file.is_file():
+                        try:
+                            disk_obj = json.loads(disk_file.read_text(encoding="utf-8"))
+                            if isinstance(disk_obj, dict) and disk_obj.get("ok"):
+                                cached_res = disk_obj
+                                with visual_cache_lock:
+                                    visual_cache[cache_key] = cached_res
+                                    visual_cache.move_to_end(cache_key)
+                                    while len(visual_cache) > VISUAL_CACHE_MAX:
+                                        visual_cache.popitem(last=False)
+                        except Exception:
+                            cached_res = None
+                    if cached_res is not None:
+                        turns_list = cached_res.get("turns") or []
+                        has_all_audio = bool(turns_list) and all(isinstance(t, dict) and t.get("audio_b64") for t in turns_list)
+                        if (not eager_tts) or has_all_audio:
                             self._send_json(200, {**cached_res, "cached": True})
                             return
                 res = visual.explain(topic=topic, context=context, follow_up=follow_up, eager_tts=eager_tts)
@@ -309,6 +363,11 @@ def create_bridge_server(
                         visual_cache.move_to_end(cache_key)
                         while len(visual_cache) > VISUAL_CACHE_MAX:
                             visual_cache.popitem(last=False)
+                    try:
+                        visual_disk_dir.mkdir(parents=True, exist_ok=True)
+                        disk_file.write_text(json.dumps(res), encoding="utf-8")
+                    except Exception:
+                        pass
                 self._send_json(200, res)
                 return
 

@@ -103,7 +103,7 @@ def test_wikipedia_and_nasa_parsers_and_fetch_fail_soft():
     assert offline["image_data_url"] is None
 
 
-def test_engine_routes_juno_and_mira_and_bridge_endpoint():
+def test_engine_routes_juno_and_mira_and_bridge_endpoint(tmp_path):
     calls: list[tuple[str, str]] = []
 
     class _FakeTTS:
@@ -119,14 +119,14 @@ def test_engine_routes_juno_and_mira_and_bridge_endpoint():
         chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("offline")),
         http_get=lambda *_a: (_ for _ in ()).throw(RuntimeError("offline")),
     )
-    server = create_bridge_server(host="127.0.0.1", port=0, tts_provider=_FakeTTS(), visual_explainer=engine)
+    server = create_bridge_server(host="127.0.0.1", port=0, tts_provider=_FakeTTS(), visual_explainer=engine, cache_dir=tmp_path)
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     try:
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/visual_explain",
-            data=json.dumps({"topic": "What is a black hole?"}).encode("utf-8"),
+            data=json.dumps({"topic": "What is a black hole?", "eager_tts": True}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )

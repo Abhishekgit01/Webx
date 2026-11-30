@@ -14,7 +14,7 @@ from webx.visual_explainer import VisualExplainerEngine
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_tts_and_visual_explain_caches_and_nocache():
+def test_tts_and_visual_explain_caches_and_nocache(tmp_path):
     tts_calls: list[tuple[str, str]] = []
     explain_calls: list[str] = []
 
@@ -39,7 +39,7 @@ def test_tts_and_visual_explain_caches_and_nocache():
             return self.inner.explain(topic=topic, context=context, follow_up=follow_up, eager_tts=eager_tts)
 
     tts_raw = _CountingTTS()
-    server = create_bridge_server(host="127.0.0.1", port=0, tts_provider=tts_raw)
+    server = create_bridge_server(host="127.0.0.1", port=0, tts_provider=tts_raw, cache_dir=tmp_path / "c1")
     # Replace visual engine with counting wrapper sharing the cached tts proxy
     # Test /tts cache directly via HTTP
     port = server.server_address[1]
@@ -68,6 +68,7 @@ def test_tts_and_visual_explain_caches_and_nocache():
         port=0,
         tts_provider=tts_raw,
         visual_explainer=_CountingVisual(tts_raw),
+        cache_dir=tmp_path / "c2",
     )
     port2 = server2.server_address[1]
     t2 = threading.Thread(target=server2.serve_forever, daemon=True)
@@ -104,7 +105,7 @@ def test_gauntlet_html_zero_external_assets():
     )
 
 
-def test_non_blocking_eager_tts_false_vs_warmed_cache():
+def test_non_blocking_eager_tts_false_vs_warmed_cache(tmp_path):
     from webx.tab_briefing import TabBriefingEngine
 
     tts_calls: list[str] = []
@@ -120,7 +121,7 @@ def test_non_blocking_eager_tts_false_vs_warmed_cache():
     raw_tts = _SlowTTS()
     from webx.bridge_server import _CachedTTSProxy
 
-    proxy = _CachedTTSProxy(raw_tts, max_entries=64)
+    proxy = _CachedTTSProxy(raw_tts, max_entries=64, cache_dir=tmp_path)
     ve = VisualExplainerEngine(
         tts_provider=proxy,
         chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("offline")),
@@ -162,3 +163,84 @@ def test_non_blocking_eager_tts_false_vs_warmed_cache():
     assert len(tts_calls) == count_after_warm, "Expected 0 new synthesize calls on warmed cache"
     assert all(t["audio_b64"] is not None for t in res_ve_cached["turns"])
     assert all(t["audio_b64"] is not None for t in res_tb_cached["turns"])
+
+
+def test_disk_cache_persistence_and_cache_before_network(tmp_path):
+    """Disk cache must survive a bridge restart and return before calling visual.explain."""
+    calls: list[str] = []
+
+    class _FakeTTS:
+        def health(self):
+            return {"ok": True}
+
+        def synthesize(self, text: str, voice: str = "Juno") -> bytes:
+            return f"RIFF-{voice}-{len(text)}".encode("utf-8")
+
+    class _Explainer:
+        def __init__(self, should_fail: bool = False):
+            self.should_fail = should_fail
+            self.inner = VisualExplainerEngine(
+                tts_provider=_FakeTTS(),
+                chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("offline")),
+                http_get=lambda *_a: (_ for _ in ()).throw(RuntimeError("offline")),
+            )
+
+        def explain(self, *, topic: str, context: str = "", follow_up: str = "", eager_tts: bool = False):
+            calls.append(topic)
+            if self.should_fail:
+                raise AssertionError("visual.explain should NOT be called on disk cache hit!")
+            return self.inner.explain(topic=topic, context=context, follow_up=follow_up, eager_tts=eager_tts)
+
+    # Boot 1: populate disk cache with eager_tts=True
+    s1 = create_bridge_server(
+        host="127.0.0.1",
+        port=0,
+        tts_provider=_FakeTTS(),
+        visual_explainer=_Explainer(should_fail=False),
+        cache_dir=tmp_path,
+    )
+    p1 = s1.server_address[1]
+    threading.Thread(target=s1.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{p1}/visual_explain",
+            data=json.dumps({"topic": "What is a black hole?", "eager_tts": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            d1 = json.loads(resp.read().decode("utf-8"))
+        assert d1["ok"] is True
+        assert all(t["audio_b64"] for t in d1["turns"])
+        assert len(calls) == 1
+    finally:
+        s1.shutdown()
+        s1.server_close()
+
+    # Boot 2 (fresh server, empty memory cache): must hit disk BEFORE calling visual.explain
+    s2 = create_bridge_server(
+        host="127.0.0.1",
+        port=0,
+        tts_provider=_FakeTTS(),
+        visual_explainer=_Explainer(should_fail=True),
+        cache_dir=tmp_path,
+    )
+    p2 = s2.server_address[1]
+    threading.Thread(target=s2.serve_forever, daemon=True).start()
+    try:
+        for eager_flag in (False, True):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{p2}/visual_explain",
+                data=json.dumps({"topic": "black hole", "eager_tts": eager_flag}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                d2 = json.loads(resp.read().decode("utf-8"))
+            assert d2["ok"] is True
+            assert d2.get("cached") is True
+            assert all(t["audio_b64"] for t in d2["turns"])
+        assert len(calls) == 1
+    finally:
+        s2.shutdown()
+        s2.server_close()

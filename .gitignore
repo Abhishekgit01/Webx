@@ -10,6 +10,7 @@ __pycache__/
 
 # Generated at runtime
 artifacts/
+.webx_cache/
 assets/voice/*.mp3
 assets/voice/*.wav
 assets/voice/*.m4a
