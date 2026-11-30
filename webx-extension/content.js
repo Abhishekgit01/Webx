@@ -2928,6 +2928,46 @@
           dpr: window.devicePixelRatio || 1,
         };
       }
+      case "youtube:clickFirstResult": {
+        const candidates = Array.from(
+          document.querySelectorAll("ytd-video-renderer a#video-title, ytd-rich-item-renderer a#video-title-link")
+        );
+        const picked = candidates.find((el) => {
+          const href = el.getAttribute("href") || "";
+          if (!href || href.includes("/shorts/")) return false;
+          if (el.closest("ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer")) return false;
+          return isVisible(el);
+        }) || candidates.find((el) => Boolean(el.getAttribute("href")));
+        if (!picked) {
+          return { ok: false, error: "No YouTube video result found on page yet." };
+        }
+        const videoTitle = clampText(picked.getAttribute("title") || picked.textContent || "YouTube Video", 140);
+        const href = picked.getAttribute("href") || "";
+        const targetUrl = href.startsWith("http") ? href : new URL(href, location.origin).href;
+        picked.scrollIntoView({ block: "center", behavior: "instant" });
+        picked.click();
+        return { ok: true, video_title: videoTitle, url: targetUrl };
+      }
+      case "video:playback": {
+        const video = document.querySelector("video");
+        if (!video) return { ok: false, error: "No <video> element found on this page." };
+        const cmd = String((payload && payload.command) || "play").toLowerCase();
+        if (cmd === "pause") {
+          video.pause();
+        } else {
+          await video.play().catch(() => { });
+        }
+        return { ok: true, paused: video.paused, currentTime: video.currentTime };
+      }
+      case "page:scroll": {
+        const dir = String((payload && payload.direction) || "down").toLowerCase();
+        window.scrollBy({ top: dir === "up" ? -520 : 520, behavior: "smooth" });
+        return { ok: true, direction: dir };
+      }
+      case "page:extractText": {
+        const text = clampText((document.body && document.body.innerText) || "", 8000);
+        return { ok: true, title: clampText(document.title || "", 140), url: location.href, text };
+      }
       case "skill:guideStep": {
         const step = (payload && payload.step) || {};
         const stepIndex = Number((payload && payload.stepIndex) || 0);

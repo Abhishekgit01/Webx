@@ -1856,6 +1856,8 @@ async function handleMessage(message, sender) {
       return getSmartPageBrief(payload || {});
     case "context:detect":
       return detectAndBroadcastPageContext(payload && payload.tabId);
+    case "voice:execute":
+      return executeVoiceCommand(payload || {});
     case "context:runPrimary": {
       // Triggered by on-page badge CTA clicks — route to the matching feature
       const intent = payload && payload.intent;
@@ -1863,12 +1865,12 @@ async function handleMessage(message, sender) {
       if (!activeTab) return { ok: false, error: "No active tab" };
       const tId = activeTab.id;
       const intents = {
-        disarm_traps: () => sendToTab(tId, "gauntlet:disarm", {}, 8000),
-        guide_form:   () => sendToTab(tId, "explain:toggle", { mode: "guide_form" }, 8000),
-        video_jump:   () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "video_jump" }).catch(() => {}),
+        disarm_traps: () => sendToTab(tId, "trap:disarm", {}, 8000),
+        guide_form: () => sendToTab(tId, "explain:toggle", { mode: "guide_form" }, 8000),
+        video_jump: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "video_jump" }).catch(() => { }),
         video_chapters: () => runVideoChapters({ tabId: tId }),
-        unit_price:   () => sendToTab(tId, "unit_price:scan", {}, 8000),
-        compare_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "compare_tabs" }).catch(() => {}),
+        unit_price: () => sendToTab(tId, "unit_price:scan", {}, 8000),
+        compare_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "compare_tabs" }).catch(() => { }),
         visual_explain: () => sendToTab(tId, "explain:toggle", { mode: "visual_explain" }, 8000),
         comfort_lens: () => sendToTab(tId, "comfort:toggle", {}, 8000),
         organize_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "organize_tabs" }).catch(() => { }),
@@ -6412,6 +6414,256 @@ async function importCommunityTrapRules(payload = {}) {
   const tab = await resolveActiveHttpTab().catch(() => null);
   if (tab && tab.id) sendToTab(tab.id, "community:reload", null, 2000).catch(() => { });
   return { ok: true, count: merged.length, packCount: packs.length, packs };
+}
+
+async function waitForTabComplete(tabId, timeoutMs = 10000) {
+  const existing = await getTab(tabId).catch(() => null);
+  if (existing && existing.status === "complete") return existing;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (tab) => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      clearTimeout(timer);
+      resolve(tab || null);
+    };
+    const onUpdated = (id, changeInfo, tab) => {
+      if (id === tabId && changeInfo && changeInfo.status === "complete") {
+        finish(tab);
+      }
+    };
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    const timer = setTimeout(() => finish(null), timeoutMs);
+  });
+}
+
+async function executeVoiceCommand(payload = {}) {
+  const utterance = String(payload.utterance || "").trim();
+  if (!utterance) {
+    return { ok: false, error: "Empty voice command." };
+  }
+
+  const activeTab = await resolveActiveHttpTab().catch(() => null);
+  const allTabs = await chrome.tabs.query({ currentWindow: true }).catch(() => []);
+  const openTabCount = allTabs.filter((t) => isHttpUrl(t.url)).length;
+  const activeUrl = (activeTab && activeTab.url) || "";
+  const activeTitle = (activeTab && activeTab.title) || "";
+
+  let routed = null;
+  await withKeepAlive(async () => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/voice_route", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            utterance,
+            active_url: activeUrl,
+            active_title: activeTitle,
+            open_tab_count: openTabCount || 1,
+          }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok) routed = data;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_e) { }
+  });
+
+  if (!routed) {
+    routed = {
+      ok: true,
+      action: "chat_reply",
+      params: {},
+      spoken_reply: `Heard: ${utterance}. Local bridge is offline — start bridge_server.py to route voice actions.`,
+      route_source: "offline_fallback",
+    };
+  }
+
+  const action = routed.action || "chat_reply";
+  const params = routed.params || {};
+  let spokenReply = routed.spoken_reply || "Done.";
+  let actionPill = "✓ Done";
+  let extra = {};
+
+  try {
+    if (action === "youtube_play") {
+      const query = String(params.query || utterance).trim();
+      const latest = Boolean(params.latest);
+      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}${latest ? "&sp=CAI%253D" : ""}`;
+      const newTab = await chrome.tabs.create({ url: searchUrl, active: true });
+      await waitForTabComplete(newTab.id, 11000);
+      await ensureContentScript(newTab.id).catch(() => { });
+      let clickRes = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 550 : 650));
+        clickRes = await sendToTab(newTab.id, "youtube:clickFirstResult", {}, 3000).catch(() => null);
+        if (clickRes && clickRes.ok) break;
+      }
+      const videoTitle = (clickRes && clickRes.video_title) || query;
+      actionPill = `✓ Opened YouTube · Playing ${videoTitle.slice(0, 36)}`;
+      extra = { tabId: newTab.id, video_title: videoTitle, url: (clickRes && clickRes.url) || searchUrl };
+      if (clickRes && clickRes.ok && clickRes.video_title) {
+        spokenReply = `Playing ${clickRes.video_title}.`;
+      }
+    } else if (action === "open_site") {
+      const url = String(params.url || "https://www.google.com");
+      const created = await chrome.tabs.create({ url, active: true });
+      const host = (() => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_e) { return url; } })();
+      actionPill = params.search_query ? `✓ Searched Google · ${params.search_query.slice(0, 28)}` : `✓ Opened ${host}`;
+      extra = { tabId: created.id, url };
+    } else if (action === "explain_page") {
+      if (!activeTab || !activeTab.id) {
+        spokenReply = "Open a webpage or video first so I can explain it.";
+        actionPill = "! No active page";
+      } else {
+        await ensureContentScript(activeTab.id).catch(() => { });
+        const isYt = /(?:youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i.test(activeUrl);
+        let pageText = "";
+        if (isYt) {
+          const chRes = await runVideoChapters({ tabId: activeTab.id }).catch(() => null);
+          pageText = (chRes && chRes.summary_text) || "";
+          if (!pageText && chRes && Array.isArray(chRes.captions)) {
+            pageText = chRes.captions.map((c) => c.text || "").join(" ");
+          }
+        }
+        if (!pageText) {
+          const ext = await sendToTab(activeTab.id, "page:extractText", {}, 4000).catch(() => null);
+          pageText = (ext && ext.text) || activeTitle || activeUrl;
+        }
+        let briefRes = null;
+        await withKeepAlive(async () => {
+          try {
+            const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                page_text: pageText,
+                title: activeTitle,
+                url: activeUrl,
+                duration_mins: params.duration_mins || null,
+              }),
+            });
+            if (resp.ok) briefRes = await resp.json().catch(() => null);
+          } catch (_e) { }
+        });
+        if (briefRes && briefRes.ok && briefRes.spoken_text) {
+          spokenReply = briefRes.spoken_text;
+          extra = { turns: briefRes.turns || [] };
+        }
+        actionPill = params.duration_mins ? `✓ ${params.duration_mins}-min Briefing` : "✓ Explained page";
+      }
+    } else if (action === "video_control") {
+      const cmd = String(params.command || "chapters");
+      if (!activeTab || !activeTab.id) {
+        spokenReply = "No active tab with a video.";
+        actionPill = "! No active video";
+      } else if (cmd === "play" || cmd === "pause") {
+        await ensureContentScript(activeTab.id).catch(() => { });
+        await sendToTab(activeTab.id, "video:playback", { command: cmd }, 3000).catch(() => { });
+        actionPill = cmd === "pause" ? "✓ Paused video" : "✓ Resumed video";
+      } else if (cmd === "chapters") {
+        const ch = await runVideoChapters({ tabId: activeTab.id });
+        actionPill = `✓ Loaded ${(ch && ch.chapters ? ch.chapters.length : 0)} chapters`;
+        extra = { chapters: (ch && ch.chapters) || [] };
+      } else if (cmd === "jump") {
+        const q = String(params.query || "key concept");
+        const j = await runVideoTimeMachine({ query: q, tabId: activeTab.id });
+        if (j && j.ok) {
+          spokenReply = `Jumped to ${j.formatted_time || "moment"}: ${(j.matched_quote || "").slice(0, 90)}`;
+          actionPill = `✓ Jumped to ${j.formatted_time || "moment"}`;
+          extra = { jump: j };
+        } else {
+          spokenReply = (j && j.error) || "Could not find that moment in the video.";
+          actionPill = "! Moment not found";
+        }
+      }
+    } else if (action === "organize_tabs") {
+      const res = await organizeCurrentWindowTabs({ hibernate: Boolean(params.hibernate) });
+      const count = (res && res.totalScanned) || openTabCount;
+      const groups = (res && res.groups ? res.groups.length : 0);
+      actionPill = `✓ Organized ${count} tabs${groups ? ` into ${groups} groups` : ""}`;
+      extra = { organize: res };
+    } else if (action === "visual_explain") {
+      const topic = String(params.topic || activeTitle || "Current topic");
+      const res = await runVisualExplainer({ topic });
+      actionPill = `✓ Visual Explainer · ${topic.slice(0, 28)}`;
+      extra = { spec: (res && res.spec) || null };
+    } else if (action === "page_action") {
+      const cmd = String(params.command || "");
+      if (!activeTab || !activeTab.id) {
+        spokenReply = "No active webpage to act on.";
+        actionPill = "! No active tab";
+      } else {
+        await ensureContentScript(activeTab.id).catch(() => { });
+        if (cmd === "disarm_traps") {
+          const r = await sendToTab(activeTab.id, "trap:disarm", {}, 5000).catch(() => null);
+          const n = (r && r.disarmedCheckboxes ? r.disarmedCheckboxes.length : 0);
+          actionPill = `✓ Disarmed ${n} trap${n === 1 ? "" : "s"}`;
+        } else if (cmd === "fill_form") {
+          // Enforce Policy Gate: autofill requires local vault/dropzone & never auto-submits
+          const r = await autofillFromDropzoneFields({ tabId: activeTab.id }).catch(() => null);
+          actionPill = (r && r.ok) ? `✓ Filled ${r.filledCount || 0} fields (not submitted)` : "! No saved form fields";
+          if (!r || !r.ok) spokenReply = (r && r.error) || "Drop a file or save vault details first to fill this form.";
+        } else if (cmd === "comfort_lens") {
+          await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleComfort", payload: {} });
+          actionPill = "✓ Toggled Comfort Lens";
+        } else if (cmd === "unit_price") {
+          await sendToActiveTabSafe(activeTab.id, { type: "sp:unitPriceScan", payload: {} });
+          actionPill = "✓ True-Cost X-Ray";
+        } else if (cmd === "circle_search") {
+          await startCircleSearch({ pageUrl: activeUrl });
+          actionPill = "✓ Circle-to-Search active";
+        } else if (cmd === "scroll_down" || cmd === "scroll_up") {
+          await sendToTab(activeTab.id, "page:scroll", { direction: cmd === "scroll_up" ? "up" : "down" }, 2500);
+          actionPill = cmd === "scroll_up" ? "✓ Scrolled up" : "✓ Scrolled down";
+        } else if (cmd === "go_back") {
+          await chrome.tabs.goBack(activeTab.id).catch(() => { });
+          actionPill = "✓ Went back";
+        } else if (cmd === "show_numbers") {
+          await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleNumbers", payload: {} });
+          actionPill = "✓ Click numbers active";
+        } else if (cmd === "click_number") {
+          await sendToActiveTabSafe(activeTab.id, { type: "sp:clickNumber", payload: { number: params.number } });
+          actionPill = `✓ Clicked #${params.number}`;
+        }
+      }
+    } else {
+      actionPill = "💬 Jarvis";
+    }
+  } catch (err) {
+    spokenReply = String((err && err.message) || err || "Action failed.");
+    actionPill = "! Error";
+  }
+
+  const logged = await logCustomReceiptAction({
+    action: `voice_${action}`,
+    targetRole: "voice_copilot",
+    targetName: utterance.slice(0, 80),
+    details: {
+      action,
+      params,
+      local: true,
+    },
+  }).catch(() => ({ receipt: null }));
+
+  return {
+    ok: true,
+    action,
+    params,
+    action_pill: actionPill,
+    spoken_reply: spokenReply,
+    route_source: routed.route_source || "voice_router",
+    receipt: logged.receipt,
+    ...extra,
+  };
 }
 
 log("info", "Service worker ready");

@@ -5050,6 +5050,402 @@ async function init() {
     });
   }
 
+  // ── Jarvis Continuous Live Voice Co-Pilot ───────────────────────────────────
+  const jarvis = {
+    active: false,
+    state: "idle",
+    recognition: null,
+    mediaRecorder: null,
+    stream: null,
+    vadRaf: null,
+    abortSpeak: null,
+  };
+
+  function setJarvisState(state, caption) {
+    jarvis.state = state;
+    const orb = $("jarvis-orb-btn");
+    const badge = $("jarvis-state-badge");
+    const cap = $("jarvis-live-caption");
+    const stopBtn = $("jarvis-stop-btn");
+    const labels = { idle: "Idle", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…" };
+    if (orb) {
+      orb.dataset.state = state;
+      orb.setAttribute("aria-pressed", String(jarvis.active));
+    }
+    if (badge) badge.textContent = labels[state] || "Idle";
+    if (cap && caption !== undefined) cap.textContent = caption;
+    if (stopBtn) stopBtn.hidden = !jarvis.active;
+  }
+
+  function stopJarvisAudio() {
+    if (jarvis.abortSpeak) {
+      const fn = jarvis.abortSpeak;
+      jarvis.abortSpeak = null;
+      fn();
+    }
+    try {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    } catch (_e) { }
+    if (ui.audio) {
+      try { ui.audio.pause(); } catch (_e) { }
+      ui.audio = null;
+    }
+    if (ui.audioUrl) {
+      try { URL.revokeObjectURL(ui.audioUrl); } catch (_e) { }
+      ui.audioUrl = "";
+    }
+  }
+
+  function stopJarvisListening() {
+    if (jarvis.vadRaf) {
+      cancelAnimationFrame(jarvis.vadRaf);
+      jarvis.vadRaf = null;
+    }
+    if (jarvis.recognition) {
+      try { jarvis.recognition.onend = null; jarvis.recognition.stop(); } catch (_e) { }
+      jarvis.recognition = null;
+    }
+    if (jarvis.mediaRecorder && jarvis.mediaRecorder.state !== "inactive") {
+      try { jarvis.mediaRecorder.stop(); } catch (_e) { }
+    }
+    jarvis.mediaRecorder = null;
+    if (jarvis.stream) {
+      try { jarvis.stream.getTracks().forEach((t) => t.stop()); } catch (_e) { }
+      jarvis.stream = null;
+    }
+  }
+
+  function stopJarvisLoop() {
+    jarvis.active = false;
+    stopJarvisListening();
+    stopJarvisAudio();
+    setJarvisState("idle", "Tap once and speak — hands-free continuous co-pilot.");
+  }
+
+  function appendJarvisTurn(utterance, actionPill, reply) {
+    const feed = $("jarvis-feed");
+    const hints = $("jarvis-hints");
+    if (hints) hints.hidden = true;
+    if (!feed) return;
+    feed.hidden = false;
+
+    const turn = document.createElement("div");
+    turn.className = "jarvis-turn";
+
+    const uLine = document.createElement("p");
+    uLine.className = "jarvis-user-line";
+    uLine.textContent = `You: “${utterance}”`;
+
+    const pill = document.createElement("span");
+    pill.className = "jarvis-action-pill";
+    pill.textContent = actionPill || "✓ Done";
+
+    const rLine = document.createElement("p");
+    rLine.className = "jarvis-reply-line";
+    rLine.textContent = reply || "";
+
+    turn.appendChild(uLine);
+    turn.appendChild(pill);
+    turn.appendChild(rLine);
+    feed.appendChild(turn);
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  async function speakAndWait(text) {
+    if (!text) return;
+    if (ui.settings && ui.settings.speak === false) return;
+    stopJarvisAudio();
+
+    // Try ElevenLabs / Hybrid local Woof via ProviderRouter or bridge /tts
+    let audioBlob = null;
+    const settings = ui.settings || {};
+    const key = String(settings.elevenLabsApiKey || "").trim();
+    if (key) {
+      try {
+        const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+        const resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+          method: "POST",
+          headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
+          body: JSON.stringify({
+            text,
+            model_id: settings.elevenLabsModel || "eleven_flash_v2_5",
+            voice_settings: { stability: 0.48, similarity_boost: 0.78, style: 0.15, use_speaker_boost: true },
+          }),
+        });
+        if (resp.ok) audioBlob = await resp.blob();
+      } catch (_e) { }
+    }
+    if (!audioBlob) {
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/tts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, voice: "Juno" }),
+        });
+        if (resp.ok) audioBlob = await resp.blob();
+      } catch (_e) { }
+    }
+
+    if (audioBlob && audioBlob.size > 0) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          jarvis.abortSpeak = null;
+          resolve();
+        };
+        jarvis.abortSpeak = done;
+        ui.audioUrl = URL.createObjectURL(audioBlob);
+        const audio = new Audio(ui.audioUrl);
+        ui.audio = audio;
+        audio.addEventListener("ended", () => {
+          if (ui.audioUrl) URL.revokeObjectURL(ui.audioUrl);
+          ui.audioUrl = "";
+          ui.audio = null;
+          done();
+        }, { once: true });
+        audio.addEventListener("error", () => done(), { once: true });
+        audio.play().catch(() => done());
+      });
+      return;
+    }
+
+    // Fallback to browser speechSynthesis
+    if ("speechSynthesis" in window) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          jarvis.abortSpeak = null;
+          resolve();
+        };
+        jarvis.abortSpeak = done;
+        try {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(text);
+          u.rate = 1.04;
+          u.onend = done;
+          u.onerror = done;
+          window.speechSynthesis.speak(u);
+          setTimeout(done, Math.min(18000, Math.max(3000, text.length * 80)));
+        } catch (_e) {
+          done();
+        }
+      });
+    }
+  }
+
+  async function handleJarvisUtterance(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text) {
+      if (jarvis.active) startJarvisListening();
+      return;
+    }
+    if (/^(?:stop\s+listening|stop\s+jarvis|goodbye|bye\s+webx)$/i.test(text)) {
+      appendJarvisTurn(text, "✓ Stopped", "Standing by.");
+      jarvis.active = false;
+      setJarvisState("speaking", "Standing by.");
+      await speakAndWait("Standing by.");
+      stopJarvisLoop();
+      return;
+    }
+
+    setJarvisState("thinking", `“${text}”`);
+    const res = await send("voice:execute", { utterance: text }).catch((err) => ({
+      ok: false,
+      action_pill: "! Error",
+      spoken_reply: String((err && err.message) || "Could not run command."),
+    }));
+
+    if (res && res.receipt) updateReceiptTicket(res.receipt);
+    if (res && Array.isArray(res.chapters) && res.chapters.length) {
+      const vc = $("video-copilot-card");
+      if (vc) vc.hidden = false;
+      renderVideoChapterPills(res.chapters);
+    }
+
+    const reply = (res && res.spoken_reply) || "Done.";
+    const pill = (res && res.action_pill) || "✓ Done";
+    appendJarvisTurn(text, pill, reply);
+
+    setJarvisState("speaking", reply);
+    await speakAndWait(reply);
+
+    if (jarvis.active) {
+      startJarvisListening();
+    } else {
+      setJarvisState("idle", "Tap once and speak — hands-free continuous co-pilot.");
+    }
+  }
+
+  async function startOfflineVadRecording() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      jarvis.stream = stream;
+      const chunks = [];
+      const rec = new MediaRecorder(stream);
+      jarvis.mediaRecorder = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stopJarvisListening();
+        if (!jarvis.active || !chunks.length) return;
+        setJarvisState("thinking", "Transcribing locally…");
+        try {
+          const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+          const resp = await fetch("http://127.0.0.1:8766/stt", { method: "POST", body: blob });
+          const data = await resp.json().catch(() => null);
+          const text = (data && data.ok && data.text) ? String(data.text).trim() : "";
+          await handleJarvisUtterance(text);
+        } catch (_e) {
+          if (jarvis.active) startJarvisListening();
+        }
+      };
+
+      rec.start(250);
+      setJarvisState("listening", "Listening (local Whisper)…");
+
+      // Simple RMS silence-detection VAD
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+      const buf = new Uint8Array(analyser.fftSize);
+      let heardSpeech = false;
+      let silenceStart = 0;
+      const startedAt = Date.now();
+
+      const tick = () => {
+        if (!jarvis.active || !jarvis.mediaRecorder || jarvis.mediaRecorder.state !== "recording") {
+          ctx.close().catch(() => { });
+          return;
+        }
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i += 1) {
+          const v = (buf[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        const now = Date.now();
+        if (rms > 0.03) {
+          heardSpeech = true;
+          silenceStart = 0;
+        } else if (heardSpeech) {
+          if (!silenceStart) silenceStart = now;
+          if (now - silenceStart > 1100) {
+            ctx.close().catch(() => { });
+            if (jarvis.mediaRecorder && jarvis.mediaRecorder.state === "recording") {
+              jarvis.mediaRecorder.stop();
+            }
+            return;
+          }
+        } else if (now - startedAt > 9000) {
+          ctx.close().catch(() => { });
+          if (jarvis.mediaRecorder && jarvis.mediaRecorder.state === "recording") {
+            jarvis.mediaRecorder.stop();
+          }
+          return;
+        }
+        jarvis.vadRaf = requestAnimationFrame(tick);
+      };
+      jarvis.vadRaf = requestAnimationFrame(tick);
+    } catch (_err) {
+      jarvis.active = false;
+      setJarvisState("idle", "Microphone unavailable — tap a hint or type below.");
+      showToast("Microphone access denied or unavailable.", true);
+    }
+  }
+
+  function startJarvisListening() {
+    if (!jarvis.active) return;
+    stopJarvisListening();
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      startOfflineVadRecording();
+      return;
+    }
+    try {
+      const rec = new Recognition();
+      jarvis.recognition = rec;
+      rec.lang = "en-US";
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      let finalText = "";
+      let fellBack = false;
+
+      rec.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const r = event.results[i];
+          if (r.isFinal) finalText += `${r[0].transcript} `;
+          else interim += r[0].transcript;
+        }
+        const preview = `${finalText}${interim}`.trim();
+        if (preview) setJarvisState("listening", `“${preview}”`);
+      };
+
+      rec.onerror = (ev) => {
+        const reason = (ev && ev.error) || "";
+        if (reason === "network" || reason === "service-not-allowed") {
+          fellBack = true;
+          stopJarvisListening();
+          startOfflineVadRecording();
+        }
+      };
+
+      rec.onend = () => {
+        jarvis.recognition = null;
+        if (fellBack || !jarvis.active) return;
+        const text = finalText.trim();
+        if (text) {
+          handleJarvisUtterance(text);
+        } else {
+          setTimeout(() => {
+            if (jarvis.active && jarvis.state === "listening") startJarvisListening();
+          }, 200);
+        }
+      };
+
+      setJarvisState("listening", "Listening… speak naturally");
+      rec.start();
+    } catch (_e) {
+      startOfflineVadRecording();
+    }
+  }
+
+  if ($("jarvis-orb-btn")) {
+    $("jarvis-orb-btn").addEventListener("click", () => {
+      if (jarvis.state === "speaking") {
+        // Barge-in: immediately stop speaking and resume listening
+        stopJarvisAudio();
+        jarvis.active = true;
+        startJarvisListening();
+        return;
+      }
+      if (jarvis.active) {
+        stopJarvisLoop();
+      } else {
+        jarvis.active = true;
+        startJarvisListening();
+      }
+    });
+  }
+  if ($("jarvis-stop-btn")) {
+    $("jarvis-stop-btn").addEventListener("click", () => stopJarvisLoop());
+  }
+  document.querySelectorAll("[data-voice-hint]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const hint = btn.getAttribute("data-voice-hint") || "";
+      if (hint) handleJarvisUtterance(hint);
+    });
+  });
+
   send("bridge:health").then((h) => {
     const attrEl = $("woof-attribution");
     if (attrEl && h && h.bridgeOffline) {

@@ -39,6 +39,7 @@ from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
+from webx.voice_router import generate_spoken_page_brief, route_voice_utterance
 import httpx
 
 
@@ -743,6 +744,38 @@ def create_bridge_server(
                 finally:
                     if tmp_path and tmp_path.exists():
                         tmp_path.unlink(missing_ok=True)
+                return
+
+            if path == "/voice_route":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                utterance = str(data.get("utterance") or "").strip()
+                active_url = str(data.get("active_url") or "")
+                active_title = str(data.get("active_title") or "")
+                open_tab_count = int(data.get("open_tab_count") or 1)
+                res = route_voice_utterance(
+                    utterance=utterance,
+                    active_url=active_url,
+                    active_title=active_title,
+                    open_tab_count=open_tab_count,
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/voice_explain_page":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = generate_spoken_page_brief(
+                    page_text=str(data.get("page_text") or ""),
+                    title=str(data.get("title") or ""),
+                    url=str(data.get("url") or ""),
+                    duration_mins=data.get("duration_mins"),
+                )
+                self._send_json(200, res)
                 return
 
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
