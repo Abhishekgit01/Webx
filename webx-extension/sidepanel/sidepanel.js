@@ -1760,6 +1760,27 @@ async function submitCommand(text, options = {}) {
     if (input) input.value = "";
     return runCopyCleanLinkUi();
   }
+  if (/^(?:clean\s+page|disarm(?:\s+traps)?|remove\s+traps)$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return handleBriefPillAction("disarm_traps");
+  }
+  if (/^(?:unit\s+price|true\s+cost|x-?ray)$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return send("sp:unitPriceScan");
+  }
+  if (/^(?:circle\s+search|circle\s+to\s+search)$/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return handleBriefPillAction("circle_search");
+  }
+  if (/^(?:explain\s+this(?:\s+page)?|summarize\s+this)$/i.test(command) && typeof window.__webxOpenVisualExplainer === "function") {
+    const input = $("command-input");
+    if (input) input.value = "";
+    const title = ($("proactive-subtitle") && $("proactive-subtitle").textContent) || document.title || "Current page";
+    return window.__webxOpenVisualExplainer(title);
+  }
   if (/^(?:comfort\s+lens|fix\s+this\s+website)$/i.test(command)) {
     const input = $("command-input");
     if (input) input.value = "";
@@ -1804,7 +1825,7 @@ async function submitCommand(text, options = {}) {
   }
 
   if (
-    /(?:jump\s+to\s+where\s+they\s+explain|find\s+timestamp|jump\s+in\s+video)/i.test(command) &&
+    /(?:jump\s+to\s+where\s+they\s+explain|jump\s+to\b|find\s+timestamp|jump\s+in\s+video)/i.test(command) &&
     typeof window.__webxJumpVideo === "function"
   ) {
     const input = $("command-input");
@@ -4768,19 +4789,146 @@ function bindEvents() {
     $("site-pause-toggle-btn").addEventListener("click", () => toggleCurrentSitePause());
   }
 
+  let activeProactiveCtx = null;
+
+  async function runProactiveWithProgress(labelText, taskFn) {
+    const row = $("proactive-progress-row");
+    const label = $("proactive-progress-label");
+    const fill = $("proactive-progress-fill");
+    const card = $("proactive-context-card");
+    if (card) card.classList.add("is-scanning");
+    if (row) row.hidden = false;
+    if (label) label.textContent = labelText || "Working…";
+    if (fill) fill.style.width = "24%";
+    const t1 = setTimeout(() => { if (fill) fill.style.width = "68%"; }, 120);
+    const t2 = setTimeout(() => { if (fill) fill.style.width = "90%"; }, 380);
+    try {
+      const res = await taskFn();
+      if (fill) fill.style.width = "100%";
+      return res;
+    } finally {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      if (card) card.classList.remove("is-scanning");
+      setTimeout(() => {
+        if (row) row.hidden = true;
+        if (fill) fill.style.width = "0%";
+      }, 260);
+    }
+  }
+
+  function renderProactiveContext(ctx) {
+    if (!ctx || !ctx.ok) return;
+    activeProactiveCtx = ctx;
+    const card = $("proactive-context-card");
+    const badge = $("proactive-badge");
+    const sub = $("proactive-subtitle");
+    const pri = $("proactive-primary-btn");
+    const sec = $("proactive-secondary-btn");
+    const tabsChip = $("proactive-tabs-chip");
+    if (!card || !badge || !sub || !pri || !sec) return;
+
+    card.dataset.contextKind = ctx.kind || "general";
+    if (tabsChip) {
+      if (Number(ctx.open_tab_count || 0) >= 6) {
+        tabsChip.hidden = false;
+        tabsChip.textContent = `${ctx.open_tab_count} tabs · Organize & Hibernate?`;
+        tabsChip.style.cursor = "pointer";
+        tabsChip.onclick = () => runProactiveWithProgress("Organizing tabs…", () => runTabOrganizerUi());
+      } else {
+        tabsChip.hidden = true;
+      }
+    }
+
+    const trapCount = Number(ctx.trap_count || 0);
+    if (ctx.kind === "checkout_form" || trapCount > 0) {
+      badge.textContent = trapCount > 0
+        ? `${trapCount} trap${trapCount === 1 ? "" : "s"} · Form ready`
+        : `Form ready · ${ctx.form_field_count || 0} fields`;
+      sub.textContent = trapCount > 0
+        ? `Detected ${trapCount} pre-checked trap(s) on ${ctx.domain || "this page"}.`
+        : `Form detected on ${ctx.domain || "this page"}. Ready to fill safely.`;
+      pri.textContent = "Disarm & Fill Safely";
+      sec.textContent = "Guide me";
+      pri.onclick = () => runProactiveWithProgress("Disarming traps & filling form…", async () => {
+        await handleBriefPillAction("disarm_traps");
+        return handleBriefPillAction("autofill_form");
+      });
+      sec.onclick = () => runProactiveWithProgress("Starting Cursor Explain…", () => toggleExplainModeUi(true));
+    } else if (ctx.kind === "video_lecture" || ctx.has_video) {
+      badge.textContent = "Video detected";
+      sub.textContent = `${ctx.title || "Video"} — jump to any moment, extract chapters, or mindmap.`;
+      pri.textContent = "Jump & Explain";
+      sec.textContent = "Chapters";
+      pri.onclick = () => runProactiveWithProgress("Jumping & analyzing video…", () => {
+        const q = ($("video-jump-input") && $("video-jump-input").value.trim()) || "key concept";
+        return runVideoJumpUi(q);
+      });
+      sec.onclick = () => runProactiveWithProgress("Extracting chapters…", () => runVideoChaptersUi());
+    } else if (ctx.kind === "shopping" || Number(ctx.price_count || 0) >= 2) {
+      badge.textContent = `${ctx.price_count || 2} prices found`;
+      sub.textContent = `Compare true unit prices or search across open tabs on ${ctx.domain || "this store"}.`;
+      pri.textContent = "True-Cost X-Ray";
+      sec.textContent = "Compare Tabs";
+      pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", () => send("sp:unitPriceScan"));
+      sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () => handleBriefPillAction("compare_search"));
+    } else if (ctx.kind === "article" || Number(ctx.word_count || 0) > 350) {
+      const mins = Math.max(1, Math.round(Number(ctx.word_count || 400) / 220));
+      badge.textContent = `~${mins} min read`;
+      sub.textContent = `${ctx.title || "Article"} — summarize with Juno & Mira or switch to Comfort Lens.`;
+      pri.textContent = "Explain with Juno & Mira";
+      sec.textContent = "Comfort Lens";
+      pri.onclick = () => runProactiveWithProgress("Building Juno & Mira walkthrough…", () =>
+        runVisualExplainerUi(ctx.title || "Article summary")
+      );
+      sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", () => send("sp:toggleComfort"));
+    } else {
+      badge.textContent = ctx.webmcp_mode === "native" ? "WebMCP Native" : "Page ready";
+      sub.textContent = `Ask by voice or run an instant action on ${ctx.domain || "this page"}.`;
+      pri.textContent = "Explain with Juno & Mira";
+      sec.textContent = "Comfort Lens";
+      pri.onclick = () => runProactiveWithProgress("Building Juno & Mira walkthrough…", () =>
+        runVisualExplainerUi(ctx.title || "Current page")
+      );
+      sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", () => send("sp:toggleComfort"));
+    }
+  }
+
+  async function refreshProactiveContext() {
+    const ctx = await send("context:detect").catch(() => null);
+    if (ctx && ctx.ok) renderProactiveContext(ctx);
+    return ctx;
+  }
+  window.__webxRefreshProactiveContext = refreshProactiveContext;
+
+  if (chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.__webx && msg.type === "context:updated" && msg.context) {
+        renderProactiveContext(msg.context);
+      }
+    });
+  }
+
   if ($("explain-mode-toggle")) {
     $("explain-mode-toggle").addEventListener("click", () => toggleExplainModeUi());
   }
   if ($("refresh-brief-btn")) {
-    $("refresh-brief-btn").addEventListener("click", () => refreshPageBrief());
+    $("refresh-brief-btn").addEventListener("click", () => {
+      refreshPageBrief();
+      refreshProactiveContext();
+    });
   }
   if (chrome.tabs && chrome.tabs.onActivated) {
-    chrome.tabs.onActivated.addListener(() => { refreshPageBrief(); });
+    chrome.tabs.onActivated.addListener(() => {
+      refreshPageBrief();
+      refreshProactiveContext();
+    });
   }
   if (chrome.tabs && chrome.tabs.onUpdated) {
     chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
       if (tab && tab.active && changeInfo && changeInfo.status === "complete") {
         refreshPageBrief();
+        refreshProactiveContext();
       }
     });
   }
@@ -4827,6 +4975,7 @@ function bindEvents() {
   }
 
   refreshPageBrief();
+  refreshProactiveContext();
   refreshSavedSkills();
 }
 

@@ -26,14 +26,20 @@
             <span class="state-glyph" aria-hidden="true">●</span>
             <span id="state-label">Ready</span>
           </span>
-          <button class="engine-pill" id="engine-pill" type="button" aria-label="Voice engine settings"
-            title="Voice engine">ElevenLabs</button>
           <button class="btn-icon" id="theme-toggle-btn" type="button" aria-pressed="false"
             aria-label="Toggle dark theme" title="Toggle theme">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linejoin="round" />
             </svg>
+          </button>
+          <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true"
+            aria-label="Toggle spoken voice narration" title="Voice narration">
+            Voice on
+          </button>
+          <button class="text-button" id="site-pause-toggle-btn" type="button" aria-pressed="false"
+            aria-label="Pause Webx on this site" title="Pause on this site">
+            Pause site
           </button>
           <button class="btn-icon" id="settings-button" type="button" aria-label="Open settings" title="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -44,7 +50,7 @@
                 fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
             </svg>
           </button>
-          <button class="btn-icon topbar-close" id="close-sidepanel-btn" type="button" aria-label="Close side panel"
+          <button class="btn-icon" id="close-sidepanel-btn" type="button" aria-label="Close side panel"
             title="Close side panel">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2"
@@ -67,135 +73,42 @@
 
     <main class="content">
       <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live">
+        <section class="card glass proactive-card" id="proactive-context-card" aria-labelledby="proactive-title">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+              <h2 id="proactive-title">Webx Noticed</h2>
+              <span class="tag proactive-badge" id="proactive-badge">Scanning page…</span>
+            </div>
+            <span class="tag" id="proactive-tabs-chip" hidden></span>
+          </div>
+          <p class="field-note" id="proactive-subtitle" style="margin:0 0 10px;">Detecting page context…</p>
+          <div class="action-row" style="gap:8px;flex-wrap:wrap;">
+            <button class="btn-primary" id="proactive-primary-btn" type="button"
+              style="min-height:44px;flex:1 1 150px;">Explain with Juno &amp; Mira</button>
+            <button class="btn-secondary" id="proactive-secondary-btn" type="button" style="min-height:44px;">Comfort
+              Lens</button>
+          </div>
+          <div class="canvas-progress-row" id="proactive-progress-row" hidden style="margin-top:10px;">
+            <span class="canvas-progress-label" id="proactive-progress-label">Working…</span>
+            <div class="canvas-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+              aria-valuenow="0">
+              <div class="canvas-progress-fill" id="proactive-progress-fill"></div>
+            </div>
+          </div>
+        </section>
+
         <section class="empty-state" id="empty-state" aria-labelledby="empty-title" hidden>
           <h1 id="empty-title">What should I do on this page?</h1>
           <p class="empty-copy" id="status-copy">Pick a task below or ask Webx in the bar.</p>
-          <div class="example-list" role="group" aria-label="Example tasks" hidden>
-            <button class="example-btn" type="button" data-example="Compare this search across tabs" tabindex="-1">Compare
-              this search across tabs</button>
-            <button class="example-btn" type="button" data-example="Find best value and pre-fill form"
-              tabindex="-1">Find best value &amp; pre-fill form</button>
-            <button class="example-btn" type="button" data-example="Fix page accessibility" tabindex="-1">Fix page
+          <div class="example-list" role="group" aria-label="Example tasks">
+            <button class="example-btn" type="button" data-example="Compare this search across tabs">Compare this search
+              across tabs</button>
+            <button class="example-btn" type="button" data-example="Find best value and pre-fill form">Find best value
+              &amp; pre-fill form</button>
+            <button class="example-btn" type="button" data-example="Fix page accessibility">Fix page
               accessibility</button>
           </div>
         </section>
-
-        <section class="hero-stage" id="hero-stage" aria-labelledby="hero-page-title">
-          <div class="hero-top">
-            <div class="hero-page">
-              <span class="hero-favicon" id="hero-favicon-wrap" aria-hidden="true">
-                <img id="hero-favicon" alt="" width="28" height="28" hidden />
-                <span id="hero-favicon-letter">W</span>
-              </span>
-              <div class="hero-page-copy">
-                <p class="hero-kicker">Current page</p>
-                <h1 id="hero-page-title">No active webpage</h1>
-                <p id="hero-page-domain">Open a normal webpage to begin</p>
-              </div>
-            </div>
-            <div class="hero-status-pills" role="group" aria-label="Page protection status">
-              <span class="hero-pill" id="hero-shield-pill">Trap Shield</span>
-              <span class="hero-pill" id="hero-webmcp-pill">WebMCP</span>
-            </div>
-          </div>
-
-          <div class="hero-idle" id="hero-idle">
-            <p class="hero-hint" id="hero-hint">Pick a tool below or ask Webx anything</p>
-            <button class="hero-plan-btn" id="plan-btn" type="button" title="Generate a plan for approval">Plan</button>
-          </div>
-
-          <div class="hero-progress" id="hero-progress" hidden aria-live="polite">
-            <div class="hero-progress-head">
-              <span id="hero-progress-label">Starting…</span>
-              <span id="hero-progress-pct">15%</span>
-            </div>
-            <div class="hero-progress-track" id="hero-progress-bar" role="progressbar" aria-label="Tool progress"
-              aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <span class="hero-progress-fill" id="hero-progress-fill"></span>
-            </div>
-            <div class="hero-progress-foot">
-              <span id="hero-elapsed">0.0s</span>
-              <button class="hero-cancel-btn" id="hero-cancel-btn" type="button">Cancel</button>
-            </div>
-          </div>
-
-          <div class="hero-result" id="hero-result" hidden aria-live="polite" aria-label="Tool result preview"></div>
-
-          <div class="hero-error" id="hero-error" hidden role="alert">
-            <p class="hero-error-text" id="hero-error-text"></p>
-            <div class="hero-error-actions">
-              <button class="hero-retry-btn" id="hero-retry-btn" type="button">Retry</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="quick-grid" aria-label="Quick actions">
-          <button class="quick-tile" id="visual-explain-btn" type="button" data-tool="visualExplain">
-            <span class="quick-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none"
-                  stroke="currentColor" stroke-width="1.7" />
-                <circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7" />
-              </svg>
-            </span>
-            <span>Visual Explain</span>
-          </button>
-          <button class="quick-tile" id="circle-search-quick-btn" type="button" data-tool="circleSearch">
-            <span class="quick-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"
-                  stroke-dasharray="3 2" />
-                <path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8"
-                  stroke-linecap="round" />
-              </svg>
-            </span>
-            <span>Circle Search</span>
-          </button>
-          <button class="quick-tile" id="brief-tabs-btn" type="button" data-action="briefTabs">
-            <span class="quick-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M4 5h11M4 9h16M4 13h9M4 17h13" fill="none" stroke="currentColor" stroke-width="1.7"
-                  stroke-linecap="round" />
-              </svg>
-            </span>
-            <span>Brief Tabs</span>
-          </button>
-          <button class="quick-tile" id="organize-tabs-btn" type="button" data-action="organizeTabs">
-            <span class="quick-tile-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor"
-                  stroke-width="1.7" />
-                <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor"
-                  stroke-width="1.7" />
-                <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor"
-                  stroke-width="1.7" />
-                <path d="M17 14v6M14 17h6" fill="none" stroke="currentColor" stroke-width="1.7"
-                  stroke-linecap="round" />
-              </svg>
-            </span>
-            <span>Organize Tabs</span>
-          </button>
-        </section>
-
-        <button class="all-tools-toggle" id="all-tools-toggle" type="button" aria-expanded="false"
-          aria-controls="all-tools-drawer">
-          <span>All Tools <span class="all-tools-count">(10)</span></span>
-          <span class="all-tools-chevron" aria-hidden="true">▾</span>
-        </button>
-        <div class="all-tools-drawer" id="all-tools-drawer" hidden>
-          <div class="all-tools-grid" id="everyday-tools-pills" role="group" aria-label="All tools">
-            <button class="tool-chip" id="compose-canvas-btn" type="button">Mini-App Canvas</button>
-            <button class="tool-chip" id="sp-mindmap-btn" type="button">Web Mindmap</button>
-            <button class="tool-chip" id="sp-comfort-btn" type="button">Comfort Lens</button>
-            <button class="tool-chip" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
-            <button class="tool-chip" id="explain-mode-toggle" type="button" aria-pressed="false">Cursor Explain</button>
-            <button class="tool-chip" id="sp-clean-link-btn" type="button">Copy Clean Link</button>
-            <button class="tool-chip" id="sp-hopper-btn" type="button">Clip Hopper</button>
-            <button class="tool-chip" id="dropzone-jump-btn" type="button">File Dropzone</button>
-            <button class="tool-chip" id="sp-mission-btn" type="button">Mission Mode</button>
-            <button class="tool-chip" id="sp-dev-studio-btn" type="button">Dev Studio</button>
-          </div>
-        </div>
 
         <section class="approval-sheet glass" id="approval-sheet" hidden role="alertdialog" aria-modal="true"
           aria-labelledby="approval-title">
@@ -221,17 +134,23 @@
               <span class="tag" id="page-brief-type">Web Page</span>
               <span class="tag" id="webmcp-badge">WebMCP</span>
             </div>
-            <div class="card-head-actions">
-              <button class="text-button" id="site-pause-toggle-btn" type="button" aria-pressed="false"
-                aria-label="Pause Webx on this site" title="Pause on this site">Pause site</button>
-              <button class="text-button" id="open-demo" type="button">Open target form</button>
-              <button class="text-button" id="refresh-brief-btn" type="button">Refresh Brief</button>
-            </div>
+            <button class="text-button" id="refresh-brief-btn" type="button">Refresh Brief</button>
           </div>
           <ul class="brief-lines" id="page-brief-lines"></ul>
           <div id="brief-price-history" style="margin: 8px 0;" hidden></div>
           <p class="field-note" id="brief-true-total" hidden></p>
           <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
+          <div class="brief-pills" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers"
+            style="margin-top:8px;">
+            <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
+            <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
+            <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
+            <button class="brief-pill" id="sp-hopper-btn" type="button">Clip Hopper</button>
+            <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
+            <button class="brief-pill" id="sp-mindmap-btn" type="button">Web-to-Mindmap</button>
+            <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
+            <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
+          </div>
         </section>
 
         <section class="card glass" id="video-copilot-card" aria-labelledby="video-copilot-title" hidden>
@@ -259,12 +178,13 @@
             <button class="brief-pill" id="video-chapters-btn" type="button" style="min-height:44px;">Chapters</button>
             <button class="brief-pill" id="video-mindmap-btn" type="button" style="min-height:44px;">Mindmap This
               Video</button>
-            <button class="brief-pill" id="video-voice-btn" type="button" style="min-height:44px;">Voice Summary</button>
+            <button class="brief-pill" id="video-voice-btn" type="button" style="min-height:44px;">Voice
+              Summary</button>
           </div>
           <div class="brief-pills" id="video-chapters-list" role="group" aria-label="Clickable video chapters"
             style="margin-top:8px;" hidden></div>
-          <div id="video-jump-result" style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:12px;"
-            hidden>
+          <div id="video-jump-result"
+            style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:12px;" hidden>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
               <span class="tag" id="video-jump-ts">00:00</span>
               <span class="field-note" id="video-jump-source" style="margin:0;"></span>
@@ -423,7 +343,23 @@
           <div id="canvas-mount"></div>
         </section>
 
-        <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
+        <details class="tools-drawer card" id="all-tools-drawer">
+          <summary class="tools-drawer-summary" id="all-tools-toggle">
+            <span>All Tools</span>
+            <span class="tools-drawer-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="tools-drawer-body">
+            <div class="tools-quick-grid" role="group" aria-label="All Webx tools">
+              <button class="chip" id="explain-mode-toggle" type="button" aria-pressed="false">Explain Mode</button>
+              <button class="chip" id="compose-canvas-btn" type="button" data-action="composeCanvas">Generate
+                mini-app</button>
+              <button class="chip" id="brief-tabs-btn" type="button" data-action="briefTabs">Brief open tabs</button>
+              <button class="chip" id="organize-tabs-btn" type="button" data-action="organizeTabs">Organize tabs</button>
+              <button class="chip" type="button" data-action="compare">Compare search</button>
+              <button class="chip" type="button" data-action="healA11y">Heal a11y</button>
+              <button class="chip" id="open-demo" type="button">Open target form</button>
+            </div>
+            <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
           <div class="card-head">
             <h2 id="search-compare-title">Search Compare</h2>
             <button class="text-button" id="detect-search-btn" type="button">Detect</button>
@@ -578,6 +514,8 @@
           </div>
           <ul class="log-list" id="history-list"></ul>
         </section>
+          </div>
+        </details>
       </div>
 
       <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault" hidden>
@@ -676,25 +614,26 @@
           <div class="action-row">
             <button class="btn-secondary" id="skills-explain-toggle" type="button">Cursor Explain (Alt+Shift+E)</button>
             <button class="btn-secondary" id="circle-search-btn" type="button">Circle to Search (Alt+Shift+S)</button>
-            <button class="btn-secondary" id="sp-numbers-btn" type="button">Numbered Click</button>
           </div>
         </section>
       </div>
     </main>
 
-    <footer class="command-dock glass">
+    <footer class="command-dock glass voice-first-dock">
       <form class="command-bar" id="command-form">
-        <label class="sr-only" for="command-input">Command</label>
-        <input id="command-input" name="command" type="text" placeholder="Ask Webx to do something…" autocomplete="off"
-          spellcheck="false">
-        <button class="btn-icon btn--round mic-button" id="mic-button" type="button" aria-label="Start voice command"
-          aria-pressed="false" title="Voice command (Alt+Shift+V)">
+        <button class="btn-primary btn--round mic-button mic-hero" id="mic-button" type="button"
+          aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
               stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
+        <label class="sr-only" for="command-input">Command</label>
+        <input id="command-input" name="command" type="text"
+          placeholder="Say anything — e.g. 'Explain this', 'Clean page', 'Jump to…'" autocomplete="off"
+          spellcheck="false">
+        <button class="btn-secondary" id="plan-btn" type="button" title="Generate plan for approval">Plan</button>
         <button class="btn-primary btn--round send-button" id="send-btn" type="submit" aria-label="Run command"
           title="Run command">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -703,9 +642,8 @@
           </svg>
         </button>
       </form>
-
       <div class="woof-footer-row">
-        <div class="woof-footer" id="woof-attribution">Voice by Underdog Woof · Local-first</div>
+        <div class="woof-footer" id="woof-attribution">Voice by Underdog Woof</div>
         <div class="woof-eq" id="woof-equalizer" aria-hidden="true">
           <span class="eq-bar"></span>
           <span class="eq-bar"></span>
@@ -726,11 +664,7 @@
       <div class="settings-body">
         <section>
           <h3>Voice</h3>
-          <div class="settings-inline">
-            <span class="tag" id="engine-pill-settings">Hybrid · ElevenLabs + Local Woof</span>
-            <button class="btn-secondary" id="voice-toggle-btn" type="button" aria-pressed="true"
-              aria-label="Toggle spoken voice narration" title="Voice narration">Voice on</button>
-          </div>
+          <span class="tag" id="engine-pill">ElevenLabs Studio (Auto-Fallback)</span>
           <p class="field-note" id="voice-note">Uses ElevenLabs (eleven_flash_v2_5) when configured, with automatic
             local Underdog Woof failover.</p>
           <label class="field"><span>Voice Engine</span>

@@ -64,7 +64,9 @@ def main() -> int:
                 sp.wait_for_timeout(450)
 
                 page.bring_to_front()
-                # Refresh brief so Video Co-Pilot auto-detects <video>
+                # Refresh brief & proactive context so Video Co-Pilot + Proactive Card auto-detect <video>
+                sp.evaluate("() => window.__webxRefreshProactiveContext && window.__webxRefreshProactiveContext()")
+                sp.wait_for_selector("#proactive-context-card[data-context-kind='video_lecture']", timeout=8000)
                 sp.evaluate("() => window.__webxRefreshBrief && window.__webxRefreshBrief()")
                 sp.wait_for_selector("#video-copilot-card:not([hidden])", timeout=8000)
 

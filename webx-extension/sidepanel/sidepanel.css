@@ -2462,6 +2462,100 @@ td {
   color: var(--emi);
 }
 
+/* Proactive Context Card + All Tools Drawer + Voice-First Mic Hero */
+.proactive-card {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.proactive-badge {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--emi, #09744D);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.tools-drawer {
+  padding: 0;
+  overflow: hidden;
+}
+
+.tools-drawer-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tools-drawer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tools-drawer-chevron {
+  transition: transform 180ms ease;
+}
+
+.tools-drawer[open] .tools-drawer-chevron {
+  transform: rotate(180deg);
+}
+
+.tools-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 12px 12px;
+}
+
+.tools-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tools-quick-grid .chip {
+  min-height: 44px;
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+}
+
+.mic-hero {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  position: relative;
+}
+
+.mic-hero[aria-pressed="true"] {
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.28);
+  animation: webxMicPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes webxMicPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.28); }
+  50% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0.08); }
+}
+
+.voice-first-dock .command-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.voice-first-dock #command-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .card-head-actions {
   display: flex;
   align-items: center;

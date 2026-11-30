@@ -62,8 +62,12 @@ def main() -> int:
                 sp.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
                 sp.wait_for_timeout(450)
 
-                # 1. Reject cookie banner + Scan & Disarm traps
+                # 1. Verify Proactive Context Card detects checkout_form + All Tools drawer expands + Reject cookie banner & Disarm traps
                 page.bring_to_front()
+                sp.evaluate("() => window.__webxRefreshProactiveContext && window.__webxRefreshProactiveContext()")
+                sp.wait_for_selector("#proactive-context-card[data-context-kind='checkout_form']", timeout=8000)
+                sp.click("#all-tools-toggle")
+                assert sp.evaluate("() => Boolean(document.getElementById('all-tools-drawer')?.open)"), "Expected All Tools drawer to open"
                 rej_res = sp.evaluate("() => new Promise(r => chrome.runtime.sendMessage({__webx:true, type:'privacy:reject', payload:{}}, r))")
                 sp.click("#disarm-traps-btn")
                 sp.wait_for_timeout(450)

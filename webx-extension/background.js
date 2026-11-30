@@ -1854,6 +1854,8 @@ async function handleMessage(message, sender) {
       return speakExplainText(payload || {});
     case "brief:get":
       return getSmartPageBrief(payload || {});
+    case "context:detect":
+      return detectAndBroadcastPageContext(payload && payload.tabId);
     case "circle:start":
       return startCircleSearch(payload || {});
     case "circle:captureCrop":
@@ -3537,12 +3539,46 @@ chrome.runtime.onStartup.addListener(() => {
   getSettings().catch((error) => log("warn", "Settings initialization failed", error));
 });
 
+async function detectAndBroadcastPageContext(tabId, explicitTab = null) {
+  try {
+    const tab = explicitTab || (tabId ? await getTab(tabId) : await resolveActiveHttpTab());
+    if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+      return { ok: false, error: "No active http(s) tab" };
+    }
+    const allTabs = await chrome.tabs.query({ currentWindow: true }).catch(() => []);
+    const openTabCount = allTabs.filter((t) => isHttpUrl(t.url)).length;
+    await ensureContentScript(tab.id).catch(() => { });
+    const ctx = await sendToTab(tab.id, "context:detect", null, 2500).catch(() => null);
+    const context = (ctx && ctx.ok) ? { ...ctx, tabId: tab.id, open_tab_count: openTabCount } : {
+      ok: true,
+      tabId: tab.id,
+      kind: /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(tab.url || "") ? "video_lecture" : "general",
+      title: String(tab.title || ""),
+      domain: (() => { try { return new URL(tab.url).hostname; } catch (_e) { return ""; } })(),
+      trap_count: 0,
+      form_field_count: 0,
+      has_video: /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(tab.url || ""),
+      price_count: 0,
+      word_count: 0,
+      webmcp_mode: "polyfilled",
+      open_tab_count: openTabCount,
+    };
+    chrome.runtime.sendMessage({ __webx: true, type: "context:updated", context }).catch(() => { });
+    return context;
+  } catch (_e) {
+    return { ok: false };
+  }
+}
+
 if (chrome.tabs && chrome.tabs.onActivated) {
   chrome.tabs.onActivated.addListener((activeInfo) => {
     const tabId = activeInfo && activeInfo.tabId;
     if (!tabId) return;
     getTab(tabId)
       .then((tab) => {
+        if (tab && isHttpUrl(tab.url)) {
+          detectAndBroadcastPageContext(tabId, tab).catch(() => { });
+        }
         if (tab && isGoogleFormsUrl(tab.url)) return maybeAutoFillGoogleForm(tabId, tab.url, "activated");
         return null;
       })
@@ -3553,6 +3589,9 @@ if (chrome.tabs && chrome.tabs.onActivated) {
 if (chrome.tabs && chrome.tabs.onUpdated) {
   chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (!tab || !tab.active) return;
+    if (changeInfo && changeInfo.status === "complete" && isHttpUrl(tab.url)) {
+      detectAndBroadcastPageContext(tabId, tab).catch(() => { });
+    }
     const url = (changeInfo && changeInfo.url) || tab.url;
     if (!isGoogleFormsUrl(url)) return;
     if (changeInfo && changeInfo.status && changeInfo.status !== "complete") return;

@@ -2679,6 +2679,59 @@
         return { ok: true, enabled: explainModeActive };
       case "brief:inspect":
         return inspectPageForBrief();
+      case "context:detect": {
+        const hasVideo = Boolean(
+          document.querySelector("video") ||
+          /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href)
+        );
+        const formFieldCount = document.querySelectorAll(
+          "input:not([type='hidden']):not([type='submit']):not([type='button']), select, textarea"
+        ).length;
+        let trapCount = 0;
+        try {
+          const boxes = document.querySelectorAll("input[type='checkbox']");
+          for (const cb of boxes) {
+            const lbl = (cb.closest("label")?.textContent || cb.parentElement?.textContent || cb.id || cb.name || "").toLowerCase();
+            if (cb.checked && /(warranty|protection|club|subscribe|newsletter|add-?on|insurance|auto-?renew|consent|marketing)/.test(lbl)) {
+              trapCount += 1;
+            }
+          }
+          if (!trapCount) {
+            const trapEls = document.querySelectorAll("[data-trap], .dark-pattern, .prechecked-trap");
+            trapCount = trapEls.length;
+          }
+        } catch (_e) { }
+        const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
+        const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
+        const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
+        const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
+        const urlTitle = `${location.href} ${document.title || ""}`.toLowerCase();
+        let kind = "general";
+        if (trapCount > 0 || (formFieldCount >= 3 && /(checkout|cart|billing|payment|order|apply|form|register|gauntlet)/.test(urlTitle))) {
+          kind = "checkout_form";
+        } else if (hasVideo) {
+          kind = "video_lecture";
+        } else if (priceCount >= 2) {
+          kind = "shopping";
+        } else if (wordCount > 350) {
+          kind = "article";
+        }
+        const webmcpMode = (typeof navigator !== "undefined" && navigator.modelContext) || document.querySelector("[toolname]")
+          ? "native"
+          : "polyfilled";
+        return {
+          ok: true,
+          kind,
+          title: clampText(document.title || "", 120),
+          domain: location.hostname || "",
+          trap_count: trapCount,
+          form_field_count: formFieldCount,
+          has_video: hasVideo,
+          price_count: priceCount,
+          word_count: wordCount,
+          webmcp_mode: webmcpMode,
+        };
+      }
       case "table:inspect": {
         const tables = extractPageTables();
         const selected = (payload && payload.index !== undefined) ? tables[payload.index] : tables[0];
