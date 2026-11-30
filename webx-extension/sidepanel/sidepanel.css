@@ -1763,3 +1763,15 @@ td {
   color: var(--emi, #059669);
   font-weight: 600;
 }
+
+.popout-pill-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.wx-explainer-speaker.is-synthesizing {
+  color: #059669;
+  animation: pulseRing 1.2s ease-out infinite;
+}

@@ -128,7 +128,7 @@
       const t0 = Date.now();
       try {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 25000);
+        const timer = setTimeout(() => ctrl.abort(), 35000);
         try {
           const res = await fetch(`${bridgeUrl}/tts`, {
             method: "POST",

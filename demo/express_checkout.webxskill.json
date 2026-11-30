@@ -1,0 +1,53 @@
+{
+  "pack_version": "1.0",
+  "id": "express-checkout-gauntlet",
+  "name": "Express Checkout (Gauntlet)",
+  "target_url": "http://127.0.0.1:8767/gauntlet.html",
+  "steps": [
+    {
+      "type": "type",
+      "selector": "#field-name",
+      "fieldKey": "full_name",
+      "value": "{{vault.full_name}}",
+      "fingerprint": {
+        "tag": "input",
+        "name": "fullName",
+        "placeholder": "Aarav Sharma",
+        "label": "Full Name"
+      }
+    },
+    {
+      "type": "type",
+      "selector": "#field-email",
+      "fieldKey": "email",
+      "value": "{{vault.email}}",
+      "fingerprint": {
+        "tag": "input",
+        "name": "email",
+        "placeholder": "aarav@example.com",
+        "label": "Email"
+      }
+    },
+    {
+      "type": "click",
+      "selector": "#continue-btn",
+      "fingerprint": {
+        "tag": "button",
+        "text": "Continue",
+        "role": "button",
+        "classes": [
+          "btn-continue"
+        ]
+      }
+    }
+  ],
+  "required_vault_fields": [
+    "full_name",
+    "email"
+  ],
+  "signed_at": "2026-11-30T06:39:36.513640+00:00",
+  "algorithm": "Ed25519",
+  "public_key": "iHugkkD7IqSelJFiL+X50xZP9EFh1lYlNhEaN+vU/m8=",
+  "payload_sha256": "7f63d2bd7db228fc7d5d217de380fed750599b62973d05b350c5f0dbda3d07da",
+  "signature": "D62IE2QrNp/WDSr7akNxMpB/rRhPAadrfWM4OrHiPjTIh8goFCR4a++3euCKIdSWTsRF73hiQEhyJja3J3bXBA=="
+}

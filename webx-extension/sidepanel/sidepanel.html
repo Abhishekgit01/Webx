@@ -140,10 +140,13 @@
               <h2 id="briefing-headline">Audio Briefing</h2>
               <span class="tag">Local · Juno &amp; Mira</span>
             </div>
-            <label class="briefing-autofollow-label">
-              <input type="checkbox" id="briefing-autofollow-toggle" checked />
-              <span>Auto-follow tabs</span>
-            </label>
+            <div class="action-row" style="gap:6px;">
+              <button class="btn-secondary popout-pill-btn" id="briefing-popout-btn" type="button">Pop out</button>
+              <label class="briefing-autofollow-label">
+                <input type="checkbox" id="briefing-autofollow-toggle" checked />
+                <span>Auto-follow tabs</span>
+              </label>
+            </div>
           </div>
           <p class="field-note" id="briefing-status" hidden></p>
           <div class="briefing-controls" id="briefing-controls" hidden>
@@ -170,6 +173,7 @@
             <h2 id="canvas-stage-title">Webx Canvas</h2>
             <div class="action-row" style="gap:6px;">
               <button class="text-button" id="canvas-speak-btn" type="button">Speak summary</button>
+              <button class="btn-secondary popout-pill-btn" id="canvas-popout-btn" type="button">Pop out</button>
               <button class="btn-secondary" id="canvas-expand-btn" type="button">Expand tab</button>
             </div>
           </div>
@@ -405,8 +409,13 @@
         <section class="card" id="skills-card" aria-labelledby="skills-title">
           <div class="card-head">
             <h2 id="skills-title">Skills (Teach-It-Once)</h2>
-            <button class="btn-secondary" id="skill-record-btn" type="button">Record Skill</button>
+            <div class="action-row" style="gap:6px;">
+              <button class="btn-secondary popout-pill-btn" id="skill-import-btn" type="button">Import skill</button>
+              <button class="btn-secondary" id="skill-record-btn" type="button">Record Skill</button>
+            </div>
           </div>
+          <input id="skill-import-input" type="file" accept=".json" hidden />
+          <div id="skill-import-preview" class="skill-import-preview" hidden></div>
           <div id="skill-record-controls" class="action-row" hidden>
             <input id="skill-name-input" type="text" placeholder="Skill name (e.g. Quick Apply)" />
             <button class="btn-primary" id="skill-stop-save-btn" type="button">Stop &amp; Save</button>

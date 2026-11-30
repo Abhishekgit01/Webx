@@ -34,9 +34,9 @@ def test_tts_and_visual_explain_caches_and_nocache():
                 http_get=lambda *_a: (_ for _ in ()).throw(RuntimeError("offline")),
             )
 
-        def explain(self, *, topic: str, context: str = "", follow_up: str = ""):
+        def explain(self, *, topic: str, context: str = "", follow_up: str = "", eager_tts: bool = False):
             explain_calls.append(topic)
-            return self.inner.explain(topic=topic, context=context, follow_up=follow_up)
+            return self.inner.explain(topic=topic, context=context, follow_up=follow_up, eager_tts=eager_tts)
 
     tts_raw = _CountingTTS()
     server = create_bridge_server(host="127.0.0.1", port=0, tts_provider=tts_raw)
@@ -102,3 +102,63 @@ def test_gauntlet_html_zero_external_assets():
     assert not re.search(r"""(?:src|href)\s*=\s*["']https?://""", html, re.I), (
         "demo/gauntlet.html must contain zero external http(s) asset links"
     )
+
+
+def test_non_blocking_eager_tts_false_vs_warmed_cache():
+    from webx.tab_briefing import TabBriefingEngine
+
+    tts_calls: list[str] = []
+
+    class _SlowTTS:
+        def health(self):
+            return {"ok": True}
+
+        def synthesize(self, text: str, voice: str = "Juno") -> bytes:
+            tts_calls.append(f"{voice}:{text}")
+            return b"RIFFwarm"
+
+    raw_tts = _SlowTTS()
+    from webx.bridge_server import _CachedTTSProxy
+
+    proxy = _CachedTTSProxy(raw_tts, max_entries=64)
+    ve = VisualExplainerEngine(
+        tts_provider=proxy,
+        chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("offline")),
+        http_get=lambda *_a: (_ for _a in ()).throw(RuntimeError("offline")),
+    )
+    tb = TabBriefingEngine(
+        tts_provider=proxy,
+        chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+
+    # 1. eager_tts=False returns immediately with 0 synthesize() calls and audio_b64=None
+    res_ve_fast = ve.explain(topic="What is a black hole?", eager_tts=False)
+    res_tb_fast = tb.generate(
+        [{"tabId": 1, "title": "Deal A", "text": "Price Rs 18,990."}],
+        eager_tts=False,
+    )
+    assert res_ve_fast["ok"] is True
+    assert res_tb_fast["ok"] is True
+    assert len(tts_calls) == 0, f"Expected 0 blocking TTS calls when eager_tts=False, got {tts_calls}"
+    assert all(t["audio_b64"] is None for t in res_ve_fast["turns"])
+    assert all(t["audio_b64"] is None for t in res_tb_fast["turns"])
+
+    # 2. Warm with eager_tts=True -> populates proxy cache -> subsequent eager_tts=False gets cached audio_b64!
+    res_ve_warm = ve.explain(topic="What is a black hole?", eager_tts=True)
+    res_tb_warm = tb.generate(
+        [{"tabId": 1, "title": "Deal A", "text": "Price Rs 18,990."}],
+        eager_tts=True,
+    )
+    assert res_ve_warm["tts_available"] is True
+    assert res_tb_warm["tts_available"] is True
+    count_after_warm = len(tts_calls)
+    assert count_after_warm > 0
+
+    res_ve_cached = ve.explain(topic="What is a black hole?", eager_tts=False)
+    res_tb_cached = tb.generate(
+        [{"tabId": 1, "title": "Deal A", "text": "Price Rs 18,990."}],
+        eager_tts=False,
+    )
+    assert len(tts_calls) == count_after_warm, "Expected 0 new synthesize calls on warmed cache"
+    assert all(t["audio_b64"] is not None for t in res_ve_cached["turns"])
+    assert all(t["audio_b64"] is not None for t in res_tb_cached["turns"])

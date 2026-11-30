@@ -682,6 +682,7 @@ class VisualExplainerEngine:
         context: str = "",
         follow_up: str = "",
         synthesize_audio: bool = True,
+        eager_tts: bool = False,
     ) -> dict[str, Any]:
         clean = clean_topic_query(topic)
         img_info = fetch_topic_image(clean, http_get=self._http_get)
@@ -705,7 +706,10 @@ class VisualExplainerEngine:
             if synthesize_audio and self.tts is not None:
                 try:
                     spoken = format_for_speech(turn["text"]) or turn["text"]
-                    wav_bytes = self.tts.synthesize(spoken, voice=turn["speaker"])
+                    if not eager_tts and hasattr(self.tts, "get_cached"):
+                        wav_bytes = self.tts.get_cached(spoken, voice=turn["speaker"])
+                    else:
+                        wav_bytes = self.tts.synthesize(spoken, voice=turn["speaker"])
                     if wav_bytes:
                         audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
                         tts_available = True

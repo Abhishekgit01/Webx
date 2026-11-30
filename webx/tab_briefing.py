@@ -251,6 +251,7 @@ class TabBriefingEngine:
         *,
         synthesize_audio: bool = True,
         timeout: float = 10.0,
+        eager_tts: bool = False,
     ) -> dict[str, Any]:
         trimmed = trim_tabs_for_briefing(tabs)
         script: dict[str, Any] | None = None
@@ -294,7 +295,10 @@ class TabBriefingEngine:
             if synthesize_audio and self.tts is not None:
                 try:
                     spoken = format_for_speech(turn["text"]) or turn["text"]
-                    wav_bytes = self.tts.synthesize(spoken, voice=turn["speaker"])
+                    if not eager_tts and hasattr(self.tts, "get_cached"):
+                        wav_bytes = self.tts.get_cached(spoken, voice=turn["speaker"])
+                    else:
+                        wav_bytes = self.tts.synthesize(spoken, voice=turn["speaker"])
                     if wav_bytes:
                         audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
                         tts_available = True

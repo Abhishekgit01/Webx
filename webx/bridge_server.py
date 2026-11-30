@@ -17,14 +17,18 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
+import uuid
 
 from webx.canvas_gen import CanvasComposer
 from webx.cursor_explain import CursorExplainEngine
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
+from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
+from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
 
 
@@ -48,6 +52,16 @@ class _CachedTTSProxy:
 
     def warmup(self, voice: str = "") -> bool:
         return self._inner.warmup(voice=voice) if hasattr(self._inner, "warmup") else False
+
+    def get_cached(self, text: str, voice: str = "") -> bytes | None:
+        norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
+        norm_text = format_for_speech(str(text or "")) or "Done."
+        key = (norm_voice, norm_text)
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                self._cache.move_to_end(key)
+            return cached
 
     def synthesize(self, text: str, voice: str = "") -> bytes:
         norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
@@ -110,6 +124,7 @@ def create_bridge_server(
     briefing_engine: Any | None = None,
     canvas_composer: Any | None = None,
     visual_explainer: Any | None = None,
+    video_timemachine: Any | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
     llm = llm_provider or OpenAICompatibleLLMProvider(
@@ -126,9 +141,20 @@ def create_bridge_server(
     briefing = briefing_engine or TabBriefingEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
     canvas = canvas_composer or CanvasComposer(model=DEFAULT_OLLAMA_MODEL)
     visual = visual_explainer or VisualExplainerEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
+    video_tm = video_timemachine or VideoTimeMachineEngine(model=DEFAULT_OLLAMA_MODEL)
     visual_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
     visual_cache_lock = threading.Lock()
     VISUAL_CACHE_MAX = 16
+    mcp_lock = threading.Lock()
+    mcp_queue: list[dict[str, Any]] = []
+    mcp_results: dict[str, dict[str, Any]] = {}
+    latest_receipt_info: dict[str, Any] = {
+        "ok": True,
+        "final_hash": None,
+        "signature": None,
+        "local_only": True,
+        "events_count": 0,
+    }
 
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_cors_headers(self) -> None:
@@ -157,6 +183,7 @@ def create_bridge_server(
 
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
+            qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
             if path == "/health":
                 llm_h = llm.health() if hasattr(llm, "health") else {"ok": True}
                 tts_h = tts.health() if hasattr(tts, "health") else {"ok": False}
@@ -172,6 +199,22 @@ def create_bridge_server(
                         "stt": stt_h,
                     },
                 )
+                return
+            if path == "/mcp/poll":
+                with mcp_lock:
+                    task = mcp_queue.pop(0) if mcp_queue else None
+                self._send_json(200, {"ok": True, "task": task})
+                return
+            if path == "/mcp/result":
+                tid = (qs.get("task_id") or [""])[0]
+                with mcp_lock:
+                    res = mcp_results.get(tid)
+                self._send_json(200, res or {"ok": True, "task_id": tid, "status": "pending"})
+                return
+            if path == "/mcp/latest_receipt":
+                with mcp_lock:
+                    info = dict(latest_receipt_info)
+                self._send_json(200, info)
                 return
             self._send_json(404, {"ok": False, "error": f"Unknown GET route: {path}"})
 
@@ -222,7 +265,8 @@ def create_bridge_server(
                 except Exception:
                     data = {}
                 tabs = data.get("tabs") if isinstance(data.get("tabs"), list) else []
-                res = briefing.generate(tabs)
+                eager_tts = bool(data.get("eager_tts", False))
+                res = briefing.generate(tabs, eager_tts=eager_tts)
                 self._send_json(200, res)
                 return
 
@@ -246,6 +290,7 @@ def create_bridge_server(
                 context = str(data.get("context") or "")
                 follow_up = str(data.get("follow_up") or "")
                 nocache = bool(data.get("nocache"))
+                eager_tts = bool(data.get("eager_tts", False))
                 if not topic:
                     self._send_json(400, {"ok": False, "error": "Missing topic"})
                     return
@@ -253,11 +298,11 @@ def create_bridge_server(
                 if not nocache:
                     with visual_cache_lock:
                         cached_res = visual_cache.get(cache_key)
-                        if cached_res is not None:
+                        if cached_res is not None and (not eager_tts or cached_res.get("tts_available")):
                             visual_cache.move_to_end(cache_key)
                             self._send_json(200, {**cached_res, "cached": True})
                             return
-                res = visual.explain(topic=topic, context=context, follow_up=follow_up)
+                res = visual.explain(topic=topic, context=context, follow_up=follow_up, eager_tts=eager_tts)
                 if res.get("ok") and not nocache:
                     with visual_cache_lock:
                         visual_cache[cache_key] = res
@@ -265,6 +310,91 @@ def create_bridge_server(
                         while len(visual_cache) > VISUAL_CACHE_MAX:
                             visual_cache.popitem(last=False)
                 self._send_json(200, res)
+                return
+
+            if path == "/video_jump":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                query = str(data.get("query") or "").strip()
+                video_url = str(data.get("video_url") or "")
+                captions = data.get("captions") if isinstance(data.get("captions"), list) else []
+                if not query:
+                    self._send_json(400, {"ok": False, "error": "Missing query"})
+                    return
+                res = video_tm.jump(query=query, video_url=video_url, captions=captions)
+                self._send_json(200, res)
+                return
+
+            if path == "/mcp/dispatch":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                action = str(data.get("action") or "").strip()
+                if action not in ("organize_tabs", "scan_traps", "run_skill", "page_brief"):
+                    self._send_json(400, {"ok": False, "error": f"Unsupported MCP action: {action}"})
+                    return
+                tid = str(uuid.uuid4())
+                task = {"task_id": tid, "action": action, "params": data.get("params") or {}}
+                with mcp_lock:
+                    mcp_queue.append(task)
+                    mcp_results[tid] = {"ok": True, "task_id": tid, "status": "pending"}
+                self._send_json(200, {"ok": True, "task_id": tid, "status": "queued"})
+                return
+
+            if path == "/mcp/result":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                tid = str(data.get("task_id") or "").strip()
+                if not tid:
+                    self._send_json(400, {"ok": False, "error": "Missing task_id"})
+                    return
+                rec = {
+                    "ok": bool(data.get("ok", True)),
+                    "task_id": tid,
+                    "status": "done",
+                    "action": data.get("action"),
+                    "receipt_hash": data.get("receipt_hash"),
+                    "signature": data.get("signature"),
+                    "local_only": bool(data.get("local_only", True)),
+                    "result": data.get("result") or {},
+                    "error": data.get("error"),
+                }
+                with mcp_lock:
+                    mcp_results[tid] = rec
+                    if data.get("receipt_hash"):
+                        latest_receipt_info.update({
+                            "ok": True,
+                            "final_hash": data.get("receipt_hash"),
+                            "signature": data.get("signature"),
+                            "local_only": bool(data.get("local_only", True)),
+                            "events_count": int(data.get("events_count") or 0),
+                        })
+                self._send_json(200, {"ok": True, "task_id": tid})
+                return
+
+            if path == "/skills/sign":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                    pack = sign_skill_pack(data)
+                    self._send_json(200, {"ok": True, "pack": pack})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/skills/verify":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                    res = verify_skill_pack(data)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "valid_signature": False, "pii_clean": False, "errors": [str(exc)]})
                 return
 
             if path == "/tts":

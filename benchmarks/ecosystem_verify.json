@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "signed_pack_verified": true,
+  "spotlight_mounted": true,
+  "dom_untouched": true,
+  "mcp_receipt_hash": "c23fade932cff18e06a9d5b6fbc53dc54980fbdd4ac9ae0dfde753eba3660a0a",
+  "receipt_actions": [
+    "guided_spotlight_complete",
+    "mcp_scan_traps"
+  ]
+}

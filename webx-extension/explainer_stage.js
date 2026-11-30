@@ -232,6 +232,13 @@
       modeToggleBtn.setAttribute("data-testid", "explainer-mode-toggle");
       headerActions.appendChild(modeToggleBtn);
     }
+    if (handlers.onPopOut) {
+      const popBtn = el("button", "wx-explainer-pill-btn", "Pop out");
+      popBtn.type = "button";
+      popBtn.setAttribute("data-testid", "explainer-popout-btn");
+      popBtn.addEventListener("click", () => handlers.onPopOut(root, spec));
+      headerActions.appendChild(popBtn);
+    }
     if (handlers.onExpand) {
       const expandBtn = el("button", "wx-explainer-pill-btn", "Expand");
       expandBtn.type = "button";
@@ -449,10 +456,61 @@
       }
     }
 
+    let playSeq = 0;
+    const inflightControllers = new Set();
+    const ttsPromises = new WeakMap();
+
+    function arrayBufferToBase64(buf) {
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin);
+    }
+
+    function fetchTurnTts(turn) {
+      if (!turn || !turn.text) return Promise.resolve(null);
+      if (turn.audio_b64) return Promise.resolve(turn.audio_b64);
+      if (ttsPromises.has(turn)) return ttsPromises.get(turn);
+
+      const ctrl = new AbortController();
+      inflightControllers.add(ctrl);
+      const timer = setTimeout(() => ctrl.abort(), 35000);
+      const p = fetch("http://127.0.0.1:8766/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: turn.text, voice: turn.speaker || "Juno" }),
+        signal: ctrl.signal,
+      })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const buf = await res.arrayBuffer();
+          if (!buf || !buf.byteLength) return null;
+          const b64 = arrayBufferToBase64(buf);
+          turn.audio_b64 = b64;
+          return b64;
+        })
+        .catch(() => null)
+        .finally(() => {
+          clearTimeout(timer);
+          inflightControllers.delete(ctrl);
+          ttsPromises.delete(turn);
+        });
+      ttsPromises.set(turn, p);
+      return p;
+    }
+
     function stopPlayback() {
+      playSeq += 1;
       isPlaying = false;
       playBtn.textContent = "▶";
       eq.classList.remove("is-active");
+      speakerBadge.classList.remove("is-synthesizing");
+      for (const ctrl of inflightControllers) {
+        try { ctrl.abort(); } catch (_e) { }
+      }
+      inflightControllers.clear();
       if (currentAudio) {
         try { currentAudio.pause(); } catch (_e) { }
         currentAudio = null;
@@ -462,11 +520,12 @@
       }
     }
 
-    function playTurnAt(idx) {
+    async function playTurnAt(idx) {
       if (!turns.length || idx >= turns.length) {
         stopPlayback();
         return;
       }
+      const seq = ++playSeq;
       updateTurnUi(idx);
       const turn = turns[idx];
       isPlaying = true;
@@ -474,13 +533,27 @@
       eq.classList.add("is-active");
 
       const advance = () => {
-        if (!isPlaying) return;
+        if (!isPlaying || seq !== playSeq) return;
         if (idx + 1 < turns.length) {
           playTurnAt(idx + 1);
         } else {
           stopPlayback();
         }
       };
+
+      if (!turn.audio_b64) {
+        const spk = String(turn.speaker || "Juno");
+        turnCounter.textContent = `Synthesizing ${spk}…`;
+        speakerBadge.classList.add("is-synthesizing");
+        await fetchTurnTts(turn);
+        speakerBadge.classList.remove("is-synthesizing");
+        if (!isPlaying || seq !== playSeq) return;
+        turnCounter.textContent = `${idx + 1} / ${turns.length}`;
+      }
+
+      if (idx + 1 < turns.length && !turns[idx + 1].audio_b64) {
+        fetchTurnTts(turns[idx + 1]).catch(() => { });
+      }
 
       if (turn.audio_b64 && typeof Audio !== "undefined") {
         const audio = new Audio(`data:audio/wav;base64,${turn.audio_b64}`);

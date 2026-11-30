@@ -1866,6 +1866,10 @@ async function handleMessage(message, sender) {
     case "explainer:open":
     case "explainer:followUp":
       return runVisualExplainer(payload || {});
+    case "video:jump":
+      return runVideoTimeMachine(payload || {});
+    case "receipt:logAction":
+      return logCustomReceiptAction(payload || {});
     case "price:checkHistory":
       return executePriceHistoryLookup(payload || {});
     case "price:record": {
@@ -1922,6 +1926,12 @@ async function handleMessage(message, sender) {
       return replaySavedSkill(payload || {});
     case "skill:resumeReplay":
       return resumeSkillReplay(payload || {});
+    case "skill:guideStep": {
+      const tab = payload && payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab for Guided Spotlight." };
+      await ensureContentScript(tab.id).catch(() => { });
+      return sendToTab(tab.id, "skill:guideStep", payload || {}, 46000);
+    }
     case "form:apply":
       return applyStoredCapture();
     case "form:autoFill": {
@@ -4063,6 +4073,7 @@ async function getSmartPageBrief(payload = {}) {
   if (counts.table_rows >= 3) pills.push({ id: "inspect_table", label: `Inspect table (${counts.table_rows} rows)`, count: counts.table_rows });
   if (counts.has_price_history >= 1 || info.hasPriceHistory) pills.push({ id: "price_history", label: "Check price history", count: 0 });
   if (counts.unlabeled_controls >= 1) pills.push({ id: "heal_a11y", label: `Heal ${counts.unlabeled_controls} unlabeled controls`, count: counts.unlabeled_controls });
+  if (info.hasVideo) pills.push({ id: "jump_video", label: "Jump in video", count: 0 });
   pills.push({ id: "compose_canvas", label: "Generate mini-app", count: 0 });
   pills.push({ id: "brief_tabs", label: "Brief open tabs", count: 0 });
   pills.push({ id: "organize_tabs", label: "Organize tabs", count: 0 });
@@ -5309,5 +5320,196 @@ async function runVisualExplainer(payload = {}) {
 
   return { ok: true, spec, receipt };
 }
+
+async function logCustomReceiptAction(payload = {}) {
+  const action = String(payload.action || "custom_action");
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Webx Session");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) {
+      rb.events.push(ev);
+    }
+  }
+  await rb.addEvent({
+    action,
+    targetRole: String(payload.targetRole || "application"),
+    targetName: String(payload.targetName || action),
+    verification: "verified",
+    policyDecision: "allow",
+    details: { ...(payload.details || {}), local: true },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ok: true, receipt };
+}
+
+function matchCaptionFallback(query, captions) {
+  if (!Array.isArray(captions) || !captions.length) return { start: 0, text: "" };
+  const tokens = String(query || "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1);
+  let best = captions[0];
+  let bestScore = -1;
+  for (const c of captions) {
+    const low = String(c.text || "").toLowerCase();
+    let score = 0;
+    for (const t of tokens) {
+      if (low.includes(t)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return { start: Number(best.start || 0), text: String(best.text || "") };
+}
+
+async function runVideoTimeMachine(payload = {}) {
+  const query = String(payload.query || "").trim() || "key concept";
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    return { ok: false, error: "Open a page with a <video> first." };
+  }
+  await ensureContentScript(tab.id).catch(() => { });
+  const capRes = await sendToTab(tab.id, "video:extractCaptions", null, 3000).catch(() => null);
+  const captions = (capRes && Array.isArray(capRes.captions)) ? capRes.captions : [];
+  const videoUrl = (capRes && capRes.videoUrl) || tab.url || "";
+
+  let jumpRes = null;
+  await withKeepAlive(async () => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/video_jump", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ query, video_url: videoUrl, captions }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json().catch(() => null);
+          if (data && data.ok) jumpRes = data;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_e) { }
+  });
+
+  if (!jumpRes) {
+    const m = matchCaptionFallback(query, captions);
+    const sec = Math.max(0, Math.round(m.start));
+    const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+    const ss = String(sec % 60).padStart(2, "0");
+    jumpRes = {
+      ok: true,
+      timestamp_sec: m.start,
+      formatted_time: `${mm}:${ss}`,
+      matched_caption: m.text,
+      summary: m.text ? `Jumped to ${mm}:${ss}: ${m.text}` : `Jumped to ${mm}:${ss}`,
+      source: "client_fallback",
+      local: true,
+    };
+  }
+
+  const seekRes = await sendToTab(tab.id, "video:seekAndPause", {
+    timestamp_sec: jumpRes.timestamp_sec,
+    formatted_time: jumpRes.formatted_time,
+  }, 3000).catch(() => null);
+
+  let cropDataUrl = "";
+  try {
+    if (seekRes && seekRes.rect && seekRes.rect.width > 10 && seekRes.rect.height > 10) {
+      const fullPng = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      const crop = await cropPngDataUrl(fullPng, seekRes.rect, seekRes.dpr || 1);
+      cropDataUrl = crop.dataUrl || "";
+    }
+  } catch (_e) { }
+
+  const logged = await logCustomReceiptAction({
+    action: "video_timemachine",
+    targetRole: "video",
+    targetName: jumpRes.matched_caption || query,
+    details: {
+      timestamp_sec: jumpRes.timestamp_sec,
+      formatted_time: jumpRes.formatted_time,
+      local: true,
+    },
+  });
+
+  return {
+    ...jumpRes,
+    cropDataUrl,
+    receipt: logged.receipt,
+  };
+}
+
+async function executeMcpTask(task) {
+  const tid = task && task.task_id;
+  const action = String((task && task.action) || "");
+  const params = (task && task.params) || {};
+  let res = { ok: false, error: `Unsupported MCP action: ${action}` };
+  try {
+    if (action === "organize_tabs") {
+      res = await organizeCurrentWindowTabs(params);
+    } else if (action === "scan_traps") {
+      res = await scanTrapsOnActiveTab(params);
+    } else if (action === "page_brief") {
+      res = await extractSmartPageBrief(params);
+    } else if (action === "run_skill") {
+      res = await replaySavedSkill(params);
+    }
+  } catch (err) {
+    res = { ok: false, error: String((err && err.message) || err) };
+  }
+
+  const logged = await logCustomReceiptAction({
+    action: `mcp_${action}`,
+    targetRole: "mcp",
+    targetName: action,
+    details: { task_id: tid, ok: Boolean(res && res.ok), local: true },
+  }).catch(() => null);
+  const receipt = (logged && logged.receipt) || loopState.lastReceipt || {};
+
+  await fetch("http://127.0.0.1:8766/mcp/result", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      task_id: tid,
+      ok: Boolean(res && res.ok),
+      action,
+      receipt_hash: receipt.final_hash || null,
+      signature: receipt.signature || null,
+      events_count: Array.isArray(receipt.events) ? receipt.events.length : 0,
+      local_only: true,
+      result: res || {},
+      error: res && res.error ? res.error : null,
+    }),
+  }).catch(() => { });
+}
+
+let mcpPollBusy = false;
+setInterval(async () => {
+  if (mcpPollBusy) return;
+  mcpPollBusy = true;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1200);
+    try {
+      const r = await fetch("http://127.0.0.1:8766/mcp/poll", { signal: ctrl.signal });
+      if (r.ok) {
+        const data = await r.json().catch(() => null);
+        if (data && data.task && data.task.task_id) {
+          await executeMcpTask(data.task);
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) {
+    // Bridge offline; silent no-op
+  } finally {
+    mcpPollBusy = false;
+  }
+}, 1200);
 
 log("info", "Service worker ready");

@@ -2663,6 +2663,149 @@
           return { ok: false };
         }
       }
+      case "video:extractCaptions": {
+        const video = document.querySelector("video");
+        if (!video) return { ok: true, hasVideo: false, videoUrl: location.href, captions: [] };
+        const captions = [];
+        try {
+          for (const track of Array.from(video.textTracks || [])) {
+            if (track.mode === "disabled") track.mode = "hidden";
+            for (const cue of Array.from(track.cues || [])) {
+              const txt = clampText(cue.text || "", 260);
+              if (txt) captions.push({ start: Number(cue.startTime || 0), text: txt });
+            }
+          }
+        } catch (_e) { }
+        if (!captions.length) {
+          try {
+            const trackEl = video.querySelector("track[src^='data:text/vtt']");
+            if (trackEl) {
+              const src = trackEl.getAttribute("src") || "";
+              const comma = src.indexOf(",");
+              if (comma >= 0) {
+                const vtt = decodeURIComponent(src.slice(comma + 1));
+                const blocks = vtt.split(/\r?\n\r?\n+/);
+                for (const blk of blocks) {
+                  const lines = blk.trim().split(/\r?\n/);
+                  const tsLine = lines.find((l) => l.includes("-->"));
+                  if (!tsLine) continue;
+                  const m = tsLine.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+                  if (!m) continue;
+                  const sec = m[3] !== undefined
+                    ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+                    : Number(m[1]) * 60 + Number(m[2]);
+                  const textLines = lines.slice(lines.indexOf(tsLine) + 1).join(" ").trim();
+                  if (textLines) captions.push({ start: sec, text: textLines });
+                }
+              }
+            }
+          } catch (_e) { }
+        }
+        const rect = video.getBoundingClientRect();
+        return {
+          ok: true,
+          hasVideo: true,
+          videoUrl: location.href,
+          rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+          dpr: window.devicePixelRatio || 1,
+          captions,
+        };
+      }
+      case "video:seekAndPause": {
+        const video = document.querySelector("video");
+        if (!video) return { ok: false, error: "No <video> element found on page." };
+        const ts = Math.max(0, Number((payload && payload.timestamp_sec) || 0));
+        if (video.readyState < 1) {
+          await new Promise((resolve) => {
+            const done = () => resolve();
+            video.addEventListener("loadedmetadata", done, { once: true });
+            setTimeout(done, 1500);
+          });
+        }
+        try {
+          video.pause();
+          if (Math.abs((video.currentTime || 0) - ts) > 0.25) {
+            await new Promise((resolve) => {
+              const done = () => resolve();
+              video.addEventListener("seeked", done, { once: true });
+              setTimeout(done, 600);
+              video.currentTime = ts;
+            });
+          }
+          video.scrollIntoView({ block: "center", behavior: "instant" });
+        } catch (_e) { }
+        if (window.__webxOverlay) {
+          window.__webxOverlay.render({
+            highlights: [{ element: video, label: `⏱ ${(payload && payload.formatted_time) || "Video"}` }],
+          });
+        }
+        const rect = video.getBoundingClientRect();
+        return {
+          ok: true,
+          currentTime: video.currentTime,
+          paused: video.paused,
+          rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+          dpr: window.devicePixelRatio || 1,
+        };
+      }
+      case "skill:guideStep": {
+        const step = (payload && payload.step) || {};
+        const stepIndex = Number((payload && payload.stepIndex) || 0);
+        const totalSteps = Number((payload && payload.totalSteps) || 1);
+        let target = null;
+        let healed = false;
+        if (step.selector) {
+          try { target = document.querySelector(step.selector); } catch (_e) { }
+        }
+        if (!target && step.fingerprint) {
+          const all = Array.from(document.querySelectorAll("button, a, input, textarea, select, [role='button']"));
+          const fpText = String(step.fingerprint.text || step.fingerprint.label || "").toLowerCase();
+          target = all.find((el) => {
+            if (!isVisible(el)) return false;
+            const t = clampText(el.innerText || el.textContent || el.getAttribute("aria-label") || el.getAttribute("placeholder") || "", 80).toLowerCase();
+            return fpText && t.includes(fpText);
+          }) || null;
+          if (target) healed = true;
+        }
+        if (!target) {
+          return { ok: false, error: "Could not locate target element for guided step." };
+        }
+        target.scrollIntoView({ block: "center", behavior: "instant" });
+        const label = clampText(
+          (step.fingerprint && (step.fingerprint.text || step.fingerprint.label)) || step.fieldKey || step.type || "Interact",
+          60
+        );
+        if (window.__webxOverlay && typeof window.__webxOverlay.renderSpotlightGuide === "function") {
+          window.__webxOverlay.renderSpotlightGuide({ stepIndex, totalSteps, label, element: target, healed });
+        }
+        const completed = await new Promise((resolve) => {
+          let done = false;
+          const finish = (ok) => {
+            if (done) return;
+            done = true;
+            target.removeEventListener("click", onAct, true);
+            target.removeEventListener("change", onAct, true);
+            window.removeEventListener("keydown", onKey, true);
+            resolve(ok);
+          };
+          const onAct = () => finish(true);
+          const onKey = (e) => {
+            if (e.key === "Escape") {
+              if (window.__webxOverlay) window.__webxOverlay.destroy();
+              finish(false);
+            }
+          };
+          target.addEventListener("click", onAct, true);
+          target.addEventListener("change", onAct, true);
+          window.addEventListener("keydown", onKey, true);
+          setTimeout(() => finish(false), 45000);
+        });
+        if (!completed) return { ok: false, cancelled: true };
+        if (window.__webxOverlay && stepIndex + 1 >= totalSteps) {
+          window.__webxOverlay.destroy();
+        }
+        return { ok: true, completed: true, healed, label };
+      }
       default:
         return { ok: false, error: `Unknown content command: ${type}` };
     }
@@ -2978,6 +3121,7 @@
       leadSentences,
       hasPrice,
       hasPriceHistory,
+      hasVideo: Boolean(document.querySelector("video")),
       asin,
       tableCount: pageTables.length,
       tableRows,

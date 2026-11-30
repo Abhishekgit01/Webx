@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "video_currentTime": 18,
+  "video_paused": true,
+  "emerald_ring_mounted": true,
+  "dom_untouched": true,
+  "popout_btn_size": [
+    72.171875,
+    44
+  ],
+  "overflow_at_360": false,
+  "receipt_actions": [
+    "video_timemachine",
+    "visual_explainer"
+  ]
+}

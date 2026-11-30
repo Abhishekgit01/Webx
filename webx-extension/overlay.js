@@ -2038,6 +2038,17 @@
     restore,
     toggle,
     destroy,
+    renderSpotlightGuide: ({ stepIndex = 0, totalSteps = 1, label = "", element = null, healed = false } = {}) => {
+      if (!element || !element.getBoundingClientRect) return false;
+      render({
+        reason: `Guided Spotlight · Step ${stepIndex + 1} of ${totalSteps}`,
+        highlights: [{
+          element,
+          label: `Step ${stepIndex + 1}/${totalSteps}: ${label}${healed ? " (Healed)" : ""}`,
+        }],
+      });
+      return true;
+    },
     getHostAttr: () => HOST_ATTR,
     isMounted: () => Boolean(host && host.isConnected),
     isHidden: () => hiddenByUser,

@@ -1108,6 +1108,15 @@ async function submitCommand(text, options = {}) {
   }
 
   if (
+    /(?:jump\s+to\s+where\s+they\s+explain|find\s+timestamp|jump\s+in\s+video)/i.test(command) &&
+    typeof window.__webxJumpVideo === "function"
+  ) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return window.__webxJumpVideo(command);
+  }
+
+  if (
     /^(?:what\s+is\s+(?:a|an|the)?\s+|explain\s+|show\s+me\s+|visualize\s+|how\s+(?:does|do)\s+)/i.test(command) &&
     !/\b(cancellation|price|deadline|fee|policy|refund|compare|reset|search\s+tabs)\b/i.test(command) &&
     typeof window.__webxOpenVisualExplainer === "function"
@@ -2155,6 +2164,42 @@ function bindEvents() {
           handleLoopResponse({ ...r, status: "needs_approval" });
         }
       });
+      const guideBtn = document.createElement("button");
+      guideBtn.type = "button";
+      guideBtn.className = "btn-secondary popout-pill-btn skill-guide-btn";
+      guideBtn.dataset.skillName = sk.name;
+      guideBtn.textContent = "Guide me";
+      guideBtn.addEventListener("click", () => runGuidedSpotlight(sk));
+
+      const exportBtn = document.createElement("button");
+      exportBtn.type = "button";
+      exportBtn.className = "btn-secondary popout-pill-btn skill-export-btn";
+      exportBtn.textContent = "Export signed";
+      exportBtn.addEventListener("click", async () => {
+        try {
+          const r = await fetch("http://127.0.0.1:8766/skills/sign", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(sk),
+          });
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok || !data.ok || !data.pack) {
+            showToast((data && data.error) || "Could not sign skill pack (PII check failed).", true);
+            return;
+          }
+          const blob = new Blob([JSON.stringify(data.pack, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `${String(sk.name || "skill").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webxskill.json`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast(`Exported signed pack: ${sk.name}`);
+        } catch (err) {
+          showToast(messageOf(err), true);
+        }
+      });
+
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "text-button";
@@ -2163,12 +2208,128 @@ function bindEvents() {
         await send("skill:delete", { id: sk.id });
         refreshSavedSkills();
       });
+      btns.style.flexWrap = "wrap";
       btns.appendChild(replayBtn);
+      btns.appendChild(guideBtn);
+      btns.appendChild(exportBtn);
       btns.appendChild(delBtn);
       row.appendChild(title);
       row.appendChild(btns);
       box.appendChild(row);
     }
+  }
+
+  async function runGuidedSpotlight(skill) {
+    const steps = Array.isArray(skill && skill.steps) ? skill.steps : [];
+    const statusEl = $("skill-replay-status");
+    if (!steps.length) return;
+    let guided = 0;
+    let healed = 0;
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
+      const lbl = (step.fingerprint && (step.fingerprint.text || step.fingerprint.label)) || step.fieldKey || step.type || "step";
+      const spoken = `Step ${i + 1} of ${steps.length}: ${lbl}`;
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = `Guided Spotlight: ${spoken}`;
+      }
+      fetch("http://127.0.0.1:8766/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: spoken, voice: "Juno" }),
+      }).then(async (r) => {
+        if (!r.ok) return;
+        const buf = await r.arrayBuffer();
+        if (buf && buf.byteLength && typeof Audio !== "undefined") {
+          const u = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+          const a = new Audio(u);
+          a.onended = () => URL.revokeObjectURL(u);
+          a.play().catch(() => { });
+        }
+      }).catch(() => { });
+
+      const res = await send("skill:guideStep", { step, stepIndex: i, totalSteps: steps.length }).catch(() => null);
+      if (!res || !res.ok) {
+        if (statusEl) statusEl.textContent = (res && res.cancelled) ? "Guided Spotlight cancelled." : ((res && res.error) || "Guided step stopped.");
+        return;
+      }
+      guided += 1;
+      if (res.healed) healed += 1;
+    }
+
+    const logged = await send("receipt:logAction", {
+      action: "guided_spotlight_complete",
+      targetRole: "application",
+      targetName: skill.name || "Skill",
+      details: { steps_guided: guided, healed_count: healed, local: true },
+    }).catch(() => null);
+    if (logged && logged.receipt) updateReceiptTicket(logged.receipt);
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = `Guided Spotlight complete (${guided} steps · healed: ${healed})`;
+    }
+    showToast("Guided Spotlight complete ✓");
+  }
+  window.__webxRunGuidedSpotlight = runGuidedSpotlight;
+
+  if ($("skill-import-btn") && $("skill-import-input")) {
+    $("skill-import-btn").addEventListener("click", () => $("skill-import-input").click());
+    $("skill-import-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const rawText = await file.text();
+        const pack = JSON.parse(rawText);
+        let verified = null;
+        try {
+          const r = await fetch("http://127.0.0.1:8766/skills/verify", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: rawText,
+          });
+          verified = await r.json().catch(() => null);
+        } catch (_e) { }
+
+        if (!verified || !verified.ok) {
+          showToast(((verified && verified.errors) || ["Invalid skill pack signature or PII detected"]).join("; "), true);
+          return;
+        }
+        const preview = $("skill-import-preview");
+        if (!preview) return;
+        preview.textContent = "";
+        preview.hidden = false;
+        const heading = document.createElement("strong");
+        heading.textContent = `Verified Ed25519 Pack: ${pack.name} (${(pack.steps || []).length} steps)`;
+        const reqs = document.createElement("p");
+        reqs.className = "field-note";
+        reqs.textContent = `Required Vault fields: ${(verified.required_vault_fields || []).join(", ") || "none"}`;
+        const confirmBtn = document.createElement("button");
+        confirmBtn.type = "button";
+        confirmBtn.className = "btn-primary popout-pill-btn";
+        confirmBtn.id = "skill-import-confirm-btn";
+        confirmBtn.textContent = "Confirm Install";
+        confirmBtn.addEventListener("click", async () => {
+          await send("skill:save", { name: pack.name, steps: pack.steps });
+          preview.hidden = true;
+          preview.textContent = "";
+          refreshSavedSkills();
+          showToast(`Installed signed skill: ${pack.name}`);
+        });
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn-secondary popout-pill-btn";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => { preview.hidden = true; preview.textContent = ""; });
+        preview.appendChild(heading);
+        preview.appendChild(reqs);
+        preview.appendChild(confirmBtn);
+        preview.appendChild(cancelBtn);
+      } catch (err) {
+        showToast(messageOf(err), true);
+      } finally {
+        e.target.value = "";
+      }
+    });
   }
 
   if ($("skill-record-btn")) {
@@ -2335,6 +2496,9 @@ function bindEvents() {
         break;
       case "compose_canvas":
         runCanvasComposeUi("");
+        break;
+      case "jump_video":
+        if (typeof window.__webxJumpVideo === "function") window.__webxJumpVideo("key concept");
         break;
       case "circle_search":
         send("circle:start").then((r) => {
@@ -2625,10 +2789,59 @@ function bindEvents() {
     currentIdx: 0,
     playing: false,
     audio: null,
+    playSeq: 0,
+    controllers: new Set(),
+    promises: new WeakMap(),
   };
 
+  function _abToB64(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+
+  function fetchBriefingTurnTts(turn) {
+    if (!turn || !turn.text) return Promise.resolve(null);
+    if (turn.audio_b64) return Promise.resolve(turn.audio_b64);
+    if (briefingState.promises.has(turn)) return briefingState.promises.get(turn);
+
+    const ctrl = new AbortController();
+    briefingState.controllers.add(ctrl);
+    const timer = setTimeout(() => ctrl.abort(), 35000);
+    const p = fetch("http://127.0.0.1:8766/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: turn.text, voice: turn.speaker || "Juno" }),
+      signal: ctrl.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const buf = await res.arrayBuffer();
+        if (!buf || !buf.byteLength) return null;
+        const b64 = _abToB64(buf);
+        turn.audio_b64 = b64;
+        return b64;
+      })
+      .catch(() => null)
+      .finally(() => {
+        clearTimeout(timer);
+        briefingState.controllers.delete(ctrl);
+        briefingState.promises.delete(turn);
+      });
+    briefingState.promises.set(turn, p);
+    return p;
+  }
+
   function stopBriefingPlayback() {
+    briefingState.playSeq += 1;
     briefingState.playing = false;
+    for (const ctrl of briefingState.controllers) {
+      try { ctrl.abort(); } catch (_e) { }
+    }
+    briefingState.controllers.clear();
     if (briefingState.audio) {
       try {
         briefingState.audio.pause();
@@ -2654,7 +2867,7 @@ function bindEvents() {
     });
   }
 
-  function playBriefingTurn(idx) {
+  async function playBriefingTurn(idx) {
     if (!briefingState.turns.length) return;
     const bounded = Math.max(0, Math.min(briefingState.turns.length - 1, idx));
     briefingState.currentIdx = bounded;
@@ -2667,6 +2880,7 @@ function bindEvents() {
     }
 
     if (!briefingState.playing) return;
+    const seq = ++briefingState.playSeq;
     if (briefingState.audio) {
       try {
         briefingState.audio.pause();
@@ -2678,13 +2892,26 @@ function bindEvents() {
     if ($("briefing-eq")) $("briefing-eq").classList.add("is-playing");
 
     const advanceNext = () => {
-      if (!briefingState.playing) return;
+      if (!briefingState.playing || seq !== briefingState.playSeq) return;
       if (briefingState.currentIdx + 1 < briefingState.turns.length) {
         playBriefingTurn(briefingState.currentIdx + 1);
       } else {
         stopBriefingPlayback();
       }
     };
+
+    if (turn && !turn.audio_b64) {
+      if ($("briefing-progress")) {
+        $("briefing-progress").textContent = `Synthesizing ${turn.speaker || "Juno"}…`;
+      }
+      await fetchBriefingTurnTts(turn);
+      if (!briefingState.playing || seq !== briefingState.playSeq) return;
+      renderBriefingActiveTurn();
+    }
+
+    if (bounded + 1 < briefingState.turns.length && !briefingState.turns[bounded + 1].audio_b64) {
+      fetchBriefingTurnTts(briefingState.turns[bounded + 1]).catch(() => { });
+    }
 
     if (turn && turn.audio_b64) {
       const audio = new Audio(`data:audio/wav;base64,${turn.audio_b64}`);
@@ -2899,6 +3126,83 @@ function bindEvents() {
   }
   window.__webxComposeCanvas = runCanvasComposeUi;
 
+  let activePipWindow = null;
+  async function popOutStageNode(node, mode = "canvas") {
+    if (!node) return null;
+    if ("documentPictureInPicture" in window && window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === "function") {
+      try {
+        if (activePipWindow && !activePipWindow.closed) {
+          try { activePipWindow.close(); } catch (_e) { }
+        }
+        const parent = node.parentNode;
+        const placeholder = document.createComment("webx-pip-placeholder");
+        if (parent) parent.insertBefore(placeholder, node);
+
+        const pipWin = await window.documentPictureInPicture.requestWindow({ width: 420, height: 540 });
+        activePipWindow = pipWin;
+        const theme = document.documentElement.dataset.theme || "light";
+        pipWin.document.documentElement.dataset.theme = theme;
+        pipWin.document.body.style.margin = "12px";
+        pipWin.document.body.style.background = "var(--bg)";
+
+        for (const href of [chrome.runtime.getURL("tokens.css"), chrome.runtime.getURL("sidepanel/sidepanel.css")]) {
+          const link = pipWin.document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = href;
+          pipWin.document.head.appendChild(link);
+        }
+
+        pipWin.document.body.appendChild(node);
+        pipWin.addEventListener("pagehide", () => {
+          if (parent && placeholder.parentNode === parent) {
+            parent.insertBefore(node, placeholder);
+            placeholder.remove();
+          }
+          if (activePipWindow === pipWin) activePipWindow = null;
+        });
+
+        const logged = await send("receipt:logAction", {
+          action: "workspace_popout",
+          targetRole: "window",
+          targetName: mode,
+          details: { mode: "document_pip", local: true },
+        }).catch(() => null);
+        if (logged && logged.receipt) updateReceiptTicket(logged.receipt);
+        return { ok: true, mode: "document_pip" };
+      } catch (_err) {
+        // Fall through to popup window fallback
+      }
+    }
+
+    if (chrome.windows && typeof chrome.windows.create === "function") {
+      await chrome.windows.create({
+        url: chrome.runtime.getURL(`workspace.html?mode=${encodeURIComponent(mode)}`),
+        type: "popup",
+        width: 440,
+        height: 600,
+      }).catch(() => { });
+    }
+    const logged = await send("receipt:logAction", {
+      action: "workspace_popout",
+      targetRole: "window",
+      targetName: mode,
+      details: { mode: "popup_window", local: true },
+    }).catch(() => null);
+    if (logged && logged.receipt) updateReceiptTicket(logged.receipt);
+    return { ok: true, mode: "popup_window" };
+  }
+
+  if ($("briefing-popout-btn")) {
+    $("briefing-popout-btn").addEventListener("click", () => {
+      popOutStageNode($("tab-briefing-card"), "briefing");
+    });
+  }
+  if ($("canvas-popout-btn")) {
+    $("canvas-popout-btn").addEventListener("click", () => {
+      popOutStageNode($("canvas-stage-card"), "canvas");
+    });
+  }
+
   let activeExplainerController = null;
   async function runVisualExplainerUi(topic, options = {}) {
     const card = $("explainer-stage-card");
@@ -2923,6 +3227,9 @@ function bindEvents() {
     const renderSpec = (spec) => {
       if (!window.WebxExplainerStage) return;
       activeExplainerController = window.WebxExplainerStage.render(mount, spec, {
+        onPopOut: () => {
+          popOutStageNode(card, "explainer");
+        },
         onExpand: () => {
           if (chrome.tabs && chrome.tabs.create) {
             chrome.tabs.create({ url: chrome.runtime.getURL("workspace.html?mode=explainer"), active: true }).catch(() => { });
@@ -2976,6 +3283,30 @@ function bindEvents() {
     }
   }
   window.__webxOpenVisualExplainer = runVisualExplainerUi;
+
+  async function runVideoJumpUi(query) {
+    setStatusPill("working", "Jumping in video…", "●");
+    try {
+      const res = await send("video:jump", { query });
+      if (!res || !res.ok) {
+        showToast((res && res.error) || "Could not jump in video.", true);
+        return res;
+      }
+      if (res.receipt) updateReceiptTicket(res.receipt);
+      showToast(`Jumped to ${res.formatted_time || "00:00"}`);
+      const explainTopic = res.matched_caption || query;
+      if (explainTopic) {
+        await runVisualExplainerUi(explainTopic, { context: res.summary || "" });
+      }
+      return res;
+    } catch (err) {
+      showToast(messageOf(err), true);
+      return null;
+    } finally {
+      setStatusPill("ready", "Ready", "●");
+    }
+  }
+  window.__webxJumpVideo = runVideoJumpUi;
 
   if ($("canvas-expand-btn")) {
     $("canvas-expand-btn").addEventListener("click", () => {
