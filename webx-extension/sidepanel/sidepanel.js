@@ -4865,6 +4865,9 @@ function bindEvents() {
         return runVideoJumpUi(q);
       });
       sec.onclick = () => runProactiveWithProgress("Extracting chapters…", () => runVideoChaptersUi());
+      // Also ensure video co-pilot card is visible
+      const vc = $("video-copilot-card");
+      if (vc) vc.hidden = false;
     } else if (ctx.kind === "shopping" || Number(ctx.price_count || 0) >= 2) {
       badge.textContent = `${ctx.price_count || 2} prices found`;
       sub.textContent = `Compare true unit prices or search across open tabs on ${ctx.domain || "this store"}.`;

@@ -2247,8 +2247,9 @@
     /* ── On-page proactive context badge (Shadow DOM, dom_untouched) ── */
     renderContextBadge: (ctx) => {
       if (!ctx || !ctx.kind || ctx.kind === "general") return false;
-      // Don't show if user dismissed badge in this session
-      if (sessionStorage.getItem("webx_badge_dismissed") === "1") return false;
+      // Don't show if user dismissed badge for this specific URL in this session
+      const dismissKey = "webx_badge_dismissed:" + (location.pathname + location.search).slice(0, 80);
+      if (sessionStorage.getItem(dismissKey) === "1") return false;
 
       const BADGE_STYLES = `
         :host { all: initial; pointer-events: none; }
@@ -2502,7 +2503,8 @@
       // Dismiss helper
       const dismissBadge = () => {
         wrap.classList.add("dismissing");
-        sessionStorage.setItem("webx_badge_dismissed", "1");
+        const dismissKey = "webx_badge_dismissed:" + (location.pathname + location.search).slice(0, 80);
+        sessionStorage.setItem(dismissKey, "1");
         setTimeout(() => { host.remove(); }, 230);
       };
 
