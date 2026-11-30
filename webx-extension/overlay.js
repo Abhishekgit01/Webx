@@ -2243,6 +2243,295 @@
       btn.click();
       return true;
     },
+
+    /* ── On-page proactive context badge (Shadow DOM, dom_untouched) ── */
+    renderContextBadge: (ctx) => {
+      if (!ctx || !ctx.kind || ctx.kind === "general") return false;
+      // Don't show if user dismissed badge in this session
+      if (sessionStorage.getItem("webx_badge_dismissed") === "1") return false;
+
+      const BADGE_STYLES = `
+        :host { all: initial; pointer-events: none; }
+        .webx-ctx-badge {
+          position: fixed;
+          bottom: 80px;
+          right: 18px;
+          z-index: 2147483646;
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          gap: 6px;
+          pointer-events: auto;
+          font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+          animation: webxBadgeIn 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes webxBadgeIn {
+          from { opacity: 0; transform: translateY(16px) scale(0.94); }
+          to   { opacity: 1; transform: translateY(0)  scale(1); }
+        }
+        @keyframes webxBadgeOut {
+          from { opacity: 1; transform: translateY(0)  scale(1); }
+          to   { opacity: 0; transform: translateY(12px) scale(0.92); }
+        }
+        .webx-ctx-badge.dismissing {
+          animation: webxBadgeOut 220ms ease-in forwards;
+        }
+        .webx-badge-pill {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 10px 14px;
+          border-radius: 999px;
+          background: rgba(13, 20, 20, 0.88);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+          border: 1px solid rgba(13, 148, 98, 0.45);
+          box-shadow: 0 8px 28px rgba(0,0,0,0.38), 0 0 0 1px rgba(255,255,255,0.06) inset;
+          cursor: default;
+          min-height: 44px;
+          box-sizing: border-box;
+        }
+        .webx-badge-dot {
+          width: 8px; height: 8px;
+          border-radius: 50%;
+          background: #0D9462;
+          flex-shrink: 0;
+          box-shadow: 0 0 6px 2px rgba(13,148,98,0.55);
+          animation: webxDotPulse 2.2s ease-in-out infinite;
+        }
+        @keyframes webxDotPulse {
+          0%, 100% { box-shadow: 0 0 6px 2px rgba(13,148,98,0.55); }
+          50%       { box-shadow: 0 0 10px 4px rgba(13,148,98,0.80); }
+        }
+        .webx-badge-label {
+          color: #d1fae5;
+          font-size: 12.5px;
+          font-weight: 600;
+          letter-spacing: 0.01em;
+          white-space: nowrap;
+        }
+        .webx-badge-logo {
+          font-size: 11px;
+          font-weight: 700;
+          color: #0D9462;
+          letter-spacing: -0.01em;
+          flex-shrink: 0;
+        }
+        .webx-badge-actions {
+          display: flex;
+          gap: 6px;
+          justify-content: flex-end;
+        }
+        .webx-badge-cta {
+          min-height: 44px;
+          min-width: 44px;
+          padding: 0 16px;
+          border-radius: 999px;
+          border: none;
+          cursor: pointer;
+          font-size: 12.5px;
+          font-weight: 700;
+          letter-spacing: 0.01em;
+          white-space: nowrap;
+          transition: filter 120ms ease, transform 100ms ease;
+        }
+        .webx-badge-cta:hover  { filter: brightness(1.12); }
+        .webx-badge-cta:active { transform: scale(0.96); }
+        .webx-badge-cta-primary {
+          background: #0D9462;
+          color: #fff;
+          box-shadow: 0 4px 14px rgba(13,148,98,0.40);
+        }
+        .webx-badge-cta-secondary {
+          background: rgba(255,255,255,0.08);
+          color: #d1fae5;
+          border: 1px solid rgba(255,255,255,0.12);
+        }
+        .webx-badge-dismiss {
+          position: absolute;
+          top: -6px;
+          right: -6px;
+          width: 20px; height: 20px;
+          border-radius: 50%;
+          background: rgba(30,30,30,0.85);
+          border: 1px solid rgba(255,255,255,0.12);
+          color: #aaa;
+          font-size: 11px;
+          line-height: 20px;
+          text-align: center;
+          cursor: pointer;
+          pointer-events: auto;
+        }
+        @media (prefers-color-scheme: light) {
+          .webx-badge-pill {
+            background: rgba(255,255,255,0.92);
+            border-color: rgba(13,148,98,0.35);
+            box-shadow: 0 8px 28px rgba(0,0,0,0.14);
+          }
+          .webx-badge-label { color: #064e3b; }
+          .webx-badge-cta-secondary { background: rgba(0,0,0,0.05); color: #065f46; border-color: rgba(0,0,0,0.12); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .webx-ctx-badge, .webx-ctx-badge.dismissing, .webx-badge-dot { animation: none !important; }
+        }
+      `;
+
+      // Build badge text & CTA labels per context kind
+      const { kind, trap_count = 0, price_count = 0, word_count = 0, open_tab_count = 0 } = ctx;
+      let badgeLabel = "";
+      let primaryLabel = "";
+      let secondaryLabel = "";
+      let primaryIntent = "";
+      let secondaryIntent = "";
+
+      if (kind === "checkout_form" || trap_count > 0) {
+        badgeLabel = trap_count > 0 ? `${trap_count} trap${trap_count > 1 ? "s" : ""} · Form ready` : "Form detected";
+        primaryLabel = "Disarm & Fill Safely";
+        secondaryLabel = "Guide me";
+        primaryIntent = "disarm_traps";
+        secondaryIntent = "guide_form";
+      } else if (kind === "video_lecture") {
+        badgeLabel = "Video detected";
+        primaryLabel = "Jump & Explain";
+        secondaryLabel = "Chapters";
+        primaryIntent = "video_jump";
+        secondaryIntent = "video_chapters";
+      } else if (kind === "shopping") {
+        badgeLabel = `${price_count} price${price_count > 1 ? "s" : ""} found`;
+        primaryLabel = "True-Cost X-Ray";
+        secondaryLabel = "Compare Tabs";
+        primaryIntent = "unit_price";
+        secondaryIntent = "compare_tabs";
+      } else if (kind === "article") {
+        const mins = Math.max(1, Math.round(word_count / 200));
+        badgeLabel = `~${mins} min read`;
+        primaryLabel = "Explain with Juno & Mira";
+        secondaryLabel = "Comfort Lens";
+        primaryIntent = "visual_explain";
+        secondaryIntent = "comfort_lens";
+      } else {
+        return false;
+      }
+
+      // Remove any existing badge host
+      const existingHost = document.getElementById("__webx_ctx_badge_host");
+      if (existingHost) existingHost.remove();
+
+      const host = document.createElement("div");
+      host.id = "__webx_ctx_badge_host";
+      host.style.cssText = "all:initial;position:fixed;bottom:80px;right:18px;z-index:2147483646;pointer-events:none;";
+
+      const shadow = host.attachShadow({ mode: "closed" });
+
+      const style = document.createElement("style");
+      style.textContent = BADGE_STYLES;
+      shadow.appendChild(style);
+
+      const wrap = document.createElement("div");
+      wrap.className = "webx-ctx-badge";
+      wrap.style.cssText = "position:relative;";
+
+      // Dismiss X button
+      const dismissBtn = document.createElement("button");
+      dismissBtn.className = "webx-badge-dismiss";
+      dismissBtn.setAttribute("aria-label", "Dismiss Webx badge");
+      dismissBtn.textContent = "✕";
+
+      // Pill row
+      const pill = document.createElement("div");
+      pill.className = "webx-badge-pill";
+
+      const dot = document.createElement("span");
+      dot.className = "webx-badge-dot";
+      dot.setAttribute("aria-hidden", "true");
+
+      const logo = document.createElement("span");
+      logo.className = "webx-badge-logo";
+      logo.textContent = "Webx";
+
+      const label = document.createElement("span");
+      label.className = "webx-badge-label";
+      label.textContent = badgeLabel;
+
+      pill.appendChild(dot);
+      pill.appendChild(logo);
+      pill.appendChild(label);
+
+      // Tab chip
+      let tabChip = null;
+      if (open_tab_count >= 6) {
+        tabChip = document.createElement("div");
+        tabChip.className = "webx-badge-pill";
+        tabChip.style.cssText = "font-size:11.5px;padding:7px 12px;min-height:36px;cursor:pointer;";
+        const tabLabel = document.createElement("span");
+        tabLabel.className = "webx-badge-label";
+        tabLabel.style.color = "#fde68a";
+        tabLabel.textContent = `${open_tab_count} tabs · Organize & Hibernate?`;
+        tabChip.appendChild(tabLabel);
+        tabChip.addEventListener("click", () => {
+          chrome.runtime.sendMessage({ __webx: true, type: "context:runPrimary", intent: "organize_tabs" }).catch(() => {});
+          dismissBadge();
+        });
+      }
+
+      // Action buttons
+      const actions = document.createElement("div");
+      actions.className = "webx-badge-actions";
+
+      const secBtn = document.createElement("button");
+      secBtn.className = "webx-badge-cta webx-badge-cta-secondary";
+      secBtn.textContent = secondaryLabel;
+      secBtn.setAttribute("aria-label", secondaryLabel);
+
+      const priBtn = document.createElement("button");
+      priBtn.className = "webx-badge-cta webx-badge-cta-primary";
+      priBtn.textContent = primaryLabel;
+      priBtn.setAttribute("aria-label", primaryLabel);
+
+      actions.appendChild(secBtn);
+      actions.appendChild(priBtn);
+
+      wrap.appendChild(dismissBtn);
+      wrap.appendChild(pill);
+      if (tabChip) wrap.appendChild(tabChip);
+      wrap.appendChild(actions);
+      shadow.appendChild(wrap);
+
+      document.documentElement.appendChild(host);
+
+      // Dismiss helper
+      const dismissBadge = () => {
+        wrap.classList.add("dismissing");
+        sessionStorage.setItem("webx_badge_dismissed", "1");
+        setTimeout(() => { host.remove(); }, 230);
+      };
+
+      dismissBtn.addEventListener("click", dismissBadge);
+
+      priBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ __webx: true, type: "context:runPrimary", intent: primaryIntent }).catch(() => {});
+        dismissBadge();
+      });
+
+      secBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({ __webx: true, type: "context:runPrimary", intent: secondaryIntent }).catch(() => {});
+        dismissBadge();
+      });
+
+      // Auto-dismiss after 10 seconds
+      const autoDismissTimer = setTimeout(dismissBadge, 10000);
+      priBtn.addEventListener("click", () => clearTimeout(autoDismissTimer), { once: true });
+      secBtn.addEventListener("click", () => clearTimeout(autoDismissTimer), { once: true });
+      dismissBtn.addEventListener("click", () => clearTimeout(autoDismissTimer), { once: true });
+
+      return true;
+    },
+
+    destroyContextBadge: () => {
+      const host = document.getElementById("__webx_ctx_badge_host");
+      if (host) host.remove();
+      return true;
+    },
   };
 
   const isLocalTestHost = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost");

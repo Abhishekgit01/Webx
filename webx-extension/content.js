@@ -2732,6 +2732,19 @@
           webmcp_mode: webmcpMode,
         };
       }
+      case "context:showBadge": {
+        if (!window.__webxOverlay || typeof window.__webxOverlay.renderContextBadge !== "function") {
+          return { ok: false, error: "Overlay not ready" };
+        }
+        const shown = window.__webxOverlay.renderContextBadge(payload || {});
+        return { ok: true, shown };
+      }
+      case "context:destroyBadge": {
+        if (window.__webxOverlay && typeof window.__webxOverlay.destroyContextBadge === "function") {
+          window.__webxOverlay.destroyContextBadge();
+        }
+        return { ok: true };
+      }
       case "table:inspect": {
         const tables = extractPageTables();
         const selected = (payload && payload.index !== undefined) ? tables[payload.index] : tables[0];

@@ -1856,6 +1856,28 @@ async function handleMessage(message, sender) {
       return getSmartPageBrief(payload || {});
     case "context:detect":
       return detectAndBroadcastPageContext(payload && payload.tabId);
+    case "context:runPrimary": {
+      // Triggered by on-page badge CTA clicks — route to the matching feature
+      const intent = payload && payload.intent;
+      const activeTab = await resolveActiveHttpTab().catch(() => null);
+      if (!activeTab) return { ok: false, error: "No active tab" };
+      const tId = activeTab.id;
+      const intents = {
+        disarm_traps: () => sendToTab(tId, "gauntlet:disarm", {}, 8000),
+        guide_form:   () => sendToTab(tId, "explain:toggle", { mode: "guide_form" }, 8000),
+        video_jump:   () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "video_jump" }).catch(() => {}),
+        video_chapters: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "video_chapters" }).catch(() => {}),
+        unit_price:   () => sendToTab(tId, "unit_price:scan", {}, 8000),
+        compare_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "compare_tabs" }).catch(() => {}),
+        visual_explain: () => sendToTab(tId, "explain:toggle", { mode: "visual_explain" }, 8000),
+        comfort_lens: () => sendToTab(tId, "comfort:toggle", {}, 8000),
+        organize_tabs: () => chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "organize_tabs" }).catch(() => {}),
+      };
+      const handler = intents[intent];
+      if (!handler) return { ok: false, error: `Unknown intent: ${intent}` };
+      await handler().catch(() => {});
+      return { ok: true, intent };
+    }
     case "circle:start":
       return startCircleSearch(payload || {});
     case "circle:captureCrop":
@@ -3564,6 +3586,10 @@ async function detectAndBroadcastPageContext(tabId, explicitTab = null) {
       open_tab_count: openTabCount,
     };
     chrome.runtime.sendMessage({ __webx: true, type: "context:updated", context }).catch(() => { });
+    // Show on-page badge (Shadow DOM, dom_untouched) for non-general pages
+    if (context.kind && context.kind !== "general") {
+      sendToTab(tab.id, "context:showBadge", context, 1500).catch(() => { });
+    }
     return context;
   } catch (_e) {
     return { ok: false };
