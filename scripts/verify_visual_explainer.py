@@ -80,6 +80,13 @@ def main() -> int:
             callout_title = sp.locator("#explainer-stage-card .wx-explainer-callout-title").inner_text()
             assert "Relativistic Jet" in callout_title, f"Expected Relativistic Jet callout, got {callout_title}"
 
+            # Submit follow-up and verify "You asked:" pill + response renders
+            sp.fill("#explainer-stage-card .wx-explainer-followup-input", "Why does mass expand the radius?")
+            sp.click("#explainer-stage-card .wx-explainer-followup-btn")
+            sp.wait_for_selector('#explainer-stage-card [data-testid="explainer-asked-pill"]', timeout=8000)
+            asked_text = sp.locator('#explainer-stage-card [data-testid="explainer-asked-pill"]').inner_text()
+            assert "Why does mass expand the radius?" in asked_text, f"Expected asked pill, got {asked_text}"
+
             # Layout + >=44px target check at 360px
             layout = sp.evaluate(
                 """() => {

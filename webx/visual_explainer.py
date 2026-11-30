@@ -720,6 +720,7 @@ class VisualExplainerEngine:
         return {
             "ok": True,
             "topic": clean,
+            "follow_up": follow_up,
             "title": storyboard["title"],
             "subtitle": storyboard["subtitle"],
             "diagram_preset": storyboard["diagram_preset"],

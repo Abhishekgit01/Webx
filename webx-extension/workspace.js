@@ -33,18 +33,26 @@
 
   if (mode === "explainer" && mount && window.WebxExplainerStage) {
     if (speakBtn) speakBtn.hidden = true;
-    window.WebxExplainerStage.render(mount, activeSpec, {
-      onFollowUp: async (q, prev) => {
-        const resp = await chrome.runtime.sendMessage({
-          __webx: true,
-          type: "explainer:followUp",
-          payload: { topic: prev.topic || prev.title, context: prev.extract || "", follow_up: q },
-        });
-        if (resp && resp.ok && resp.spec) {
-          window.WebxExplainerStage.render(mount, resp.spec, {});
-        }
-      },
-    });
+    const renderExplainer = (spec) => {
+      const ctrl = window.WebxExplainerStage.render(mount, spec, {
+        onFollowUp: async (q, prev) => {
+          const resp = await chrome.runtime.sendMessage({
+            __webx: true,
+            type: "explainer:followUp",
+            payload: { topic: prev.topic || prev.title, context: prev.extract || "", follow_up: q },
+          });
+          if (resp && resp.ok && resp.spec) {
+            resp.spec.follow_up = resp.spec.follow_up || q;
+            const nextCtrl = renderExplainer(resp.spec);
+            if (nextCtrl) nextCtrl.play();
+            return true;
+          }
+          return false;
+        },
+      });
+      return ctrl;
+    };
+    renderExplainer(activeSpec);
     return;
   }
 

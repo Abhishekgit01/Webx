@@ -1775,3 +1775,20 @@ td {
   color: #059669;
   animation: pulseRing 1.2s ease-out infinite;
 }
+
+.wx-explainer-asked-pill {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wx-explainer-followup-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}

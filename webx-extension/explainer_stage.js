@@ -381,6 +381,11 @@
     audioBar.appendChild(controlsRow);
 
     const subtitleLine = el("p", "wx-explainer-live-line", turns[0] ? turns[0].text : "");
+    if (spec.follow_up) {
+      const askedBadge = el("p", "wx-explainer-asked-pill", `You asked: “${spec.follow_up}”`);
+      askedBadge.setAttribute("data-testid", "explainer-asked-pill");
+      audioBar.appendChild(askedBadge);
+    }
     audioBar.appendChild(subtitleLine);
 
     const attr = el("div", "wx-explainer-attr", "Voice by Underdog Woof");
@@ -407,22 +412,34 @@
       followBtn.type = "submit";
       followForm.appendChild(followInput);
       followForm.appendChild(followBtn);
+      const followStatus = el("p", "wx-explainer-followup-status", "");
+      followStatus.hidden = true;
       followForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         const q = String(followInput.value || "").trim();
         if (!q) return;
         followBtn.disabled = true;
         followBtn.textContent = "Thinking…";
+        followStatus.hidden = false;
+        followStatus.textContent = `Asking Juno & Mira: “${q}”…`;
         stopPlayback();
         try {
-          await handlers.onFollowUp(q, spec);
-          followInput.value = "";
+          const ok = await handlers.onFollowUp(q, spec);
+          if (ok === false) {
+            followStatus.textContent = "Could not answer follow-up — try again.";
+          } else {
+            followInput.value = "";
+            followStatus.hidden = true;
+          }
+        } catch (err) {
+          followStatus.textContent = (err && err.message) || "Follow-up failed — try again.";
         } finally {
           followBtn.disabled = false;
           followBtn.textContent = "Ask";
         }
       });
       root.appendChild(followForm);
+      root.appendChild(followStatus);
     }
 
     let currentIdx = 0;

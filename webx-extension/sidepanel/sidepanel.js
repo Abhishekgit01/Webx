@@ -3245,10 +3245,14 @@ function bindEvents() {
             follow_up: q,
           });
           if (fu && fu.ok && fu.spec) {
+            fu.spec.follow_up = fu.spec.follow_up || q;
             renderSpec(fu.spec);
             if (fu.receipt) updateReceiptTicket(fu.receipt);
             if (activeExplainerController) activeExplainerController.play();
+            return true;
           }
+          showToast((fu && fu.error) || "Could not answer follow-up.", true);
+          return false;
         },
       });
     };
