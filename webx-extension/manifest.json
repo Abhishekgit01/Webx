@@ -18,7 +18,8 @@
     {
       "resources": [
         "rules/consent/rules.json",
-        "rules/tracker_entities.json"
+        "rules/tracker_entities.json",
+        "cmp_rules.json"
       ],
       "matches": [
         "http://*/*",

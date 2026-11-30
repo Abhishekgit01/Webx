@@ -154,6 +154,61 @@
       return svg;
     }
 
+    if (preset === "flowchart") {
+      const steps = ["Input", "Process", "Verify", "Output"];
+      steps.forEach((lbl, idx) => {
+        const x = 22 + idx * 94;
+        svg.appendChild(svgEl("rect", { x, y: 96, width: 74, height: 44, rx: 10, fill: "#064e3b", stroke: "#34d399", "stroke-width": 2 }));
+        const t = svgEl("text", { x: x + 37, y: 122, "text-anchor": "middle", fill: "#ecfdf5", "font-size": "11", "font-weight": "700" });
+        t.textContent = lbl;
+        svg.appendChild(t);
+        if (idx < steps.length - 1) {
+          svg.appendChild(svgEl("line", { x1: x + 74, y1: 118, x2: x + 94, y2: 118, stroke: "#34d399", "stroke-width": 2.2 }));
+        }
+      });
+      return svg;
+    }
+
+    if (preset === "sequence") {
+      [75, 200, 325].forEach((x, idx) => {
+        svg.appendChild(svgEl("rect", { x: x - 34, y: 20, width: 68, height: 26, rx: 8, fill: "#1e293b", stroke: "#34d399", "stroke-width": 1.6 }));
+        const t = svgEl("text", { x, y: 37, "text-anchor": "middle", fill: "#f8fafc", "font-size": "10", "font-weight": "700" });
+        t.textContent = ["User", "Bridge", "Local AI"][idx];
+        svg.appendChild(t);
+        svg.appendChild(svgEl("line", { x1: x, y1: 46, x2: x, y2: 215, stroke: "#475569", "stroke-dasharray": "5 4", "stroke-width": 1.6 }));
+      });
+      svg.appendChild(svgEl("line", { x1: 75, y1: 88, x2: 200, y2: 88, stroke: "#34d399", "stroke-width": 2.4 }));
+      svg.appendChild(svgEl("line", { x1: 200, y1: 132, x2: 325, y2: 132, stroke: "#34d399", "stroke-width": 2.4 }));
+      svg.appendChild(svgEl("line", { x1: 325, y1: 176, x2: 75, y2: 176, stroke: "#38bdf8", "stroke-dasharray": "6 4", "stroke-width": 2 }));
+      return svg;
+    }
+
+    if (preset === "timeline_gantt") {
+      [0, 1, 2].forEach((i) => {
+        const y = 52 + i * 54;
+        const w = 120 + i * 40;
+        const x = 40 + i * 70;
+        svg.appendChild(svgEl("rect", { x, y, width: w, height: 28, rx: 8, fill: "#059669", stroke: "#a7f3d0", "stroke-width": 1.5 }));
+        const t = svgEl("text", { x: x + 12, y: y + 18, fill: "#ffffff", "font-size": "11", "font-weight": "700" });
+        t.textContent = `Phase ${i + 1}`;
+        svg.appendChild(t);
+      });
+      return svg;
+    }
+
+    if (preset === "state_machine") {
+      const states = [{ x: 85, y: 120, l: "Idle" }, { x: 200, y: 65, l: "Active" }, { x: 315, y: 120, l: "Verified" }];
+      svg.appendChild(svgEl("line", { x1: 85, y1: 120, x2: 200, y2: 65, stroke: "#34d399", "stroke-width": 2 }));
+      svg.appendChild(svgEl("line", { x1: 200, y1: 65, x2: 315, y2: 120, stroke: "#34d399", "stroke-width": 2 }));
+      states.forEach((st) => {
+        svg.appendChild(svgEl("circle", { cx: st.x, cy: st.y, r: 28, fill: "#064e3b", stroke: "#34d399", "stroke-width": 2.2 }));
+        const t = svgEl("text", { x: st.x, y: st.y + 4, "text-anchor": "middle", fill: "#ecfdf5", "font-size": "11", "font-weight": "700" });
+        t.textContent = st.l;
+        svg.appendChild(t);
+      });
+      return svg;
+    }
+
     // Default layers / annotated_photo diagram
     const scale = 0.85 + norm * 0.25;
     const widths = [250, 210, 170];
@@ -378,6 +433,32 @@
     controlsRow.appendChild(speakerBadge);
     controlsRow.appendChild(eq);
     controlsRow.appendChild(turnCounter);
+    if (global.WebxVoiceBargeIn && handlers.onFollowUp) {
+      const bargeBtn = el("button", "wx-explainer-nav-btn", "Hands-free barge-in");
+      bargeBtn.type = "button";
+      bargeBtn.setAttribute("aria-pressed", "false");
+      let bargeCtrl = null;
+      bargeBtn.addEventListener("click", async () => {
+        if (bargeCtrl && bargeCtrl.isActive()) {
+          bargeCtrl.stop();
+          bargeBtn.setAttribute("aria-pressed", "false");
+          bargeBtn.textContent = "Hands-free barge-in";
+          return;
+        }
+        bargeCtrl = global.WebxVoiceBargeIn.createController({
+          onBargeInStart: () => stopPlayback(),
+          onStatus: (st) => {
+            if (st) bargeBtn.textContent = st;
+          },
+          onTranscript: (txt) => {
+            if (handlers.onFollowUp) handlers.onFollowUp(txt, spec);
+          },
+        });
+        const ok = await bargeCtrl.start();
+        bargeBtn.setAttribute("aria-pressed", String(Boolean(ok)));
+      });
+      controlsRow.appendChild(bargeBtn);
+    }
     audioBar.appendChild(controlsRow);
 
     const subtitleLine = el("p", "wx-explainer-live-line", turns[0] ? turns[0].text : "");

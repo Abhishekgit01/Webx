@@ -21,7 +21,10 @@ DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "gemma3:4b"
 WIKI_USER_AGENT = "WebxVisualExplainer/1.0 (https://github.com/webx-local; local-first)"
 
-VALID_PRESETS = ("black_hole", "tree_graph", "cycle_flow", "layers", "annotated_photo")
+VALID_PRESETS = (
+    "black_hole", "tree_graph", "cycle_flow", "layers", "annotated_photo",
+    "flowchart", "sequence", "timeline_gantt", "state_machine",
+)
 VALID_SLIDER_EFFECTS = ("radius", "depth", "speed", "scale")
 
 _TOPIC_PREFIX_RE = re.compile(

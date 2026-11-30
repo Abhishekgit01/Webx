@@ -1,0 +1,14 @@
+{
+  "version": "1.0",
+  "rules": [
+    { "cmp": "OneTrust", "selectors": ["#onetrust-reject-all-handler", ".ot-pc-refuse-all-handler", "button[id*='onetrust-reject']"] },
+    { "cmp": "Cookiebot", "selectors": ["#CybotCookiebotDialogBodyButtonDecline", "a#CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll"] },
+    { "cmp": "Quantcast/TCF", "selectors": [".qc-cmp2-summary-buttons button[mode='secondary']", "button[aria-label*='Disagree']", "button[aria-label*='Reject all']"] },
+    { "cmp": "Didomi", "selectors": ["#didomi-notice-disagree-button", "button.didomi-continue-without-agreeing"] },
+    { "cmp": "TrustArc", "selectors": [".truste_popframe .rejectAll", "a.call[role='button'][id*='reject']"] },
+    { "cmp": "Sourcepoint", "selectors": ["button[title*='Reject']", "button.sp_choice_type_13"] },
+    { "cmp": "Complianz", "selectors": [".cmplz-deny", "button.cmplz-btn.cmplz-deny"] },
+    { "cmp": "CookieYes", "selectors": [".cky-btn-reject", "button[data-cky-tag='reject-button']"] },
+    { "cmp": "India-Ecommerce", "selectors": ["[data-testid='cookie-reject']", "button[data-action='reject-cookies']", ".cookie-banner button.reject", "#cookie-decline"] }
+  ]
+}

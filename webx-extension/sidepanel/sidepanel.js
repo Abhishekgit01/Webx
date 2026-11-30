@@ -1080,6 +1080,17 @@ async function submitCommand(text, options = {}) {
   const transcript = $("transcript");
   if (transcript) transcript.textContent = `“${command}”`;
 
+  if (/^(?:mission\s*:|run\s+full\s+mission\b|mission\s+mode\b)/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    const goal = command.replace(/^mission\s*:\s*/i, "").trim() || "Full Webx Mission";
+    return runUnifiedMissionUi(goal);
+  }
+  if (/^(?:web\s+to\s+mindmap|generate\s+mindmap|mindmap)\b/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return runMindmapUi({ goal: command });
+  }
   if (/^(?:show\s+numbers|click\s+numbers)$/i.test(command)) {
     const input = $("command-input");
     if (input) input.value = "";
@@ -2652,7 +2663,7 @@ function bindEvents() {
   window.__webxRefreshBrief = refreshPageBrief;
 
   function setActiveStageCard(activeId) {
-    for (const id of ["tab-organizer-card", "tab-briefing-card", "canvas-stage-card", "explainer-stage-card"]) {
+    for (const id of ["tab-organizer-card", "tab-briefing-card", "canvas-stage-card", "explainer-stage-card", "mindmap-stage-card"]) {
       const node = $(id);
       if (node) node.hidden = id !== activeId;
     }
@@ -3461,6 +3472,143 @@ function bindEvents() {
     });
   }
   refreshWorkspacesList();
+
+  // --- Mega-Pack 2: Mindmap, File Dropzone & Unified Mission Mode ---
+  async function runMindmapUi(opts = {}) {
+    const card = $("mindmap-stage-card");
+    const statusEl = $("mindmap-status");
+    const mount = $("mindmap-mount");
+    if (!card || !mount) return null;
+    if ($("empty-state")) $("empty-state").hidden = true;
+    setActiveStageCard("mindmap-stage-card");
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Generating hierarchical Mindmap…";
+    }
+    mount.textContent = "";
+    const res = await send("mindmap:generate", opts).catch(() => null);
+    if (!res || !res.ok || !res.tree) {
+      if (statusEl) statusEl.textContent = "Could not generate mindmap.";
+      return res;
+    }
+    if (statusEl) statusEl.hidden = true;
+    if (window.WebxMindmapRenderer) {
+      window.WebxMindmapRenderer.render(mount, res.tree, {
+        onFocusTab: (tabId) => send("tab:focus", { tabId }).catch(() => { }),
+        onExplainNode: (node) => runVisualExplainerUi(node.label, { context: node.detail || "" }),
+      });
+    }
+    return res;
+  }
+  window.__webxOpenMindmap = runMindmapUi;
+
+  if ($("sp-mindmap-btn")) $("sp-mindmap-btn").addEventListener("click", () => runMindmapUi());
+  if ($("mindmap-expand-btn")) {
+    $("mindmap-expand-btn").addEventListener("click", () => {
+      if (chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: chrome.runtime.getURL("workspace.html?mode=mindmap"), active: true }).catch(() => { });
+      }
+    });
+  }
+
+  let lastDropzoneDoc = null;
+  async function handleDropzoneFile(file) {
+    if (!file) return null;
+    const statusEl = $("dropzone-status");
+    const actsEl = $("dropzone-actions");
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = `Ingesting ${file.name} locally…`;
+    }
+    const b64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("File read failed"));
+      reader.readAsDataURL(file);
+    });
+    const res = await send("dropzone:ingest", { filename: file.name, content_b64: b64, mime_type: file.type || "" }).catch(() => null);
+    if (!res || !res.ok) {
+      if (statusEl) statusEl.textContent = (res && res.error) || "Ingestion failed.";
+      return res;
+    }
+    lastDropzoneDoc = res;
+    if (res.receipt) updateReceiptTicket(res.receipt);
+    if (statusEl) statusEl.textContent = `Ready: ${res.filename} (${res.file_kind})`;
+    if (actsEl) actsEl.hidden = false;
+    return res;
+  }
+
+  if ($("dropzone-file-input")) {
+    $("dropzone-file-input").addEventListener("change", (e) => {
+      const f = e.target && e.target.files && e.target.files[0];
+      if (f) handleDropzoneFile(f);
+    });
+  }
+  if ($("dropzone-area")) {
+    $("dropzone-area").addEventListener("dragover", (e) => { e.preventDefault(); });
+    $("dropzone-area").addEventListener("drop", (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleDropzoneFile(f);
+    });
+  }
+  if ($("dropzone-autofill-btn")) {
+    $("dropzone-autofill-btn").addEventListener("click", async () => {
+      if (!lastDropzoneDoc) return;
+      const r = await send("dropzone:autofill", { fields: lastDropzoneDoc.fields || {} }).catch(() => null);
+      if (r && r.ok) showToast(`Autofilled ${r.filledCount || 0} field(s) from ${lastDropzoneDoc.filename}`);
+      else showToast((r && r.error) || "No matching form fields found.", true);
+    });
+  }
+  if ($("dropzone-mindmap-btn")) {
+    $("dropzone-mindmap-btn").addEventListener("click", () => {
+      if (!lastDropzoneDoc) return;
+      runMindmapUi({ doc_title: lastDropzoneDoc.filename, doc_text: lastDropzoneDoc.text || "" });
+    });
+  }
+  if ($("dropzone-explain-btn")) {
+    $("dropzone-explain-btn").addEventListener("click", () => {
+      if (!lastDropzoneDoc) return;
+      runVisualExplainerUi(lastDropzoneDoc.filename, { context: lastDropzoneDoc.text || "" });
+    });
+  }
+
+  async function runUnifiedMissionUi(goal = "Full Webx Mission") {
+    const card = $("mission-stepper-card");
+    const statusEl = $("mission-status");
+    const listEl = $("mission-stepper-list");
+    if (card) card.hidden = false;
+    if (statusEl) statusEl.textContent = "Running…";
+    if (listEl) {
+      listEl.textContent = "";
+      ["Organize Tabs", "Disarm Traps", "Analyze Tabs", "Generate Mindmap", "Juno & Mira Summary"].forEach((lbl, idx) => {
+        const li = document.createElement("li");
+        li.className = "step";
+        li.textContent = `${idx + 1}/5 · ${lbl}…`;
+        listEl.appendChild(li);
+      });
+    }
+    const res = await send("mission:unified", { goal }).catch(() => null);
+    if (!res || !res.ok) {
+      if (statusEl) statusEl.textContent = "Failed";
+      return res;
+    }
+    if (statusEl) statusEl.textContent = "5/5 Complete";
+    if (listEl && Array.isArray(res.steps)) {
+      listEl.textContent = "";
+      res.steps.forEach((st) => {
+        const li = document.createElement("li");
+        li.className = "step";
+        li.textContent = `${st.step}/5 ${st.ok ? "✓" : "•"} ${st.name}`;
+        listEl.appendChild(li);
+      });
+    }
+    if (res.receipt) updateReceiptTicket(res.receipt);
+    showToast("Unified Mission complete · Receipt signed");
+    return res;
+  }
+  window.__webxRunUnifiedMission = runUnifiedMissionUi;
+  if ($("sp-mission-btn")) $("sp-mission-btn").addEventListener("click", () => runUnifiedMissionUi("Full Webx Mission"));
 
   if ($("canvas-expand-btn")) {
     $("canvas-expand-btn").addEventListener("click", () => {

@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "mindmap_svg_rects": 3,
+  "dropzone_actions_visible": true,
+  "mission_status": "5/5 Complete",
+  "overflow_at_360": false,
+  "receipt_actions": [
+    "file_dropzone_ingest",
+    "tabs_organize",
+    "tts_speak",
+    "trap_disarm",
+    "task_mode_answer",
+    "tab_briefing",
+    "unified_mission"
+  ]
+}

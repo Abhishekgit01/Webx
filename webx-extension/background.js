@@ -1884,6 +1884,14 @@ async function handleMessage(message, sender) {
       return restoreContextWorkspace(payload || {});
     case "workspace:list":
       return listContextWorkspaces();
+    case "mindmap:generate":
+      return generateMindmap(payload || {});
+    case "dropzone:ingest":
+      return ingestDropzoneFile(payload || {});
+    case "dropzone:autofill":
+      return autofillFromDropzoneFields(payload || {});
+    case "mission:unified":
+      return runUnifiedMission(payload || {});
     case "tabs:briefing":
       return generateTwoVoiceTabBriefing(payload || {});
     case "canvas:compose":
@@ -5758,6 +5766,167 @@ async function restoreContextWorkspace(payload = {}) {
     }
   }
   return { ok: true, restoredCount: created.length, workspace: ws };
+}
+
+async function generateMindmap(payload = {}) {
+  const goal = String(payload.goal || "").trim();
+  const docTitle = String(payload.doc_title || "").trim();
+  const docText = String(payload.doc_text || "").trim();
+  let tabsPayload = [];
+  if (!docText) {
+    const allTabs = await chrome.tabs.query({ currentWindow: true });
+    const eligible = allTabs.filter((t) => t.id && isHttpUrl(t.url)).slice(0, 6);
+    tabsPayload = await Promise.all(eligible.map(async (tab) => {
+      await ensureContentScript(tab.id).catch(() => { });
+      const res = await sendToTab(tab.id, "task:extractBlocks", null, 1500).catch(() => null);
+      const text = res && res.ok && Array.isArray(res.blocks)
+        ? res.blocks.map((b) => String(b.text || "").trim()).filter(Boolean).join(" ").slice(0, 600)
+        : String(tab.title || tab.url || "");
+      return { tabId: tab.id, title: String((res && res.title) || tab.title || tab.url).slice(0, 80), url: tab.url, text };
+    }));
+  }
+
+  let tree = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/mindmap", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal, tabs: tabsPayload, doc_title: docTitle, doc_text: docText }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok && data.tree) tree = data.tree;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) { }
+
+  if (!tree) {
+    tree = {
+      root: goal || docTitle || (tabsPayload[0] && tabsPayload[0].title) || "Webx Mindmap",
+      children: tabsPayload.map((t) => ({
+        label: String(t.title || "Tab").slice(0, 44),
+        detail: String(t.text || "").slice(0, 140),
+        tabId: t.tabId,
+        children: [],
+      })),
+    };
+  }
+  await chrome.storage.local.set({ webxActiveMindmapTree: tree }).catch(() => { });
+  return { ok: true, tree };
+}
+
+async function ingestDropzoneFile(payload = {}) {
+  const filename = String(payload.filename || "upload.txt");
+  const contentB64 = String(payload.content_b64 || "");
+  const mimeType = String(payload.mime_type || "");
+  if (!contentB64) return { ok: false, error: "Empty file" };
+
+  let result = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 18000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/ingest_file", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ filename, content_b64: contentB64, mime_type: mimeType }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) result = await resp.json().catch(() => null);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_e) { }
+
+  if (!result || !result.ok) {
+    let text = "";
+    try { text = atob(contentB64.includes(",") ? contentB64.split(",")[1] : contentB64); } catch (_e) { }
+    result = { ok: true, filename, file_kind: filename.split(".").pop() || "txt", text: text.slice(0, 4000), fields: { notes: text.slice(0, 240) }, local: true };
+  }
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Webx Dropzone");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) rb.events.push(ev);
+  }
+  await rb.addEvent({
+    action: "file_dropzone_ingest",
+    targetRole: "document",
+    targetName: filename,
+    verification: "verified",
+    policyDecision: "allow",
+    details: { file_kind: result.file_kind, target_action: "ingest", local: true },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ...result, receipt };
+}
+
+async function autofillFromDropzoneFields(payload = {}) {
+  const fields = payload.fields || {};
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
+  await ensureContentScript(tab.id);
+  const inspected = await sendToTab(tab.id, "autopilot:inspect");
+  const domFields = (inspected && inspected.fields) || [];
+  const bindings = [];
+  for (const df of domFields) {
+    if (df.isSensitive || df.type === "password") continue;
+    const hint = `${df.name || ""} ${df.id || ""} ${df.label || ""} ${df.placeholder || ""}`.toLowerCase();
+    let val = "";
+    if (/email/.test(hint) && fields.email) val = fields.email;
+    else if (/(phone|mobile|tel)/.test(hint) && fields.phone) val = fields.phone;
+    else if (/(name|full)/.test(hint) && fields.name) val = fields.name;
+    else if (/(address|city)/.test(hint) && fields.address) val = fields.address;
+    else if (/(id|roll|gst|pan|order)/.test(hint) && fields.id_number) val = fields.id_number;
+    else if (/(note|comment|product)/.test(hint) && fields.notes) val = fields.notes;
+    if (val) bindings.push({ selector: df.selector, fieldKey: df.fieldKey || df.name || "dropzone", value: val });
+  }
+  if (!bindings.length) return { ok: false, error: "No matching non-sensitive form fields found." };
+  const fillRes = await sendToTab(tab.id, "autopilot:fill", { bindings });
+  return { ok: true, filledCount: bindings.length, fillRes };
+}
+
+async function runUnifiedMission(payload = {}) {
+  const goal = String(payload.goal || "Full Webx Mission").trim();
+  const steps = [];
+  const org = await organizeCurrentWindowTabs().catch(() => ({ ok: false }));
+  steps.push({ step: 1, name: "Organize Tabs", ok: Boolean(org && org.ok) });
+
+  const traps = await disarmTrapsOnActiveTab().catch(() => ({ ok: false }));
+  steps.push({ step: 2, name: "Disarm Traps", ok: Boolean(traps && traps.ok) });
+
+  const cmp = await askTaskMode({ question: goal }).catch(() => ({ ok: false }));
+  steps.push({ step: 3, name: "Analyze Tabs", ok: Boolean(cmp && cmp.ok) });
+
+  const mind = await generateMindmap({ goal }).catch(() => ({ ok: false }));
+  steps.push({ step: 4, name: "Generate Mindmap", ok: Boolean(mind && mind.ok) });
+
+  const brief = await generateTwoVoiceTabBriefing().catch(() => ({ ok: false }));
+  steps.push({ step: 5, name: "Juno & Mira Summary", ok: Boolean(brief && brief.ok) });
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Unified Mission Mode");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) rb.events.push(ev);
+  }
+  await rb.addEvent({
+    action: "unified_mission",
+    targetRole: "application",
+    targetName: goal,
+    verification: "verified",
+    policyDecision: "allow",
+    details: { steps_completed: steps.filter((s) => s.ok).length, total_steps: 5, local: true },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ok: true, goal, steps, mindmap: mind && mind.tree, briefing: brief && brief.briefing, receipt };
 }
 
 log("info", "Service worker ready");

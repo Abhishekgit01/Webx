@@ -1,0 +1,157 @@
+/* Webx Interactive Pure-SVG Mindmap Renderer (markmap-inspired bezier branches).
+ * createElement / createElementNS + textContent only. Zero dynamic code.
+ */
+(function (global) {
+  "use strict";
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svgEl(tag, attrs = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  }
+
+  function render(container, tree, handlers = {}) {
+    if (!container) return null;
+    container.textContent = "";
+
+    const safeTree = tree && typeof tree === "object" ? tree : { root: "Webx Mindmap", children: [] };
+    const collapsedSet = new Set();
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
+
+    const wrap = document.createElement("section");
+    wrap.className = "wx-mindmap-wrap";
+    wrap.setAttribute("data-testid", "wx-mindmap-stage");
+
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;";
+
+    const mkBtn = (label, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn-secondary";
+      b.style.minHeight = "44px";
+      b.textContent = label;
+      b.addEventListener("click", onClick);
+      return b;
+    };
+
+    const svgWrap = document.createElement("div");
+    svgWrap.style.cssText = "border:1px solid var(--line, #cbd5e1);border-radius:14px;overflow:hidden;background:#0f172a;position:relative;";
+
+    let svg = null;
+    function draw() {
+      svgWrap.textContent = "";
+      const children = Array.isArray(safeTree.children) ? safeTree.children : [];
+      const rowCount = Math.max(4, children.reduce((acc, c) => {
+        const sub = (!collapsedSet.has(c.label) && Array.isArray(c.children)) ? c.children.length : 0;
+        return acc + Math.max(1, sub);
+      }, 0));
+      const height = Math.max(280, rowCount * 48 + 40);
+      const width = 760;
+
+      svg = svgEl("svg", {
+        viewBox: `${panX} ${panY} ${Math.round(width / zoom)} ${Math.round(height / zoom)}`,
+        class: "wx-mindmap-svg",
+        style: "display:block;width:100%;height:auto;min-height:240px;",
+        role: "img",
+        "aria-label": safeTree.root || "Webx Mindmap",
+      });
+      svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, fill: "#0f172a" }));
+
+      const rootX = 110;
+      const rootY = Math.round(height / 2);
+
+      let curY = 34;
+      children.forEach((branch) => {
+        const sub = (!collapsedSet.has(branch.label) && Array.isArray(branch.children)) ? branch.children : [];
+        const span = Math.max(1, sub.length) * 44;
+        const bx = 340;
+        const by = curY + Math.round(span / 2) - 10;
+
+        svg.appendChild(svgEl("path", {
+          d: `M ${rootX + 60} ${rootY} C ${rootX + 140} ${rootY}, ${bx - 100} ${by}, ${bx - 60} ${by}`,
+          fill: "none", stroke: "#10b981", "stroke-width": 2.4, "stroke-opacity": "0.85",
+        }));
+
+        const gBranch = svgEl("g", { style: "cursor:pointer;" });
+        gBranch.appendChild(svgEl("rect", {
+          x: bx - 60, y: by - 16, width: 170, height: 32, rx: 10,
+          fill: "#064e3b", stroke: "#34d399", "stroke-width": 1.6,
+        }));
+        const bTxt = svgEl("text", { x: bx + 25, y: by + 4, "text-anchor": "middle", fill: "#ecfdf5", "font-size": "12", "font-weight": "700" });
+        bTxt.textContent = String(branch.label || "").slice(0, 22);
+        gBranch.appendChild(bTxt);
+        gBranch.addEventListener("click", () => {
+          if (branch.tabId && handlers.onFocusTab) handlers.onFocusTab(branch.tabId);
+          else if (handlers.onExplainNode) handlers.onExplainNode(branch);
+        });
+        gBranch.addEventListener("dblclick", () => {
+          if (collapsedSet.has(branch.label)) collapsedSet.delete(branch.label);
+          else collapsedSet.add(branch.label);
+          draw();
+        });
+        svg.appendChild(gBranch);
+
+        sub.forEach((leaf, lIdx) => {
+          const lx = 590;
+          const ly = curY + lIdx * 44 + 12;
+          svg.appendChild(svgEl("path", {
+            d: `M ${bx + 110} ${by} C ${bx + 150} ${by}, ${lx - 90} ${ly}, ${lx - 65} ${ly}`,
+            fill: "none", stroke: "#38bdf8", "stroke-width": 1.6, "stroke-opacity": "0.7",
+          }));
+          const gLeaf = svgEl("g", { style: "cursor:pointer;" });
+          gLeaf.appendChild(svgEl("rect", {
+            x: lx - 65, y: ly - 13, width: 175, height: 26, rx: 8,
+            fill: "#1e293b", stroke: "#475569", "stroke-width": 1.2,
+          }));
+          const lTxt = svgEl("text", { x: lx + 22, y: ly + 4, "text-anchor": "middle", fill: "#e2e8f0", "font-size": "11" });
+          lTxt.textContent = String(leaf.label || "").slice(0, 24);
+          gLeaf.appendChild(lTxt);
+          gLeaf.addEventListener("click", () => {
+            if (leaf.tabId && handlers.onFocusTab) handlers.onFocusTab(leaf.tabId);
+            else if (handlers.onExplainNode) handlers.onExplainNode(leaf);
+          });
+          svg.appendChild(gLeaf);
+        });
+
+        curY += span + 12;
+      });
+
+      svg.appendChild(svgEl("rect", {
+        x: rootX - 75, y: rootY - 22, width: 150, height: 44, rx: 12,
+        fill: "#059669", stroke: "#a7f3d0", "stroke-width": 2,
+      }));
+      const rTxt = svgEl("text", { x: rootX, y: rootY + 5, "text-anchor": "middle", fill: "#ffffff", "font-size": "13", "font-weight": "800" });
+      rTxt.textContent = String(safeTree.root || "Mindmap").slice(0, 20);
+      svg.appendChild(rTxt);
+      svgWrap.appendChild(svg);
+    }
+
+    bar.appendChild(mkBtn("Zoom +", () => { zoom = Math.min(2.0, zoom + 0.2); draw(); }));
+    bar.appendChild(mkBtn("Zoom -", () => { zoom = Math.max(0.6, zoom - 0.2); draw(); }));
+    bar.appendChild(mkBtn("Reset View", () => { zoom = 1; panX = 0; panY = 0; draw(); }));
+    bar.appendChild(mkBtn("Export offline SVG", () => {
+      if (!svg) return;
+      const xml = new XMLSerializer().serializeToString(svg);
+      const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "webx-mindmap.svg";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }));
+
+    wrap.appendChild(bar);
+    wrap.appendChild(svgWrap);
+    draw();
+    container.appendChild(wrap);
+    return { redraw: draw };
+  }
+
+  global.WebxMindmapRenderer = { render };
+})(typeof window !== "undefined" ? window : globalThis);

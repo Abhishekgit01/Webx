@@ -24,6 +24,8 @@ import uuid
 
 from webx.canvas_gen import CanvasComposer
 from webx.cursor_explain import CursorExplainEngine
+from webx.doc_dropzone import DocDropzoneEngine
+from webx.mindmap_gen import MindmapGenerator
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
@@ -159,6 +161,8 @@ def create_bridge_server(
     canvas_composer: Any | None = None,
     visual_explainer: Any | None = None,
     video_timemachine: Any | None = None,
+    mindmap_generator: Any | None = None,
+    doc_dropzone: Any | None = None,
     cache_dir: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
@@ -178,6 +182,8 @@ def create_bridge_server(
     canvas = canvas_composer or CanvasComposer(model=DEFAULT_OLLAMA_MODEL)
     visual = visual_explainer or VisualExplainerEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
     video_tm = video_timemachine or VideoTimeMachineEngine(model=DEFAULT_OLLAMA_MODEL)
+    mindmap_gen = mindmap_generator or MindmapGenerator(model=DEFAULT_OLLAMA_MODEL)
+    dropzone = doc_dropzone or DocDropzoneEngine(model=DEFAULT_OLLAMA_MODEL)
     visual_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
     visual_cache_lock = threading.Lock()
     visual_disk_dir = resolved_cache_dir / "visual"
@@ -435,6 +441,34 @@ def create_bridge_server(
                         "hostname": "",
                         "safety": "Unverified",
                     })
+                return
+
+            if path == "/mindmap":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                tabs = data.get("tabs") if isinstance(data.get("tabs"), list) else []
+                goal = str(data.get("goal") or "")
+                doc_title = str(data.get("doc_title") or "")
+                doc_text = str(data.get("doc_text") or "")
+                res = mindmap_gen.generate(goal=goal, tabs=tabs, doc_title=doc_title, doc_text=doc_text)
+                self._send_json(200, res)
+                return
+
+            if path == "/ingest_file":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                filename = str(data.get("filename") or "upload.txt")
+                content_b64 = str(data.get("content_b64") or "")
+                mime_type = str(data.get("mime_type") or "")
+                if not content_b64:
+                    self._send_json(400, {"ok": False, "error": "Missing content_b64"})
+                    return
+                res = dropzone.ingest(filename=filename, content_b64=content_b64, mime_type=mime_type)
+                self._send_json(200 if res.get("ok") else 400, res)
                 return
 
             if path == "/mcp/dispatch":

@@ -16,10 +16,27 @@
   const mode = new URLSearchParams(window.location.search).get("mode") || "canvas";
   let activeSpec = null;
   try {
-    const key = mode === "explainer" ? "webxActiveExplainerSpec" : "webxActiveCanvasSpec";
+    const key = mode === "explainer" ? "webxActiveExplainerSpec" : mode === "mindmap" ? "webxActiveMindmapTree" : "webxActiveCanvasSpec";
     const stored = await chrome.storage.local.get(key);
     activeSpec = stored && stored[key];
   } catch (_e) { }
+
+  if (mode === "mindmap" && activeSpec && mount && window.WebxMindmapRenderer) {
+    if (speakBtn) speakBtn.hidden = true;
+    window.WebxMindmapRenderer.render(mount, activeSpec, {
+      onFocusTab: (tabId) => {
+        chrome.runtime.sendMessage({ __webx: true, type: "tab:focus", payload: { tabId } }).catch(() => { });
+      },
+      onExplainNode: (node) => {
+        chrome.runtime.sendMessage({
+          __webx: true,
+          type: "explainer:open",
+          payload: { topic: node.label, context: node.detail || "", openWorkspace: true },
+        }).catch(() => { });
+      },
+    });
+    return;
+  }
 
   if (!activeSpec) {
     const msg = document.createElement("p");

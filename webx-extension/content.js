@@ -490,6 +490,23 @@
     consentInFlight = (async () => {
       const started = Date.now();
 
+      // Tier 0: Declarative cmp_rules.json (OneTrust, Cookiebot, Quantcast, Didomi, TrustArc, Sourcepoint, Complianz, CookieYes, India-Ecommerce)
+      try {
+        const rulesUrl = chrome.runtime.getURL("cmp_rules.json");
+        const r = await fetch(rulesUrl).catch(() => null);
+        const json = r && r.ok ? await r.json().catch(() => null) : null;
+        const rules = Array.isArray(json && json.rules) ? json.rules : [];
+        for (const rule of rules) {
+          for (const sel of rule.selectors || []) {
+            const btn = document.querySelector(sel);
+            if (btn && isVisible(btn)) {
+              btn.click();
+              return { rejected: true, cmp: rule.cmp, method: "cmp_rules_json", verified: true, elapsedMs: Date.now() - started };
+            }
+          }
+        }
+      } catch (_e) { }
+
       // Tier 1: Known-CMP Consent-O-Matic rule interpreter
       try {
         const comResult = await runConsentOMatic();
