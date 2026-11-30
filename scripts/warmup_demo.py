@@ -103,6 +103,40 @@ def main() -> int:
     except Exception:
         _row("Wikipedia REST API", True, "Offline — deterministic black_hole/tree_graph presets ready")
 
+    # 5. Pre-warm /visual_explain ("black hole" & "binary tree") + verify <500ms cache hit
+    for topic in ("black hole", "binary tree"):
+        t0 = time.perf_counter()
+        try:
+            r = httpx.post(
+                f"{BRIDGE_URL}/visual_explain",
+                json={"topic": topic},
+                timeout=90.0,
+            )
+            ms = int((time.perf_counter() - t0) * 1000)
+            ok = r.status_code == 200 and bool(r.json().get("ok"))
+            _row(f"Warm Visual ({topic})", ok, f"{ms} ms")
+            if not ok:
+                all_core_ok = False
+        except Exception as exc:
+            _row(f"Warm Visual ({topic})", False, f"{exc}")
+            all_core_ok = False
+
+    t0 = time.perf_counter()
+    try:
+        r = httpx.post(
+            f"{BRIDGE_URL}/visual_explain",
+            json={"topic": "black hole"},
+            timeout=5.0,
+        )
+        warm_ms = int((time.perf_counter() - t0) * 1000)
+        ok = r.status_code == 200 and warm_ms < 500
+        _row("Cached Visual Hit", ok, f"{warm_ms} ms (< 500 ms target)")
+        if not ok:
+            all_core_ok = False
+    except Exception as exc:
+        _row("Cached Visual Hit", False, f"{exc}")
+        all_core_ok = False
+
     print("============================================================")
     print("STATUS:", "\033[92mSTAGE READY\033[0m" if all_core_ok else "\033[93mCHECK WARNINGS ABOVE\033[0m")
     return 0 if all_core_ok else 1

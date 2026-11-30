@@ -2301,6 +2301,7 @@
 
   function isInsideExcludedContainer(el) {
     if (!el || !el.closest) return false;
+    if (el.closest('[data-webx-ignore="true"], [data-wxh]')) return true;
     const excluded = el.closest("[contenteditable='true'], textarea, pre, code");
     if (!excluded) return false;
     const allowed = el.closest("form, [class*='checkout' i], [id*='checkout' i], [class*='cart' i], [id*='cart' i]");

@@ -1341,6 +1341,18 @@ function bindEvents() {
         ? `TTS: ${ttsCall.model || ttsCall.provider} · Local (${ttsCall.latency_ms || 0}ms)`
         : "TTS: Underdog-Woof (Juno) · Local";
     }
+    const netEl = $("receipt-network-proof");
+    if (netEl) {
+      const evs = Array.isArray(receipt.events) ? receipt.events : [];
+      const hasExternal = evs.some((e) => {
+        const d = e && e.details ? e.details : {};
+        if (d.has_photo === true) return true;
+        const calls = Array.isArray(e && e.provider_calls) ? e.provider_calls : [];
+        return calls.some((c) => c && (c.local === false || (c.scope && c.scope !== "local")));
+      });
+      netEl.textContent = hasExternal ? "Network: Local + external media" : "Network: Local only · 0 external calls";
+      netEl.classList.toggle("receipt-network-local", !hasExternal);
+    }
     if (exportBtn) exportBtn.hidden = false;
     const ticket = $("receipt-ticket-card");
     if (ticket) {

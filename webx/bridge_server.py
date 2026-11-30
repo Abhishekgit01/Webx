@@ -9,9 +9,11 @@ Exposes:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
 import os
 import tempfile
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -23,13 +25,46 @@ from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
 from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
-from webx.visual_explainer import VisualExplainerEngine
+from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
 
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = int(os.getenv("WEBX_BRIDGE_PORT", "8766"))
 DEFAULT_OLLAMA_OPENAI_URL = os.getenv("WEBX_OLLAMA_V1_URL", "http://127.0.0.1:11434/v1")
 DEFAULT_OLLAMA_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+
+
+class _CachedTTSProxy:
+    """Thread-safe LRU cache (max 64 entries) around a TTS provider."""
+
+    def __init__(self, inner: Any, max_entries: int = 64) -> None:
+        self._inner = inner
+        self._max = max_entries
+        self._lock = threading.Lock()
+        self._cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+
+    def health(self) -> dict[str, Any]:
+        return self._inner.health() if hasattr(self._inner, "health") else {"ok": False}
+
+    def warmup(self, voice: str = "") -> bool:
+        return self._inner.warmup(voice=voice) if hasattr(self._inner, "warmup") else False
+
+    def synthesize(self, text: str, voice: str = "") -> bytes:
+        norm_voice = (voice or getattr(self._inner, "voice", "Juno") or "Juno").strip().lower()
+        norm_text = format_for_speech(str(text or "")) or "Done."
+        key = (norm_voice, norm_text)
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                self._cache.move_to_end(key)
+                return cached
+        wav_bytes = self._inner.synthesize(norm_text, voice=voice)
+        with self._lock:
+            self._cache[key] = wav_bytes
+            self._cache.move_to_end(key)
+            while len(self._cache) > self._max:
+                self._cache.popitem(last=False)
+        return wav_bytes
 
 
 class _BridgeLLMRouter:
@@ -83,13 +118,17 @@ def create_bridge_server(
         model=DEFAULT_OLLAMA_MODEL,
         scope="local",
     )
-    tts = tts_provider or WoofLocalTTSProvider(voice="Juno")
+    raw_tts = tts_provider or WoofLocalTTSProvider(voice="Juno")
+    tts = _CachedTTSProxy(raw_tts, max_entries=64)
     stt = stt_provider or WhisperLocalSTTProvider()
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
     vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
     briefing = briefing_engine or TabBriefingEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
     canvas = canvas_composer or CanvasComposer(model=DEFAULT_OLLAMA_MODEL)
     visual = visual_explainer or VisualExplainerEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
+    visual_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+    visual_cache_lock = threading.Lock()
+    VISUAL_CACHE_MAX = 16
 
     class BridgeHandler(BaseHTTPRequestHandler):
         def _send_cors_headers(self) -> None:
@@ -206,10 +245,25 @@ def create_bridge_server(
                 topic = str(data.get("topic") or "").strip()
                 context = str(data.get("context") or "")
                 follow_up = str(data.get("follow_up") or "")
+                nocache = bool(data.get("nocache"))
                 if not topic:
                     self._send_json(400, {"ok": False, "error": "Missing topic"})
                     return
+                cache_key = (clean_topic_query(topic).lower(), follow_up.strip().lower())
+                if not nocache:
+                    with visual_cache_lock:
+                        cached_res = visual_cache.get(cache_key)
+                        if cached_res is not None:
+                            visual_cache.move_to_end(cache_key)
+                            self._send_json(200, {**cached_res, "cached": True})
+                            return
                 res = visual.explain(topic=topic, context=context, follow_up=follow_up)
+                if res.get("ok") and not nocache:
+                    with visual_cache_lock:
+                        visual_cache[cache_key] = res
+                        visual_cache.move_to_end(cache_key)
+                        while len(visual_cache) > VISUAL_CACHE_MAX:
+                            visual_cache.popitem(last=False)
                 self._send_json(200, res)
                 return
 

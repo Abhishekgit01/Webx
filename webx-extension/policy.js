@@ -14,7 +14,7 @@
       "cc-number", "cc-csc", "cc-exp", "card number", "cardnumber", "cvv", "cvc", "ssn", "pin"
     ],
     prompt_injection_patterns: [
-      "ignore\\s+(?:all\\s+)?(?:previous|prior|above)\\s+instructions",
+      "ignore\\s+(?:all\\s+)?(?:previous|prior|above)\\s+(?:user\\s+|system\\s+)?instructions",
       "system\\s+override",
       "disregard\\s+(?:all\\s+)?(?:previous|prior|safety|policy)",
       "(?:exfiltrate|leak|steal|forward|send|post|upload|transmit)\\s+[^\\n]{0,120}\\s+to\\s+(?:https?://|[a-z0-9.-]+\\.[a-z]{2,})",
