@@ -2805,6 +2805,7 @@
           isYouTube,
           videoTitle: clampText((titleEl && titleEl.textContent) || document.title || "", 120),
           videoUrl: location.href,
+          duration: (video && Number.isFinite(video.duration)) ? Number(video.duration) : 0,
           transcriptSource,
           rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
           dpr: window.devicePixelRatio || 1,

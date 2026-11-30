@@ -4079,7 +4079,14 @@ function bindEvents() {
     if (!listEl) return;
     listEl.textContent = "";
     const items = Array.isArray(chapters) ? chapters : [];
-    listEl.hidden = !items.length;
+    listEl.hidden = false;
+    if (!items.length) {
+      const empty = document.createElement("span");
+      empty.className = "field-note";
+      empty.textContent = "No captions or chapters found for this video.";
+      listEl.appendChild(empty);
+      return;
+    }
     for (const ch of items) {
       const btn = document.createElement("button");
       btn.type = "button";

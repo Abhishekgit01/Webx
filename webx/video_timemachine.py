@@ -368,6 +368,7 @@ class VideoTimeMachineEngine:
         captions: list[dict[str, Any]] | None = None,
         transcript_source: str = "",
         title: str = "",
+        duration: float = 0.0,
         max_chapters: int = 8,
     ) -> dict[str, Any]:
         caps, src, vid = self._resolve_captions(
@@ -376,6 +377,19 @@ class VideoTimeMachineEngine:
             transcript_source=transcript_source,
         )
         items = extract_chapters_from_captions(caps, max_chapters=max_chapters)
+        if not items and float(duration or 0) > 20.0:
+            dur = float(duration)
+            labels = ["Opening", "Early Section", "Midpoint", "Late Section", "Final Segment"]
+            items = []
+            for idx, lbl in enumerate(labels):
+                sec = round((dur * 0.85) * (idx / (len(labels) - 1)), 2)
+                items.append({
+                    "start": sec,
+                    "formatted_time": format_timestamp(sec),
+                    "title": lbl,
+                    "summary": f"{lbl} at {format_timestamp(sec)}",
+                })
+            src = "video_duration"
         summary_text = " ".join(c["summary"] for c in items[:5])[:500]
         return {
             "ok": True,

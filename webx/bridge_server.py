@@ -481,12 +481,14 @@ def create_bridge_server(
                 captions = data.get("captions") if isinstance(data.get("captions"), list) else []
                 transcript_source = str(data.get("transcript_source") or "")
                 title = str(data.get("title") or "")
+                duration = float(data.get("duration") or 0.0)
                 max_chapters = int(data.get("max_chapters") or 8)
                 res = video_tm.chapters(
                     video_url=video_url,
                     captions=captions,
                     transcript_source=transcript_source,
                     title=title,
+                    duration=duration,
                     max_chapters=max_chapters,
                 )
                 self._send_json(200, res)

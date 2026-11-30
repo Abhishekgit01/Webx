@@ -5576,6 +5576,7 @@ async function runVideoChapters(payload = {}) {
   const videoUrl = (capRes && capRes.videoUrl) || tab.url || "";
   const domSource = (capRes && capRes.transcriptSource) || "none";
   const title = (capRes && capRes.videoTitle) || tab.title || "Video Lecture";
+  const duration = Number((capRes && capRes.duration) || 0);
 
   let chRes = null;
   await withKeepAlive(async () => {
@@ -5586,7 +5587,7 @@ async function runVideoChapters(payload = {}) {
         const resp = await fetch("http://127.0.0.1:8766/video_chapters", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ video_url: videoUrl, captions, transcript_source: domSource, title }),
+          body: JSON.stringify({ video_url: videoUrl, captions, transcript_source: domSource, title, duration }),
           signal: ctrl.signal,
         });
         if (resp.ok) {
@@ -5600,7 +5601,7 @@ async function runVideoChapters(payload = {}) {
   });
 
   if (!chRes) {
-    const chapters = captions.slice(0, 8).map((c) => {
+    let chapters = captions.slice(0, 8).map((c) => {
       const start = Number(c.start || 0);
       const txt = String(c.text || "").trim();
       return {
@@ -5610,6 +5611,16 @@ async function runVideoChapters(payload = {}) {
         summary: txt.slice(0, 160),
       };
     });
+    let fallbackSrc = domSource;
+    if (!chapters.length && duration > 20) {
+      const labels = ["Opening", "Early Section", "Midpoint", "Late Section", "Final Segment"];
+      chapters = labels.map((lbl, idx) => {
+        const sec = Math.round((duration * 0.85) * (idx / (labels.length - 1)));
+        const fmt = formatTsJs(sec);
+        return { start: sec, formatted_time: fmt, title: lbl, summary: `${lbl} at ${fmt}` };
+      });
+      fallbackSrc = "video_duration";
+    }
     chRes = {
       ok: true,
       video_id: extractYoutubeIdJs(videoUrl),
@@ -5617,7 +5628,7 @@ async function runVideoChapters(payload = {}) {
       chapters,
       captions: captions.slice(0, 60),
       summary_text: chapters.map((c) => c.summary).join(" ").slice(0, 500),
-      transcript_source: domSource,
+      transcript_source: fallbackSrc,
       local: true,
     };
   }
