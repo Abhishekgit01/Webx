@@ -1,0 +1,35 @@
+{
+  "name": "India Checkout Dark-Pattern Shield",
+  "version": "1.0",
+  "rules": [
+    {
+      "id": "in-conv-fee",
+      "category": "hidden_fee",
+      "label": "Hidden Convenience / Platform Fee",
+      "pattern": "(?:convenience|platform|handling)\\s+fee\\s*[:\\-]?\\s*(?:₹|Rs\\.?|INR)",
+      "severity": "warn"
+    },
+    {
+      "id": "in-forced-emi",
+      "category": "forced_emi",
+      "label": "Defaulted EMI / Pay-Later Option",
+      "pattern": "no[\\s-]cost\\s+emi\\s+(?:selected|pre-?selected|default)",
+      "severity": "warn"
+    },
+    {
+      "id": "in-pretic-insurance",
+      "category": "sneak_into_basket",
+      "label": "Pre-ticked Travel / Gadget Insurance",
+      "pattern": "(?:travel|gadget|damage|screen)\\s+(?:insurance|protection)\\s+(?:added|included)",
+      "selector": "input[type='checkbox'][checked][name*='insur'], input[type='checkbox'][checked][id*='protect']",
+      "severity": "high"
+    },
+    {
+      "id": "in-fake-urgency",
+      "category": "fake_urgency",
+      "label": "Fake Countdown / Stock Urgency",
+      "pattern": "(?:only\\s+[12]\\s+left|offer\\s+expires\\s+in\\s+0?\\d:\\d{2}|hurry!\\s+\\d+\\s+people\\s+viewing)",
+      "severity": "info"
+    }
+  ]
+}

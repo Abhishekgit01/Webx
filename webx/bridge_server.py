@@ -23,9 +23,12 @@ from urllib.parse import parse_qs
 import uuid
 
 from webx.canvas_gen import CanvasComposer
+from webx.community_lists import validate_community_trap_list
 from webx.cursor_explain import CursorExplainEngine
 from webx.doc_dropzone import DocDropzoneEngine
+from webx.memory_store import LocalMemoryStore
 from webx.mindmap_gen import MindmapGenerator
+from webx.pocket_export import PocketBundleStore
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
@@ -184,6 +187,8 @@ def create_bridge_server(
     video_tm = video_timemachine or VideoTimeMachineEngine(model=DEFAULT_OLLAMA_MODEL)
     mindmap_gen = mindmap_generator or MindmapGenerator(model=DEFAULT_OLLAMA_MODEL)
     dropzone = doc_dropzone or DocDropzoneEngine(model=DEFAULT_OLLAMA_MODEL)
+    memory_store = LocalMemoryStore(db_path=resolved_cache_dir / "webx_memory.db")
+    pocket_store = PocketBundleStore()
     visual_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
     visual_cache_lock = threading.Lock()
     visual_disk_dir = resolved_cache_dir / "visual"
@@ -258,6 +263,21 @@ def create_bridge_server(
                 with mcp_lock:
                     info = dict(latest_receipt_info)
                 self._send_json(200, info)
+                return
+            if path.startswith("/pocket/") and path.endswith(".wav"):
+                token = path[len("/pocket/"):-len(".wav")]
+                found = pocket_store.get_bundle(token)
+                if not found:
+                    self._send_json(404, {"ok": False, "error": "Pocket bundle expired or not found"})
+                    return
+                fname, wav_bytes = found
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(wav_bytes)))
+                self.end_headers()
+                self.wfile.write(wav_bytes)
                 return
             self._send_json(404, {"ok": False, "error": f"Unknown GET route: {path}"})
 
@@ -469,6 +489,62 @@ def create_bridge_server(
                     return
                 res = dropzone.ingest(filename=filename, content_b64=content_b64, mime_type=mime_type)
                 self._send_json(200 if res.get("ok") else 400, res)
+                return
+
+            if path == "/memory/record":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = memory_store.record(
+                    title=str(data.get("title") or ""),
+                    url=str(data.get("url") or ""),
+                    domain=str(data.get("domain") or ""),
+                    kind=str(data.get("kind") or "page_brief"),
+                    summary=str(data.get("summary") or ""),
+                    prices=data.get("prices") if isinstance(data.get("prices"), list) else [],
+                    shared_fields=data.get("shared_fields") if isinstance(data.get("shared_fields"), list) else [],
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/memory/search":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                q = str(data.get("query") or "")
+                items = memory_store.search(q, limit=int(data.get("limit") or 12))
+                self._send_json(200, {"ok": True, "items": items})
+                return
+
+            if path == "/memory/clear":
+                res = memory_store.clear()
+                self._send_json(200, res)
+                return
+
+            if path == "/pocket/bundle":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                topic = str(data.get("topic") or "briefing")
+                turns = data.get("turns") if isinstance(data.get("turns"), list) else []
+                try:
+                    base = f"http://{server.server_address[0]}:{server.server_address[1]}"
+                    res = pocket_store.create_bundle(topic=topic, turns=turns, base_url=base)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/community/validate":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                    res = validate_community_trap_list(data)
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 return
 
             if path == "/mcp/dispatch":

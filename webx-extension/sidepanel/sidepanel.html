@@ -93,6 +93,9 @@
             <h2 id="approval-title">Needs your approval</h2>
           </div>
           <p class="approval-message" id="approval-message">Review this action before continuing.</p>
+          <div id="guardian-pin-wrap" hidden style="margin:8px 0;">
+            <label class="field"><span>Guardian Family PIN (4 digits)</span><input id="guardian-pin-entry" type="password" inputmode="numeric" maxlength="4" placeholder="••••" /></label>
+          </div>
           <div class="approval-actions">
             <button class="btn-secondary" id="approval-cancel" type="button">Stop</button>
             <button class="btn-primary" id="approval-approve" type="button">Approve &amp; continue</button>
@@ -104,6 +107,7 @@
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <h2 id="page-brief-title">Page Brief</h2>
               <span class="tag" id="page-brief-type">Web Page</span>
+              <span class="tag" id="webmcp-badge">WebMCP</span>
             </div>
             <button class="text-button" id="refresh-brief-btn" type="button">Refresh Brief</button>
           </div>
@@ -120,7 +124,29 @@
             <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
             <button class="brief-pill" id="sp-mindmap-btn" type="button">Web-to-Mindmap</button>
             <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
+            <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
           </div>
+        </section>
+
+        <section class="card glass" id="dev-studio-card" aria-labelledby="dev-studio-title" hidden>
+          <div class="card-head">
+            <h2 id="dev-studio-title">Dev Studio: Site Readiness</h2>
+            <button class="btn-secondary" id="dev-studio-copy-btn" type="button">Copy WebMCP JSON</button>
+          </div>
+          <p class="field-note" id="dev-studio-scores"></p>
+          <pre id="dev-studio-json" style="font-size:11px;max-height:140px;overflow:auto;margin:6px 0 0;"></pre>
+        </section>
+
+        <section class="card" id="memory-card" aria-labelledby="memory-title">
+          <div class="card-head">
+            <h2 id="memory-title">Local Web Memory</h2>
+            <button class="text-button danger" id="memory-clear-btn" type="button">Clear local memory</button>
+          </div>
+          <div class="action-row" style="gap:6px;">
+            <input id="memory-query-input" type="text" placeholder="What did I compare? Which sites got my phone?" style="flex:1 1 160px;min-height:44px;" />
+            <button class="btn-secondary" id="memory-search-btn" type="button">Search</button>
+          </div>
+          <div id="memory-results" style="margin-top:8px;"></div>
         </section>
 
         <section class="card glass" id="mission-stepper-card" aria-labelledby="mission-stepper-title" hidden>
@@ -136,9 +162,12 @@
             <h2 id="dropzone-title">File &amp; Paper Dropzone</h2>
             <span class="tag">Local · Zero Cloud</span>
           </div>
-          <div id="dropzone-area" style="border:1.5px dashed var(--line);border-radius:12px;padding:12px;text-align:center;">
-            <p class="field-note" style="margin:0 0 8px;">Drop PDF, DOCX, PPTX, XLSX, CSV, TXT, or Photo (bill/ID/notes)</p>
-            <input id="dropzone-file-input" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.jpg,.jpeg,.png" style="max-width:100%;" />
+          <div id="dropzone-area"
+            style="border:1.5px dashed var(--line);border-radius:12px;padding:12px;text-align:center;">
+            <p class="field-note" style="margin:0 0 8px;">Drop PDF, DOCX, PPTX, XLSX, CSV, TXT, or Photo (bill/ID/notes)
+            </p>
+            <input id="dropzone-file-input" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.jpg,.jpeg,.png"
+              style="max-width:100%;" />
           </div>
           <p class="field-note" id="dropzone-status" hidden></p>
           <div class="action-row" id="dropzone-actions" style="margin-top:8px;flex-wrap:wrap;" hidden>
@@ -213,6 +242,10 @@
             <span class="tag" id="briefing-progress">Turn 1 of 4</span>
           </div>
           <ol class="briefing-transcript" id="briefing-transcript"></ol>
+          <div class="action-row" style="margin-top:8px;flex-wrap:wrap;gap:6px;">
+            <button class="btn-secondary" id="briefing-pocket-btn" type="button">Export to Phone / Offline WAV</button>
+          </div>
+          <div id="briefing-pocket-mount" style="margin-top:8px;" hidden></div>
         </section>
 
         <section class="card glass" id="mindmap-stage-card" aria-labelledby="mindmap-stage-title" hidden>
@@ -578,6 +611,19 @@
               placeholder="Optional"></label>
           <label class="check-row"><input id="settings-sync" type="checkbox"><span>Sync verified run
               summaries</span></label>
+        </section>
+        <section>
+          <h3>Guardian Mode &amp; Safety</h3>
+          <label class="check-row"><input id="guardian-enabled-toggle" type="checkbox"><span>Enable Guardian Mode (Calm Voice + Trap Shield + Family PIN)</span></label>
+          <div class="action-row" style="gap:6px;margin-top:6px;">
+            <input id="guardian-pin-set" type="password" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" style="flex:1 1 100px;min-height:44px;" />
+            <button class="btn-secondary" id="guardian-save-btn" type="button">Save PIN</button>
+          </div>
+        </section>
+        <section>
+          <h3>Community Trap Rulesets</h3>
+          <p class="field-note" id="community-trap-count">0 active community rules</p>
+          <input id="community-trap-file" type="file" accept=".json" style="max-width:100%;" />
         </section>
       </div>
       <footer class="settings-actions">

@@ -2394,6 +2394,43 @@
       }
     }
 
+    // Community Trap Ruleset matching
+    for (const rule of communityTrapRules) {
+      if (rule.selector) {
+        try {
+          for (const el of document.querySelectorAll(rule.selector)) {
+            if (!isVisible(el) || isInsideExcludedContainer(el) || seenEls.has(el)) continue;
+            seenEls.add(el);
+            lastTrapEntries.push({
+              element: el,
+              kind: rule.category || "community",
+              label: `⚠️ ${rule.label || "Community Trap"}`,
+              severity: rule.severity || "warn",
+              text: clampText(el.innerText || el.textContent || rule.label, 140),
+            });
+          }
+        } catch (_e) { }
+      }
+      if (rule.pattern) {
+        try {
+          const re = new RegExp(rule.pattern, "i");
+          for (const el of document.querySelectorAll("p, span, label, small, li, div")) {
+            if (isInsideExcludedContainer(el) || seenEls.has(el)) continue;
+            const txt = clampText(el.innerText || el.textContent || "", 200);
+            if (!txt || txt.length > 200 || !re.test(txt)) continue;
+            seenEls.add(el);
+            lastTrapEntries.push({
+              element: el,
+              kind: rule.category || "community",
+              label: `⚠️ ${rule.label || "Community Trap"}`,
+              severity: rule.severity || "warn",
+              text: txt,
+            });
+          }
+        } catch (_e) { }
+      }
+    }
+
     // Deduplicate: if both ancestor and descendant match same trap category, keep ONLY innermost leaf block
     const dedupedEntries = [];
     for (let i = 0; i < lastTrapEntries.length; i++) {
@@ -2833,6 +2870,11 @@
         return scanUnitPricesAndFees();
       case "sp:toggleComfort":
         return toggleComfortLens();
+      case "webmcp:inspect":
+        return inspectWebMcpAndReadiness();
+      case "community:reload":
+        await loadCommunityTrapRules();
+        return { ok: true, count: communityTrapRules.length };
       default:
         return { ok: false, error: `Unknown content command: ${type}` };
     }
@@ -3401,6 +3443,55 @@
   })();
 
   // --- Everyday Superpowers (Link Peek, Clip Hopper, Numbered Click, Unit-Price X-Ray, Comfort Lens) ---
+  let communityTrapRules = [];
+  async function loadCommunityTrapRules() {
+    try {
+      const res = await chrome.storage.local.get("webxCommunityTrapRules");
+      communityTrapRules = Array.isArray(res && res.webxCommunityTrapRules) ? res.webxCommunityTrapRules : [];
+    } catch (_e) {
+      communityTrapRules = [];
+    }
+  }
+  loadCommunityTrapRules();
+
+  function inspectWebMcpAndReadiness() {
+    const hasModelContext = typeof navigator !== "undefined" && "modelContext" in navigator;
+    const nativeEls = Array.from(document.querySelectorAll("[toolname]"));
+    const nativeTools = nativeEls.map((el) => ({
+      name: el.getAttribute("toolname") || "tool",
+      description: el.getAttribute("tooldescription") || el.getAttribute("aria-label") || "Native WebMCP tool",
+      inputSchema: { type: "object", properties: {}, required: [] },
+    }));
+    const forms = Array.from(document.querySelectorAll("form")).slice(0, 6).map((f, idx) => {
+      const fields = Array.from(f.querySelectorAll("input, select, textarea")).slice(0, 12).map((inp) => ({
+        name: inp.name || inp.id || inp.placeholder || `field_${idx}`,
+        type: inp.type || "text",
+        placeholder: inp.placeholder || "",
+        required: Boolean(inp.required),
+      }));
+      const isSearch = Boolean(f.querySelector("input[type='search'], input[name*='search' i], input[placeholder*='search' i]"));
+      return { name: f.getAttribute("name") || f.id || `form_${idx + 1}`, label: f.getAttribute("aria-label") || "", is_search: isSearch, fields };
+    });
+    const buttons = Array.from(document.querySelectorAll("button, input[type='submit'], [role='button']"))
+      .filter((b) => isVisible(b))
+      .slice(0, 8)
+      .map((b) => ({ label: clampText(b.innerText || b.textContent || b.value || b.getAttribute("aria-label") || "", 50) }))
+      .filter((b) => b.label);
+    const unlabeledControls = Array.from(document.querySelectorAll("button, input:not([type='hidden']), a[href]"))
+      .filter((el) => isVisible(el) && !clampText(el.innerText || el.textContent || el.getAttribute("aria-label") || el.getAttribute("placeholder") || "", 40))
+      .length;
+    return {
+      ok: true,
+      title: document.title || location.hostname,
+      has_model_context: hasModelContext,
+      native_tools: nativeTools,
+      forms,
+      buttons,
+      unlabeled_controls: unlabeledControls,
+      trap_count: lastTrapEntries.length,
+    };
+  }
+
   let hoveredLinkEl = null;
   let lastPointerPos = { x: 40, y: 80 };
   let lastFocusedInputEl = null;

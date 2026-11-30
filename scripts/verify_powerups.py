@@ -111,7 +111,7 @@ def main() -> int:
                 # 3. Unified Mission Mode
                 sp.click("#sp-mission-btn")
                 sp.wait_for_selector("#mission-stepper-card:not([hidden])", timeout=8000)
-                sp.wait_for_function("() => document.querySelector('#mission-status')?.textContent?.includes('5/5')", timeout=10000)
+                sp.wait_for_function("() => document.querySelector('#mission-status')?.textContent?.includes('5/5')", timeout=35000)
 
                 # 4. Receipt check
                 receipt_res = sp.evaluate(

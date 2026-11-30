@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "dom_untouched": true,
+  "dev_studio_scores": "Overall 71/100 \u00b7 Accessibility 76 \u00b7 Hygiene 46 \u00b7 Agent/WebMCP 90",
+  "memory_hit": true,
+  "guardian_blocked_wrong_pin": true,
+  "community_rules_status": "4 active community rules (1 packs)",
+  "pocket_bundle_bytes": 11084,
+  "overflow_at_360": false
+}

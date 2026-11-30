@@ -1080,6 +1080,11 @@ async function submitCommand(text, options = {}) {
   const transcript = $("transcript");
   if (transcript) transcript.textContent = `“${command}”`;
 
+  if (/^(?:what\s+did\s+i\s+compare|which\s+sites\s+got\s+my\s+phone|find\s+from\s+memory\b)/i.test(command)) {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return runMemorySearchUi(command);
+  }
   if (/^(?:mission\s*:|run\s+full\s+mission\b|mission\s+mode\b)/i.test(command)) {
     const input = $("command-input");
     if (input) input.value = "";
@@ -1678,6 +1683,9 @@ function bindEvents() {
         msg.textContent = `${p.reason} | Target: ${p.target_origin || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
       }
       if (sheet) sheet.hidden = false;
+      send("guardian:get").then((g) => {
+        if ($("guardian-pin-wrap")) $("guardian-pin-wrap").hidden = !(g && g.enabled && g.hasPin);
+      }).catch(() => { });
       if ($("approval-approve")) $("approval-approve").focus();
       narrate(`Stopped before ${res.pendingApproval.fields && res.pendingApproval.fields[0] || res.pendingApproval.action}. Needs your approval to submit.`);
     } else {
@@ -1722,7 +1730,13 @@ function bindEvents() {
     $("approval-approve").addEventListener("click", async () => {
       if (!loopPausedForApproval) return;
       try {
-        const res = await send("loop:resume", { approved: true });
+        const pin = $("guardian-pin-entry") ? $("guardian-pin-entry").value : "";
+        const res = await send("loop:resume", { approved: true, guardianPin: pin });
+        if (res && res.guardianBlocked) {
+          showToast(res.error || "Invalid Family PIN.", true);
+          if (res.receipt) updateReceiptTicket(res.receipt);
+          return;
+        }
         handleLoopResponse(res);
       } catch (err) {
         showToast(messageOf(err), true);
@@ -3609,6 +3623,170 @@ function bindEvents() {
   }
   window.__webxRunUnifiedMission = runUnifiedMissionUi;
   if ($("sp-mission-btn")) $("sp-mission-btn").addEventListener("click", () => runUnifiedMissionUi("Full Webx Mission"));
+
+  // --- Mega-Pack 3: WebMCP Dev Studio, Local SQLite Memory, Guardian Mode, Pocket WAV & Community Lists ---
+  let lastWebMcpResult = null;
+  async function refreshWebMcpBadge() {
+    const badge = $("webmcp-badge");
+    if (!badge) return;
+    const res = await send("webmcp:inspect").catch(() => null);
+    if (!res || !res.ok) {
+      badge.textContent = "WebMCP: Standby";
+      return;
+    }
+    lastWebMcpResult = res;
+    badge.textContent = res.mode === "native" ? "WebMCP: Native" : `WebMCP: Polyfilled (${(res.tools || []).length} tools)`;
+  }
+
+  async function openDevStudioUi() {
+    const card = $("dev-studio-card");
+    const scoresEl = $("dev-studio-scores");
+    const jsonEl = $("dev-studio-json");
+    if (!card) return;
+    card.hidden = false;
+    const res = await send("webmcp:inspect").catch(() => null);
+    if (!res || !res.ok) {
+      if (scoresEl) scoresEl.textContent = "Open an http(s) tab to inspect WebMCP & Site Readiness.";
+      return;
+    }
+    lastWebMcpResult = res;
+    const r = res.readiness || {};
+    if (scoresEl) {
+      scoresEl.textContent = `Overall ${r.overall}/100 · Accessibility ${r.accessibility_score} · Hygiene ${r.dark_pattern_score} · Agent/WebMCP ${r.agent_readiness_score}`;
+    }
+    if (jsonEl) jsonEl.textContent = JSON.stringify(res.tools || [], null, 2);
+  }
+  if ($("sp-dev-studio-btn")) $("sp-dev-studio-btn").addEventListener("click", () => openDevStudioUi());
+  if ($("dev-studio-copy-btn")) {
+    $("dev-studio-copy-btn").addEventListener("click", async () => {
+      if (!lastWebMcpResult) await openDevStudioUi();
+      const txt = JSON.stringify((lastWebMcpResult && lastWebMcpResult.tools) || [], null, 2);
+      try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(txt); } catch (_e) { }
+      showToast("Copied WebMCP JSON ✓");
+    });
+  }
+
+  async function runMemorySearchUi(qOverride) {
+    const q = String(qOverride !== undefined ? qOverride : (($("memory-query-input") && $("memory-query-input").value) || "")).trim();
+    const box = $("memory-results");
+    if (!box) return null;
+    const res = await send("memory:search", { query: q }).catch(() => null);
+    box.textContent = "";
+    const items = (res && res.items) || [];
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "field-note";
+      p.textContent = "No matching local memory entries.";
+      box.appendChild(p);
+      return res;
+    }
+    items.slice(0, 6).forEach((it) => {
+      const row = document.createElement("div");
+      row.style.cssText = "padding:6px 0;border-bottom:1px solid var(--line);font-size:12px;";
+      const strong = document.createElement("strong");
+      strong.textContent = `${it.title} (${it.domain || it.kind})`;
+      const sub = document.createElement("div");
+      sub.className = "field-note";
+      sub.textContent = it.summary || (it.shared_fields || []).join(", ");
+      row.appendChild(strong);
+      row.appendChild(sub);
+      box.appendChild(row);
+    });
+    return res;
+  }
+  if ($("memory-search-btn")) $("memory-search-btn").addEventListener("click", () => runMemorySearchUi());
+  if ($("memory-clear-btn")) {
+    $("memory-clear-btn").addEventListener("click", async () => {
+      await send("memory:clear").catch(() => null);
+      if ($("memory-results")) $("memory-results").textContent = "Local memory wiped.";
+      showToast("Cleared local SQLite memory ✓");
+    });
+  }
+
+  function renderPocketBundleInto(container, res) {
+    if (!container || !res || !res.ok) return;
+    container.hidden = false;
+    container.textContent = "";
+    const link = document.createElement("a");
+    link.href = `data:audio/wav;base64,${res.wav_b64}`;
+    link.download = res.filename || "webx_briefing.wav";
+    link.className = "btn-secondary";
+    link.textContent = `Download ${res.filename || "WAV"} (${Math.round((res.bytes || 0) / 1024)} KB)`;
+    container.appendChild(link);
+    if (Array.isArray(res.qr_matrix)) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const n = res.qr_matrix.length;
+      svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
+      svg.setAttribute("width", "84");
+      svg.setAttribute("height", "84");
+      svg.style.display = "block";
+      svg.style.marginTop = "6px";
+      res.qr_matrix.forEach((row, r) => row.forEach((cell, c) => {
+        if (!cell) return;
+        const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        rect.setAttribute("x", String(c));
+        rect.setAttribute("y", String(r));
+        rect.setAttribute("width", "1");
+        rect.setAttribute("height", "1");
+        rect.setAttribute("fill", "#0F172A");
+        svg.appendChild(rect);
+      }));
+      container.appendChild(svg);
+    }
+  }
+  if ($("briefing-pocket-btn")) {
+    $("briefing-pocket-btn").addEventListener("click", async () => {
+      const turns = briefingState && Array.isArray(briefingState.turns) ? briefingState.turns : [];
+      const res = await send("pocket:bundle", { topic: "tab_briefing", turns }).catch(() => null);
+      if (res && res.ok) renderPocketBundleInto($("briefing-pocket-mount"), res);
+      else showToast((res && res.error) || "No synthesized WAV turns to export yet.", true);
+    });
+  }
+
+  if ($("guardian-save-btn")) {
+    $("guardian-save-btn").addEventListener("click", async () => {
+      const enabled = Boolean($("guardian-enabled-toggle") && $("guardian-enabled-toggle").checked);
+      const pin = ($("guardian-pin-set") && $("guardian-pin-set").value) || "";
+      const r = await send("guardian:save", { enabled, pin }).catch(() => null);
+      if (r && r.ok) showToast(`Guardian Mode ${r.enabled ? "enabled" : "saved"} ✓`);
+      else showToast((r && r.error) || "Enter a 4-digit PIN.", true);
+    });
+  }
+  if ($("guardian-enabled-toggle")) {
+    $("guardian-enabled-toggle").addEventListener("change", async (e) => {
+      await send("guardian:save", { enabled: Boolean(e.target.checked) }).catch(() => null);
+    });
+  }
+  send("guardian:get").then((g) => {
+    if ($("guardian-enabled-toggle") && g) $("guardian-enabled-toggle").checked = Boolean(g.enabled);
+  }).catch(() => { });
+
+  async function refreshCommunityCount() {
+    const r = await send("community:list").catch(() => null);
+    if ($("community-trap-count") && r && r.ok) {
+      $("community-trap-count").textContent = `${(r.rules || []).length} active community rules (${(r.packs || []).length} packs)`;
+    }
+  }
+  if ($("community-trap-file")) {
+    $("community-trap-file").addEventListener("change", async (e) => {
+      const f = e.target && e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        const r = await send("community:import", { ruleset: parsed });
+        if (r && r.ok) {
+          await refreshCommunityCount();
+          showToast(`Imported ${r.count} community trap rules ✓`);
+        } else {
+          showToast((r && r.error) || "Invalid community ruleset.", true);
+        }
+      } catch (_err) {
+        showToast("Invalid JSON file.", true);
+      }
+    });
+  }
+  refreshCommunityCount();
+  refreshWebMcpBadge();
 
   if ($("canvas-expand-btn")) {
     $("canvas-expand-btn").addEventListener("click", () => {

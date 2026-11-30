@@ -1812,8 +1812,11 @@ async function handleMessage(message, sender) {
       return planLoopGoal(payload || {});
     case "loop:run":
       return runLoopPlan(payload || {});
-    case "loop:resume":
+    case "loop:resume": {
+      const guardianCheck = await verifyGuardianBeforeResume(payload || {});
+      if (!guardianCheck.ok) return guardianCheck;
       return resumeLoopPlan(payload || {});
+    }
     case "loop:exportReceipt":
       return { ok: Boolean(loopState.lastReceipt), receipt: loopState.lastReceipt };
     case "loop:logTts":
@@ -1892,6 +1895,24 @@ async function handleMessage(message, sender) {
       return autofillFromDropzoneFields(payload || {});
     case "mission:unified":
       return runUnifiedMission(payload || {});
+    case "webmcp:inspect":
+      return inspectWebMcpOnActiveTab(payload || {});
+    case "memory:record":
+      return recordWebMemory(payload || {});
+    case "memory:search":
+      return searchWebMemory(payload || {});
+    case "memory:clear":
+      return clearWebMemory();
+    case "pocket:bundle":
+      return createPocketWavBundle(payload || {});
+    case "guardian:get":
+      return getGuardianConfig();
+    case "guardian:save":
+      return saveGuardianConfig(payload || {});
+    case "community:import":
+      return importCommunityTrapRules(payload || {});
+    case "community:list":
+      return listCommunityTrapRules();
     case "tabs:briefing":
       return generateTwoVoiceTabBriefing(payload || {});
     case "canvas:compose":
@@ -5927,6 +5948,215 @@ async function runUnifiedMission(payload = {}) {
   loopState.receiptBuilder = rb;
   loopState.lastReceipt = receipt;
   return { ok: true, goal, steps, mindmap: mind && mind.tree, briefing: brief && brief.briefing, receipt };
+}
+
+async function sha256HexStr(raw) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(raw || "")));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function getGuardianConfig() {
+  const res = await chrome.storage.local.get("webxGuardian").catch(() => ({}));
+  const g = (res && res.webxGuardian) || { enabled: false, pinHash: "" };
+  return { ok: true, enabled: Boolean(g.enabled), hasPin: Boolean(g.pinHash) };
+}
+
+async function saveGuardianConfig(payload = {}) {
+  const cur = await chrome.storage.local.get("webxGuardian").catch(() => ({}));
+  const prev = (cur && cur.webxGuardian) || { enabled: false, pinHash: "" };
+  const enabled = payload.enabled !== undefined ? Boolean(payload.enabled) : Boolean(prev.enabled);
+  let pinHash = prev.pinHash || "";
+  if (payload.pin) {
+    const cleanPin = String(payload.pin).trim();
+    if (!/^\d{4}$/.test(cleanPin)) return { ok: false, error: "Family PIN must be 4 digits." };
+    pinHash = await sha256HexStr(`webx-guardian:${cleanPin}`);
+  }
+  await chrome.storage.local.set({ webxGuardian: { enabled, pinHash } });
+  return { ok: true, enabled, hasPin: Boolean(pinHash) };
+}
+
+async function verifyGuardianBeforeResume(payload = {}) {
+  const cur = await chrome.storage.local.get("webxGuardian").catch(() => ({}));
+  const g = (cur && cur.webxGuardian) || { enabled: false, pinHash: "" };
+  if (!g.enabled || !g.pinHash) return { ok: true };
+  const entered = String(payload.guardianPin || "").trim();
+  const enteredHash = entered ? await sha256HexStr(`webx-guardian:${entered}`) : "";
+  if (enteredHash && enteredHash === g.pinHash) return { ok: true };
+
+  const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Guardian Policy Gate");
+  if (loopState.lastReceipt && Array.isArray(loopState.lastReceipt.events) && !loopState.receiptBuilder) {
+    for (const ev of loopState.lastReceipt.events) rb.events.push(ev);
+  }
+  await rb.addEvent({
+    action: "guardian_pin_blocked",
+    targetRole: "policy_gate",
+    targetName: "Irreversible action blocked by Guardian PIN",
+    verification: "verified",
+    policyDecision: "block",
+    details: { reason: "Invalid or missing 4-digit Family PIN", local: true },
+  });
+  const receipt = await rb.finalize();
+  loopState.receiptBuilder = rb;
+  loopState.lastReceipt = receipt;
+  return { ok: false, guardianBlocked: true, error: "Guardian Mode: Enter valid 4-digit Family PIN to approve.", receipt };
+}
+
+async function inspectWebMcpOnActiveTab(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
+  await ensureContentScript(tab.id).catch(() => { });
+  const raw = await sendToTab(tab.id, "webmcp:inspect", null, 3000).catch(() => null);
+  if (!raw || !raw.ok) return { ok: false, error: "Could not inspect page for WebMCP" };
+
+  const hasNative = Boolean(raw.has_model_context) || (Array.isArray(raw.native_tools) && raw.native_tools.length > 0);
+  const tools = hasNative && raw.native_tools.length ? raw.native_tools : [];
+  if (!tools.length) {
+    (raw.forms || []).forEach((f, idx) => {
+      const props = {};
+      const req = [];
+      for (const fld of f.fields || []) {
+        if ((fld.type || "").toLowerCase() === "password") continue;
+        const key = String(fld.name || "field").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "field";
+        props[key] = { type: "string", description: fld.placeholder || key };
+        if (fld.required) req.push(key);
+      }
+      tools.push({
+        name: f.is_search ? "search_catalog" : `submit_${String(f.name || `form_${idx + 1}`).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        description: `${f.is_search ? "Search" : "Submit"} ${raw.title || "page form"}`,
+        inputSchema: { type: "object", properties: props, required: req },
+      });
+    });
+    (raw.buttons || []).slice(0, 4).forEach((b) => {
+      tools.push({
+        name: `click_${String(b.label || "action").toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30)}`,
+        description: `Trigger action: ${b.label}`,
+        inputSchema: { type: "object", properties: {}, required: [] },
+      });
+    });
+  }
+
+  const mode = hasNative ? "native" : "polyfilled";
+  const a11yScore = Math.max(10, 100 - (raw.unlabeled_controls || 0) * 12);
+  const hygieneScore = Math.max(10, 100 - (raw.trap_count || 0) * 18);
+  const agentScore = mode === "native" ? 100 : Math.min(90, 45 + tools.length * 15);
+  return {
+    ok: true,
+    mode,
+    tools,
+    readiness: {
+      overall: Math.round((a11yScore + hygieneScore + agentScore) / 3),
+      accessibility_score: a11yScore,
+      dark_pattern_score: hygieneScore,
+      agent_readiness_score: agentScore,
+    },
+  };
+}
+
+async function recordWebMemory(payload = {}) {
+  const safeFields = (Array.isArray(payload.shared_fields) ? payload.shared_fields : [])
+    .filter((f) => !/(password|passwd|cvv|pin|secret)/i.test(String(f)));
+  const entry = {
+    title: String(payload.title || "Page").slice(0, 140),
+    url: String(payload.url || "").slice(0, 400),
+    domain: String(payload.domain || "").slice(0, 120),
+    kind: String(payload.kind || "page_brief").slice(0, 40),
+    summary: String(payload.summary || "").slice(0, 600),
+    prices: Array.isArray(payload.prices) ? payload.prices.slice(0, 10) : [],
+    shared_fields: safeFields,
+    ts: Date.now(),
+  };
+  try {
+    await fetch("http://127.0.0.1:8766/memory/record", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(entry),
+    });
+  } catch (_e) { }
+  const cur = await chrome.storage.local.get("webx_local_memory_fallback").catch(() => ({}));
+  const list = Array.isArray(cur && cur.webx_local_memory_fallback) ? cur.webx_local_memory_fallback : [];
+  list.unshift(entry);
+  await chrome.storage.local.set({ webx_local_memory_fallback: list.slice(0, 60) }).catch(() => { });
+  return { ok: true };
+}
+
+async function searchWebMemory(payload = {}) {
+  const query = String(payload.query || "").trim();
+  try {
+    const resp = await fetch("http://127.0.0.1:8766/memory/search", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+    if (resp.ok) {
+      const data = await resp.json().catch(() => null);
+      if (data && data.ok) return data;
+    }
+  } catch (_e) { }
+  const cur = await chrome.storage.local.get("webx_local_memory_fallback").catch(() => ({}));
+  const list = Array.isArray(cur && cur.webx_local_memory_fallback) ? cur.webx_local_memory_fallback : [];
+  const qTokens = query.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+  const items = qTokens.length
+    ? list.filter((it) => qTokens.some((t) => `${it.title} ${it.domain} ${it.summary} ${(it.shared_fields || []).join(" ")}`.toLowerCase().includes(t)))
+    : list;
+  return { ok: true, items: items.slice(0, 12) };
+}
+
+async function clearWebMemory() {
+  try {
+    await fetch("http://127.0.0.1:8766/memory/clear", { method: "POST" });
+  } catch (_e) { }
+  await chrome.storage.local.remove("webx_local_memory_fallback").catch(() => { });
+  return { ok: true, cleared: true };
+}
+
+async function createPocketWavBundle(payload = {}) {
+  const topic = String(payload.topic || "briefing");
+  const turns = Array.isArray(payload.turns) ? payload.turns : [];
+  const resp = await fetch("http://127.0.0.1:8766/pocket/bundle", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ topic, turns }),
+  });
+  return resp.json();
+}
+
+async function listCommunityTrapRules() {
+  const res = await chrome.storage.local.get(["webxCommunityTrapRules", "webxCommunityPackNames"]).catch(() => ({}));
+  return {
+    ok: true,
+    rules: Array.isArray(res && res.webxCommunityTrapRules) ? res.webxCommunityTrapRules : [],
+    packs: Array.isArray(res && res.webxCommunityPackNames) ? res.webxCommunityPackNames : [],
+  };
+}
+
+async function importCommunityTrapRules(payload = {}) {
+  const raw = payload && payload.ruleset ? payload.ruleset : payload;
+  if (!raw || typeof raw !== "object" || !raw.name || !Array.isArray(raw.rules)) {
+    return { ok: false, error: "Invalid community ruleset JSON." };
+  }
+  const allowedKeys = new Set(["id", "category", "label", "pattern", "selector", "severity"]);
+  const validRules = [];
+  for (const r of raw.rules) {
+    if (!r || typeof r !== "object") return { ok: false, error: "Invalid rule entry." };
+    for (const k of Object.keys(r)) {
+      if (!allowedKeys.has(k)) return { ok: false, error: `Unsupported rule key: ${k}` };
+    }
+    validRules.push({
+      id: String(r.id || `rule_${validRules.length + 1}`),
+      category: String(r.category || "dark_pattern"),
+      label: String(r.label || "Community Trap"),
+      pattern: String(r.pattern || ""),
+      selector: String(r.selector || ""),
+      severity: String(r.severity || "warn"),
+    });
+  }
+  const cur = await listCommunityTrapRules();
+  const merged = [...cur.rules.filter((x) => !validRules.some((v) => v.id === x.id)), ...validRules];
+  const packs = Array.from(new Set([...cur.packs, String(raw.name)]));
+  await chrome.storage.local.set({ webxCommunityTrapRules: merged, webxCommunityPackNames: packs });
+  const tab = await resolveActiveHttpTab().catch(() => null);
+  if (tab && tab.id) sendToTab(tab.id, "community:reload", null, 2000).catch(() => { });
+  return { ok: true, count: merged.length, packCount: packs.length, packs };
 }
 
 log("info", "Service worker ready");

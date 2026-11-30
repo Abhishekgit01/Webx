@@ -459,6 +459,12 @@
       });
       controlsRow.appendChild(bargeBtn);
     }
+    if (handlers.onExportPocket) {
+      const pocketBtn = el("button", "wx-explainer-nav-btn", "Export to Phone / Offline WAV");
+      pocketBtn.type = "button";
+      pocketBtn.addEventListener("click", () => handlers.onExportPocket(spec, audioBar));
+      controlsRow.appendChild(pocketBtn);
+    }
     audioBar.appendChild(controlsRow);
 
     const subtitleLine = el("p", "wx-explainer-live-line", turns[0] ? turns[0].text : "");
