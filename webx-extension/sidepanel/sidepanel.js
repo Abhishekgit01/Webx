@@ -5252,15 +5252,25 @@ async function init() {
       langBtn.setAttribute("aria-expanded", String(open));
     };
 
+    let syncingLang = false;
     const syncLangBtn = (l, shouldRefreshBrief = false) => {
-      const code = i18n ? i18n.normalizeLang(l) : "en";
-      const meta = langList.find((x) => x.code === code) || langList[0];
-      langBtn.textContent = `${meta.badge} ▾`;
-      langBtn.title = `Language: ${meta.name}`;
-      if (ui.settings) ui.settings.webx_lang = code;
-      applySidepanelI18n();
-      if (shouldRefreshBrief) {
-        refreshPageBrief().catch(() => { });
+      if (syncingLang) return;
+      syncingLang = true;
+      try {
+        const code = i18n ? i18n.normalizeLang(l) : "en";
+        if (i18n && i18n.getLang() !== code && typeof i18n.setLang === "function") {
+          i18n.setLang(code);
+        }
+        const meta = langList.find((x) => x.code === code) || langList[0];
+        langBtn.textContent = `${meta.badge} ▾`;
+        langBtn.title = `Language: ${meta.name}`;
+        if (ui.settings) ui.settings.webx_lang = code;
+        applySidepanelI18n();
+        if (shouldRefreshBrief) {
+          refreshPageBrief().catch(() => { });
+        }
+      } finally {
+        syncingLang = false;
       }
     };
 
@@ -5307,7 +5317,10 @@ async function init() {
       i18n.onChange((nextCode) => syncLangBtn(nextCode, true));
     }
     if (chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get("webx_lang", (st) => syncLangBtn((st && st.webx_lang) || "en", false));
+      chrome.storage.local.get("webx_lang", (st) => {
+        const code = (st && st.webx_lang) || "en";
+        syncLangBtn(code, code !== "en");
+      });
     }
   }
 
