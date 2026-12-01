@@ -128,6 +128,7 @@ def test_bridge_endpoints_and_voice_routing(tmp_path: Path):
             data=json.dumps({
                 "query": "rust async",
                 "mode": "tabs",
+                "use_ollama": False,
                 "pageContext": {"title": "Tokio", "url": "https://tokio.rs", "text": "Tokio is an async runtime for Rust."},
             }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
@@ -160,3 +161,146 @@ def test_bridge_endpoints_and_voice_routing(tmp_path: Path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_deep_research_filters_irrelevant_open_tabs_and_gathers_multi_provider():
+    noisy_tabs = [
+        {"title": "Amazon.in Shopping Cart", "url": "https://www.amazon.in/gp/cart", "excerpt": "Wireless mouse ₹499"},
+        {"title": "WhatsApp Web", "url": "https://web.whatsapp.com/", "excerpt": "Chat with friends"},
+        {"title": "ElevenLabs Voice AI", "url": "https://elevenlabs.io/app", "excerpt": "Text to speech"},
+        {"title": "abhi/webx: GitHub", "url": "https://github.com/abhi/webx", "excerpt": "Browser extension repo"},
+    ]
+
+    def fake_http_get(url, _headers, _timeout):
+        if "en.wikipedia.org/w/api.php" in url and "list=search" in url:
+            return {
+                "query": {
+                    "search": [
+                        {"title": "Black hole", "snippet": "Region of spacetime where gravity is so strong nothing escapes."},
+                        {"title": "Hawking radiation", "snippet": "Thermal radiation predicted to be released by black holes."},
+                        {"title": "Event horizon", "snippet": "Boundary beyond which events cannot affect an observer."},
+                    ]
+                }
+            }
+        if "en.wikipedia.org/w/api.php" in url and "prop=extracts" in url:
+            return {
+                "query": {
+                    "pages": {
+                        "1": {"title": "Black hole", "extract": "A black hole is a region of spacetime where gravity prevents anything, including light, from escaping. General relativity predicts that a sufficiently compact mass can deform spacetime to form a black hole."},
+                        "2": {"title": "Hawking radiation", "extract": "Hawking radiation is black-body radiation predicted to be released by black holes due to quantum effects near the black hole event horizon."},
+                        "3": {"title": "Event horizon", "extract": "An event horizon is a boundary in spacetime beyond which events cannot affect an outside observer around a black hole."},
+                    }
+                }
+            }
+        if "api.openalex.org/works" in url:
+            return {
+                "results": [
+                    {
+                        "display_name": "First M87 Event Horizon Telescope Results on Black Hole Shadow",
+                        "publication_year": 2019,
+                        "cited_by_count": 4200,
+                        "doi": "https://doi.org/10.3847/2041-8213/ab0ec7",
+                        "abstract_inverted_index": {"Event": [0], "Horizon": [1], "Telescope": [2], "imaged": [3], "the": [4], "black": [5], "hole": [6], "shadow.": [7]},
+                    },
+                    {
+                        "display_name": "Observation of Gravitational Waves from a Binary Black Hole Merger",
+                        "publication_year": 2016,
+                        "cited_by_count": 11000,
+                        "doi": "https://doi.org/10.1103/PhysRevLett.116.061102",
+                        "abstract_inverted_index": {"LIGO": [0], "detected": [1], "binary": [2], "black": [3], "hole": [4], "merger.": [5]},
+                    },
+                ]
+            }
+        return {}
+
+    def fake_http_get_text(url, _headers, _timeout):
+        if "export.arxiv.org/api/query" in url:
+            return """<?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>http://arxiv.org/abs/1906.11238</id>
+                <published>2019-06-26T00:00:00Z</published>
+                <title>Black Hole Information Paradox Review</title>
+                <summary>We review recent progress on the black hole information paradox and Page curve.</summary>
+                <author><name>A. Almheiri</name></author>
+              </entry>
+              <entry>
+                <id>http://arxiv.org/abs/0705.0001</id>
+                <published>2007-05-01T00:00:00Z</published>
+                <title>Black Hole Thermodynamics</title>
+                <summary>Entropy and Hawking radiation in black hole spacetimes.</summary>
+                <author><name>S. Hawking</name></author>
+              </entry>
+            </feed>"""
+        if "html.duckduckgo.com" in url:
+            return """
+            <div class="result">
+              <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fscience.nasa.gov%2Funiverse%2Fblack-holes%2F">NASA Black Holes Overview</a>
+              <a class="result__snippet">NASA guide to stellar and supermassive black holes.</a>
+            </div>"""
+        if "science.nasa.gov" in url:
+            return "<html><body><nav>Menu</nav><main><p>Black holes form when massive stars collapse at the end of their life cycles, creating regions of intense gravity.</p></main></body></html>"
+        return ""
+
+    res = run_deep_research(
+        "black hole",
+        open_tabs_context=noisy_tabs,
+        mode="hybrid",
+        http_get=fake_http_get,
+        http_get_text=fake_http_get_text,
+        chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("use fallback")),
+    )
+    assert res["ok"] is True
+    assert len(res["sources"]) >= 6
+    src_urls = " ".join(s["url"] for s in res["sources"])
+    assert "amazon.in" not in src_urls
+    assert "whatsapp.com" not in src_urls
+    assert "elevenlabs.io" not in src_urls
+    assert "github.com" not in src_urls
+    assert any("Filtered out" in st for st in res["stages"])
+    assert len(res["sections"]) >= 2
+    assert len(res["keyFindings"]) >= 4
+    source_types = {s["sourceType"] for s in res["sources"]}
+    assert {"wikipedia", "arxiv", "openalex", "web"}.issubset(source_types)
+
+
+def test_async_deep_research_start_and_status_lifecycle(tmp_path: Path):
+    import time
+
+    server = create_bridge_server(host="127.0.0.1", port=0, cache_dir=tmp_path / "cache")
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/deep_research/start",
+            data=json.dumps({
+                "query": "rust async",
+                "mode": "tabs",
+                "use_ollama": False,
+                "pageContext": {"title": "Tokio", "url": "https://tokio.rs", "text": "Tokio is an async runtime for Rust."},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            assert resp.status == 200
+            start_body = json.loads(resp.read().decode("utf-8"))
+        assert start_body["ok"] is True and start_body["jobId"]
+        job_id = start_body["jobId"]
+
+        final = None
+        for _ in range(30):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/deep_research/status/{job_id}", timeout=10) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+            if st.get("status") == "done":
+                final = st
+                break
+            time.sleep(0.15)
+        assert final is not None and final["status"] == "done"
+        assert final["result"]["ok"] is True
+        assert final["trace"]
+    finally:
+        server.shutdown()
+        server.server_close()
+

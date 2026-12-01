@@ -619,6 +619,10 @@
             <button class="btn-primary" id="deep-research-run-btn" type="button">Run Deep Research</button>
             <span class="field-note" id="deep-research-stage" aria-live="polite">Ready</span>
           </div>
+          <div id="deep-research-progress-wrap" hidden style="margin-top:8px;">
+            <div class="wx-sentiment-bar"><div id="deep-research-progress-fill" class="wx-sentiment-pos" style="width:0%;transition:width 240ms ease;"></div></div>
+            <ul id="deep-research-trace" style="margin:4px 0 0;padding-left:16px;max-height:92px;overflow-y:auto;font-size:11px;color:var(--text-2);"></ul>
+          </div>
           <div id="deep-research-output" style="margin-top:10px;" aria-live="polite"></div>
         </section>
 

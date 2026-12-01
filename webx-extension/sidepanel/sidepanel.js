@@ -7169,6 +7169,31 @@ async function init() {
   // --- Deep Research & Auto AI Comment Review ---
   let lastResearchMd = "";
 
+  function appendCitedText(parent, text, srcMap) {
+    const str = String(text || "");
+    const parts = str.split(/(\[\d+\])/g);
+    for (const part of parts) {
+      const m = part.match(/^\[(\d+)\]$/);
+      if (m) {
+        const cid = Number(m[1]);
+        const src = srcMap.get(cid);
+        const a = document.createElement("a");
+        a.className = "wx-citation-pill";
+        a.textContent = `[${cid}]`;
+        if (src && src.url) {
+          a.href = src.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+        } else {
+          a.href = "#";
+        }
+        parent.appendChild(a);
+      } else if (part) {
+        parent.appendChild(document.createTextNode(part));
+      }
+    }
+  }
+
   function renderDeepResearchResult(res) {
     const out = $("deep-research-output");
     const stageEl = $("deep-research-stage");
@@ -7180,26 +7205,55 @@ async function init() {
       if (copyBtn) copyBtn.disabled = true;
       return;
     }
-    if (stageEl) stageEl.textContent = `${(res.stages || []).join(" → ")} (${res.generatedBy || "local"})`;
-    const sumP = document.createElement("p");
-    sumP.style.fontSize = "12.5px";
-    sumP.style.lineHeight = "1.45";
-    sumP.textContent = String(res.executiveSummary || "");
-    out.appendChild(sumP);
-
     const sources = Array.isArray(res.sources) ? res.sources : [];
     const srcMap = new Map(sources.map((s) => [s.id, s]));
+    if (stageEl) stageEl.textContent = `Done · ${sources.length} sources (${res.generatedBy || "local"})`;
+
+    const execHdr = document.createElement("strong");
+    execHdr.style.fontSize = "12px";
+    execHdr.textContent = "Executive Summary";
+    out.appendChild(execHdr);
+
+    const sumP = document.createElement("p");
+    sumP.style.fontSize = "12.5px";
+    sumP.style.lineHeight = "1.5";
+    sumP.style.margin = "4px 0 8px";
+    appendCitedText(sumP, res.executiveSummary || "", srcMap);
+    out.appendChild(sumP);
+
+    if (Array.isArray(res.sections) && res.sections.length) {
+      for (const sec of res.sections) {
+        const secWrap = document.createElement("div");
+        secWrap.style.marginBottom = "8px";
+        const h = document.createElement("strong");
+        h.style.fontSize = "12px";
+        h.textContent = String(sec.heading || "Section");
+        secWrap.appendChild(h);
+        const bodyP = document.createElement("p");
+        bodyP.style.fontSize = "12px";
+        bodyP.style.lineHeight = "1.45";
+        bodyP.style.margin = "3px 0";
+        appendCitedText(bodyP, sec.body || "", srcMap);
+        secWrap.appendChild(bodyP);
+        out.appendChild(secWrap);
+      }
+    }
 
     if (Array.isArray(res.keyFindings) && res.keyFindings.length) {
+      const fHdr = document.createElement("strong");
+      fHdr.style.fontSize = "12px";
+      fHdr.textContent = "Key Findings";
+      out.appendChild(fHdr);
       const ul = document.createElement("ul");
       ul.style.paddingLeft = "16px";
-      ul.style.margin = "6px 0";
+      ul.style.margin = "4px 0 8px";
       for (const f of res.keyFindings) {
         const li = document.createElement("li");
         li.style.fontSize = "12px";
         li.style.marginBottom = "4px";
-        li.appendChild(document.createTextNode(String(f.point || "")));
+        appendCitedText(li, f.point || "", srcMap);
         for (const cid of (f.citations || [])) {
+          if (String(f.point || "").includes(`[${cid}]`)) continue;
           const src = srcMap.get(cid);
           const a = document.createElement("a");
           a.className = "wx-citation-pill";
@@ -7221,14 +7275,14 @@ async function init() {
     if (Array.isArray(res.contradictionsOrGaps) && res.contradictionsOrGaps.length) {
       const gapP = document.createElement("p");
       gapP.className = "field-note";
-      gapP.textContent = `Gaps / Caveats: ${res.contradictionsOrGaps.join(" · ")}`;
+      gapP.textContent = `Open Questions / Gaps: ${res.contradictionsOrGaps.join(" · ")}`;
       out.appendChild(gapP);
     }
 
     if (sources.length) {
       const srcHdr = document.createElement("strong");
       srcHdr.style.fontSize = "11.5px";
-      srcHdr.textContent = "Sources";
+      srcHdr.textContent = `Sources (${sources.length})`;
       out.appendChild(srcHdr);
       const ol = document.createElement("ol");
       ol.style.paddingLeft = "16px";
@@ -7236,6 +7290,13 @@ async function init() {
       for (const s of sources) {
         const li = document.createElement("li");
         li.style.fontSize = "11.5px";
+        li.style.marginBottom = "3px";
+        const badge = document.createElement("span");
+        badge.className = "tag";
+        badge.style.fontSize = "10px";
+        badge.style.marginRight = "4px";
+        badge.textContent = String(s.sourceType || "web").toUpperCase();
+        li.appendChild(badge);
         if (s.url) {
           const a = document.createElement("a");
           a.href = s.url;
@@ -7244,7 +7305,7 @@ async function init() {
           a.textContent = s.title || s.url;
           li.appendChild(a);
         } else {
-          li.textContent = s.title || "Source";
+          li.appendChild(document.createTextNode(s.title || "Source"));
         }
         ol.appendChild(li);
       }
@@ -7254,15 +7315,38 @@ async function init() {
     lastResearchMd = [
       `# Deep Research: ${res.query}`,
       "",
+      "## Executive Summary",
       res.executiveSummary || "",
       "",
+      ...(res.sections || []).flatMap((sec) => [`## ${sec.heading}`, sec.body, ""]),
       "## Key Findings",
       ...(res.keyFindings || []).map((f) => `- ${f.point} ${(f.citations || []).map((c) => `[${c}]`).join("")}`),
       "",
+      ...(res.contradictionsOrGaps && res.contradictionsOrGaps.length
+        ? ["## Open Questions & Gaps", ...res.contradictionsOrGaps.map((g) => `- ${g}`), ""]
+        : []),
       "## Sources",
-      ...sources.map((s) => `${s.id}. [${s.title}](${s.url || "#"})`),
+      ...sources.map((s) => `${s.id}. [${(s.sourceType || "web").toUpperCase()}] [${s.title}](${s.url || "#"})`),
     ].join("\n");
     if (copyBtn) copyBtn.disabled = false;
+  }
+
+  function renderResearchTrace(trace = [], pct = 0, elapsed = 0, stageMsg = "") {
+    const wrap = $("deep-research-progress-wrap");
+    const fill = $("deep-research-progress-fill");
+    const ul = $("deep-research-trace");
+    const stageEl = $("deep-research-stage");
+    if (wrap) wrap.hidden = false;
+    if (fill) fill.style.width = `${Math.min(100, Math.max(5, Number(pct || 0)))}%`;
+    if (stageEl) stageEl.textContent = `${stageMsg || "Researching…"} (${Math.round(Number(elapsed || 0))}s)`;
+    if (ul) {
+      while (ul.firstChild) ul.removeChild(ul.firstChild);
+      trace.forEach((step, idx) => {
+        const li = document.createElement("li");
+        li.textContent = `${idx + 1}. ${step}`;
+        ul.appendChild(li);
+      });
+    }
   }
 
   async function triggerDeepResearch(overrideQuery = "") {
@@ -7272,9 +7356,31 @@ async function init() {
     if (overrideQuery && qInput) qInput.value = overrideQuery;
     const query = (qInput && qInput.value.trim()) || "";
     const mode = (modeSel && modeSel.value) || "hybrid";
-    if (stageEl) stageEl.textContent = "Planning → Gathering sources → Synthesizing…";
-    const res = await send("webx:deepResearch", { query, mode }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
-    renderDeepResearchResult(res);
+    renderResearchTrace(["Starting deep research job..."], 5, 0, "Planning");
+    const startRes = await send("webx:deepResearchStart", { query, mode }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+    if (!startRes || !startRes.ok || !startRes.jobId) {
+      renderDeepResearchResult(startRes);
+      return;
+    }
+    const jobId = startRes.jobId;
+    for (let tick = 0; tick < 150; tick += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const st = await send("webx:deepResearchStatus", { jobId }).catch(() => null);
+      if (!st || !st.ok) {
+        if (stageEl) stageEl.textContent = (st && st.error) || "Polling error";
+        return;
+      }
+      renderResearchTrace(st.trace || [], st.progressPct || 10, st.elapsedSec || tick, st.currentStage || "Researching...");
+      if (st.status === "done" && st.result) {
+        renderDeepResearchResult(st.result);
+        return;
+      }
+      if (st.status === "error") {
+        renderDeepResearchResult({ ok: false, error: st.error || "Research failed" });
+        return;
+      }
+    }
+    if (stageEl) stageEl.textContent = "Deep research timed out";
   }
 
   function renderCommentReviewResult(res) {
@@ -7361,7 +7467,7 @@ async function init() {
   if ($("deep-research-copy-btn")) {
     $("deep-research-copy-btn").addEventListener("click", () => {
       if (lastResearchMd && navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(lastResearchMd).catch(() => {});
+        navigator.clipboard.writeText(lastResearchMd).catch(() => { });
         if ($("deep-research-stage")) $("deep-research-stage").textContent = "Copied Markdown!";
       }
     });
@@ -7374,7 +7480,7 @@ async function init() {
       $("comment-review-auto-toggle").checked = Boolean(d && d.webx_auto_review_comments);
     });
     $("comment-review-auto-toggle").addEventListener("change", () => {
-      chrome.storage.local.set({ webx_auto_review_comments: Boolean($("comment-review-auto-toggle").checked) }).catch(() => {});
+      chrome.storage.local.set({ webx_auto_review_comments: Boolean($("comment-review-auto-toggle").checked) }).catch(() => { });
     });
   }
 
@@ -7392,7 +7498,7 @@ async function init() {
     chrome.storage.local.get("webx_pending_sidepanel_action", (d) => {
       const act = d && d.webx_pending_sidepanel_action;
       if (act && (Date.now() - Number(act.ts || 0)) < 15000) {
-        chrome.storage.local.remove("webx_pending_sidepanel_action").catch(() => {});
+        chrome.storage.local.remove("webx_pending_sidepanel_action").catch(() => { });
         handlePendingSidepanelAction(act);
       }
     });

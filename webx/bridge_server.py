@@ -435,6 +435,17 @@ def create_bridge_server(
                     info = dict(latest_receipt_info)
                 self._send_json(200, info)
                 return
+            if path.startswith("/api/deep_research/status/"):
+                from webx.deep_research import get_deep_research_job
+
+                job_id = path[len("/api/deep_research/status/"):].strip("/")
+                job = get_deep_research_job(job_id)
+                if not job:
+                    self._send_json(404, {"ok": False, "error": f"Unknown research job: {job_id}"})
+                    return
+                self._send_json(200, job)
+                return
+
             if path.startswith("/pocket/") and path.endswith(".wav"):
                 token = path[len("/pocket/"):-len(".wav")]
                 found = pocket_store.get_bundle(token)
@@ -1272,6 +1283,30 @@ def create_bridge_server(
                 self._send_json(200, res)
                 return
 
+            if path == "/api/deep_research/start":
+                from webx.deep_research import start_deep_research_job
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                q = str(data.get("query") or "").strip()
+                pc = data.get("pageContext") if isinstance(data.get("pageContext"), dict) else None
+                if not q and pc:
+                    q = str(pc.get("title") or "").strip()
+                if not q:
+                    self._send_json(400, {"ok": False, "error": "empty_query"})
+                    return
+                job_id = start_deep_research_job(
+                    query=q,
+                    page_context=pc,
+                    open_tabs_context=data.get("openTabsContext") if isinstance(data.get("openTabsContext"), list) else None,
+                    mode=str(data.get("mode") or "hybrid"),
+                    use_ollama=bool(data.get("use_ollama", True)),
+                )
+                self._send_json(200, {"ok": True, "jobId": job_id})
+                return
+
             if path == "/api/deep_research":
                 from webx.deep_research import run_deep_research
 
@@ -1284,6 +1319,7 @@ def create_bridge_server(
                     page_context=data.get("pageContext") if isinstance(data.get("pageContext"), dict) else None,
                     open_tabs_context=data.get("openTabsContext") if isinstance(data.get("openTabsContext"), list) else None,
                     mode=str(data.get("mode") or "hybrid"),
+                    use_ollama=bool(data.get("use_ollama", True)),
                 )
                 self._send_json(200 if res.get("ok") else 400, res)
                 return

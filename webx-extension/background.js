@@ -1911,6 +1911,10 @@ async function handleMessage(message, sender) {
       return runMission();
     case "webx:deepResearch":
       return runDeepResearchAction(payload || {});
+    case "webx:deepResearchStart":
+      return startDeepResearchAction(payload || {});
+    case "webx:deepResearchStatus":
+      return pollDeepResearchStatus(payload || {});
     case "webx:reviewComments":
       return runCommentReviewAction(payload || {}, sender);
     case "command:run":
@@ -8051,7 +8055,7 @@ async function executeVoiceCommand(payload = {}) {
   };
 }
 
-async function runDeepResearchAction(payload = {}) {
+async function gatherResearchContext(payload = {}) {
   const mode = String(payload.mode || "hybrid");
   const activeTab = await resolveActiveHttpTab().catch(() => null);
   let pageContext = null;
@@ -8070,20 +8074,53 @@ async function runDeepResearchAction(payload = {}) {
     if (!t || !t.id || !/^https?:/i.test(t.url || "")) continue;
     if (activeTab && t.id === activeTab.id) continue;
     openTabsContext.push({ title: t.title || "", url: t.url || "", excerpt: t.title || "" });
-    if (openTabsContext.length >= 4) break;
+    if (openTabsContext.length >= 12) break;
   }
   const query = String(payload.query || (pageContext && pageContext.title) || "").trim();
-  if (!query) return { ok: false, error: "Enter a topic or open a webpage first." };
+  return { query, pageContext, openTabsContext, mode };
+}
+
+async function startDeepResearchAction(payload = {}) {
+  const ctx = await gatherResearchContext(payload);
+  if (!ctx.query) return { ok: false, error: "Enter a topic or open a webpage first." };
+  try {
+    const resp = await fetch("http://127.0.0.1:8766/api/deep_research/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(ctx),
+    });
+    const res = await resp.json().catch(() => null);
+    return res || { ok: false, error: `Bridge returned HTTP ${resp.status}` };
+  } catch (_e) {
+    return { ok: false, error: "Local bridge unavailable for Deep Research." };
+  }
+}
+
+async function pollDeepResearchStatus(payload = {}) {
+  const jobId = String(payload.jobId || "").trim();
+  if (!jobId) return { ok: false, error: "Missing jobId" };
+  try {
+    const resp = await fetch(`http://127.0.0.1:8766/api/deep_research/status/${encodeURIComponent(jobId)}`);
+    const res = await resp.json().catch(() => null);
+    return res || { ok: false, error: `Bridge returned HTTP ${resp.status}` };
+  } catch (_e) {
+    return { ok: false, error: "Lost connection to local bridge." };
+  }
+}
+
+async function runDeepResearchAction(payload = {}) {
+  const ctx = await gatherResearchContext(payload);
+  if (!ctx.query) return { ok: false, error: "Enter a topic or open a webpage first." };
 
   let result = null;
   await withKeepAlive(async () => {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 16000);
+    const timer = setTimeout(() => ctrl.abort(), 130000);
     try {
       const resp = await fetch("http://127.0.0.1:8766/api/deep_research", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query, pageContext, openTabsContext, mode }),
+        body: JSON.stringify(ctx),
         signal: ctrl.signal,
       });
       result = await resp.json().catch(() => null);
