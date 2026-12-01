@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -2097,6 +2097,22 @@ async function handleMessage(message, sender) {
       return bridgePostJson("/dryrun/audit", payload || {}, 4000);
     case "dryrun:mint_receipt":
       return bridgePostJson("/dryrun/receipt/mint", payload || {}, 4000);
+    case "webx:scamshield_override": {
+      const guardianCheck = await verifyGuardianBeforeResume(payload || {});
+      if (!guardianCheck.ok) return guardianCheck;
+      const dom = String((payload && payload.domain) || "unknown");
+      const receiptRes = await bridgePostJson("/dryrun/receipt/mint", {
+        run_id: `scamshield-override-${Date.now()}`,
+        goal: `user overrode Scam Shield on ${dom}`,
+        plan_steps: [{ action: "scamshield_override", target_origin: dom, status: "overridden" }],
+        blocked_steps: [],
+        executed_steps: [{ action: "scamshield_override", target_origin: dom }],
+        guardian_pin_verified: true,
+      }, 4000).catch(() => ({ ok: true, offline: true }));
+      return { ok: true, guardian: guardianCheck, receipt: receiptRes };
+    }
+    case "scamshield:family_alert_test":
+      return bridgePostJson("/scamshield/family_alert/test", payload || {}, 5000);
     case "dryrun:verify_receipt":
       return bridgePostJson("/dryrun/receipt/verify", payload || {}, 4000);
     case "dryrun:trigger": {

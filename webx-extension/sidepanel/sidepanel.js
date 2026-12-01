@@ -4817,6 +4817,22 @@ function bindEvents() {
     if ($("guardian-enabled-toggle") && g) $("guardian-enabled-toggle").checked = Boolean(g.enabled);
   }).catch(() => { });
 
+  if ($("family-alert-test-btn")) {
+    $("family-alert-test-btn").addEventListener("click", async () => {
+      const enabled = Boolean($("family-alert-toggle") && $("family-alert-toggle").checked);
+      const webhookUrl = ($("family-alert-webhook") && $("family-alert-webhook").value) || "";
+      const statusEl = $("family-alert-status");
+      const res = await send("scamshield:family_alert_test", {
+        domain: "sbi-kyc-test.xyz",
+        brand: "SBI",
+        config: { enabled, webhook_url: webhookUrl },
+      }).catch(() => null);
+      if (statusEl) {
+        statusEl.textContent = res && res.ok ? `Sent: ${res.message}` : (res && res.reason) || "Family alert is off or unconfigured.";
+      }
+    });
+  }
+
   async function refreshCommunityCount() {
     const r = await send("community:list").catch(() => null);
     if ($("community-trap-count") && r && r.ok) {

@@ -468,10 +468,12 @@ def classify_diff(
     files: list[str] | None = None,
     added_files: list[str] | None = None,
     use_ollama: bool = True,
-    use_bridge: bool = True,
+    use_bridge: bool | None = None,
 ) -> dict[str, Any]:
     """Classify a diff via Webx bridge (if running), else Ollama, else heuristics."""
     offline = os.environ.get("WHACKIEST_OFFLINE", "").lower() in ("1", "true", "yes")
+    if use_bridge is None:
+        use_bridge = use_ollama
     if use_bridge and not offline:
         bridge_res = bridge_classify(stat_text, diff_text, files=files)
         if bridge_res is not None:

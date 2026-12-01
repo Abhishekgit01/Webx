@@ -1165,6 +1165,40 @@ def create_bridge_server(
                 )
                 return
 
+            if path == "/scamshield/analyze":
+                from webx.scamshield import score_page
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = score_page(
+                    url=str(data.get("url") or ""),
+                    text=str(data.get("text") or ""),
+                    html=str(data.get("html") or ""),
+                    inputs=data.get("inputs") if isinstance(data.get("inputs"), list) else None,
+                    forms=data.get("forms") if isinstance(data.get("forms"), list) else None,
+                    iframes=data.get("iframes") if isinstance(data.get("iframes"), list) else None,
+                )
+                self._send_json(200, {"ok": True, **res})
+                return
+
+            if path == "/scamshield/family_alert/test":
+                from webx.family_alert import send_family_alert
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = send_family_alert(
+                    domain=str(data.get("domain") or "example-test.xyz"),
+                    brand=str(data.get("brand") or "SBI"),
+                    config=data.get("config") if isinstance(data.get("config"), dict) else None,
+                    passphrase=str(data.get("passphrase") or ""),
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
+                return
+
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
 
         def log_message(self, format: str, *args: Any) -> None:

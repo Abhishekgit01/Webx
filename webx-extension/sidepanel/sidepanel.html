@@ -798,6 +798,16 @@
           </div>
         </section>
         <section>
+          <h3>Scam Shield Family Alert (Off by Default)</h3>
+          <label class="check-row"><input id="family-alert-toggle" type="checkbox"><span>Send 1-line domain + brand alert when a scam page is blocked</span></label>
+          <p class="field-note">Privacy disclosure: This optional alert is the ONLY Scam Shield feature that sends anything off-device, and sends only the registrable domain and matched brand—never page content, form data, or full URLs.</p>
+          <div class="action-row" style="gap:6px;margin-top:6px;">
+            <input id="family-alert-webhook" type="url" placeholder="Telegram / Webhook URL (optional)" style="flex:1 1 140px;min-height:38px;" />
+            <button class="btn-secondary" id="family-alert-test-btn" type="button">Send test</button>
+          </div>
+          <p class="field-note" id="family-alert-status"></p>
+        </section>
+        <section>
           <h3>Community Trap Rulesets</h3>
           <p class="field-note" id="community-trap-count">0 active community rules</p>
           <input id="community-trap-file" type="file" accept=".json" style="max-width:100%;" />

@@ -27,3 +27,8 @@ webx-extension/_metadata/
 *.sqlite
 *.sqlite3
 .DS_Store
+
+# Scam Shield local blocklist cache & fetched eval pages
+webx/data/phish_blocklist.txt
+webx/data/phish_blocklist.meta.json
+.webx_phish_cache/

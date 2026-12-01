@@ -20,7 +20,8 @@
       "resources": [
         "rules/consent/rules.json",
         "rules/tracker_entities.json",
-        "cmp_rules.json"
+        "cmp_rules.json",
+        "data/scam_rules.json"
       ],
       "matches": [
         "http://*/*",
@@ -79,6 +80,8 @@
         "voice_blob.js",
         "lens_canvas.js",
         "xray_scanner.js",
+        "scam_rules_data.js",
+        "scamshield_scanner.js",
         "overlay.js",
         "content.js"
       ],
