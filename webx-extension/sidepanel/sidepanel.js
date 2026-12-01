@@ -6888,9 +6888,13 @@ async function init() {
 
   async function getActiveHttpTabId() {
     if (!chrome.tabs || !chrome.tabs.query) return null;
-    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
-    const tab = (tabs || []).find((t) => /^https?:/i.test(String(t.url || ""))) || (tabs && tabs[0]);
-    return tab ? tab.id : null;
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    const activeHttp = (activeTabs || []).find((t) => /^https?:/i.test(String(t.url || "")));
+    if (activeHttp) return activeHttp.id;
+    const allTabs = await chrome.tabs.query({ lastFocusedWindow: true }).catch(() => []);
+    const httpTab = (allTabs || []).find((t) => /^https?:/i.test(String(t.url || "")));
+    if (httpTab) return httpTab.id;
+    return activeTabs && activeTabs[0] ? activeTabs[0].id : null;
   }
 
   function renderPolySkillLog(logs = []) {
@@ -7023,23 +7027,63 @@ async function init() {
     });
   }
 
+  function formatRecordSummary(ev) {
+    if (!ev) return "";
+    const tName = (ev.target && (ev.target.name || ev.target.role)) || "element";
+    if (ev.kind === "input") return `type "${String(ev.value || "").slice(0, 24)}" into ${tName}`;
+    if (ev.kind === "click") return `click "${tName}"`;
+    if (ev.kind === "navigate") return `navigate`;
+    return ev.kind || "";
+  }
+
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !psState.recordingTabId) return;
+      const recKey = `polyskill_recording_${psState.recordingTabId}`;
+      if (!changes[recKey] || !changes[recKey].newValue) return;
+      const rec = changes[recKey].newValue;
+      if (!rec.active) return;
+      const evs = Array.isArray(rec.events) ? rec.events : [];
+      const last = evs[evs.length - 1];
+      const host = psState.recordingHost || "page";
+      const sum = formatRecordSummary(last);
+      if ($("polyskill-run-status")) {
+        $("polyskill-run-status").textContent = `🔴 Recording on ${host}... (${evs.length} ${evs.length === 1 ? "action" : "actions"} captured)${sum ? ` — ${sum}` : ""}`;
+      }
+    });
+  }
+
   if ($("polyskill-record-btn")) {
     $("polyskill-record-btn").addEventListener("click", async () => {
       const tabId = await getActiveHttpTabId();
       if (!tabId) return;
-      await send("polyskill:demoStart", { tabId }).catch(() => { });
+      const activeTab = await chrome.tabs.get(tabId).catch(() => null);
+      let host = "page";
+      try { host = new URL((activeTab && activeTab.url) || "").host || "page"; } catch (_e) {}
+      psState.recordingTabId = tabId;
+      psState.recordingHost = host;
+      const started = await chrome.runtime.sendMessage({
+        __webx: true,
+        type: "polyskill:startRecord",
+        payload: { tabId },
+      }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
       if ($("polyskill-compile-btn")) $("polyskill-compile-btn").disabled = false;
-      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Recording demo on page…";
+      if ($("polyskill-run-status")) {
+        $("polyskill-run-status").textContent = started && started.ok === false
+          ? `Record failed: ${started.error || "content script unavailable"}`
+          : `🔴 Recording on ${host}... (0 actions captured)`;
+      }
     });
   }
 
   if ($("polyskill-compile-btn")) {
     $("polyskill-compile-btn").addEventListener("click", async () => {
-      const tabId = await getActiveHttpTabId();
+      const tabId = psState.recordingTabId || (await getActiveHttpTabId());
+      psState.recordingTabId = null;
       if (!tabId) return;
       const compiled = await chrome.runtime.sendMessage({
         __webx: true,
-        type: "polyskill:demoStopAndCompile",
+        type: "polyskill:stopAndCompile",
         payload: { tabId, name: "custom_demo" },
       }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
       const ok = Boolean(compiled && compiled.ok && compiled.skill);
@@ -7087,7 +7131,7 @@ async function init() {
         await refreshCustomSkillsInDropdown();
         if (psState.lastCompiled.skill && psState.lastCompiled.skill.id && $("polyskill-skill-select")) {
           $("polyskill-skill-select").value = psState.lastCompiled.skill.id;
-          refreshCustomSkillsInDropdown().then(renderSelectedSkillInputs).catch(renderSelectedSkillInputs);
+          renderSelectedSkillInputs();
         }
         if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Self-test passed & saved!";
       } else if ($("polyskill-run-status")) {

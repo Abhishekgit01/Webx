@@ -477,9 +477,222 @@ def test_custom_workflow_teach_by_demo_in_sidepanel() -> None:
         srv.shutdown()
 
 
+def test_sidepanel_record_demo_ui_multipage_reload_and_save() -> None:
+    class _TwoPageHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return
+
+        def do_GET(self) -> None:
+            u = urlparse(self.path)
+            if u.path == "/step1":
+                html = """<!doctype html><html><head><title>Step 1</title></head><body>
+                  <input type="text" aria-label="Project Name" placeholder="Enter project" />
+                  <a href="/step2">Go Step 2</a>
+                </body></html>"""
+            elif u.path == "/step2":
+                html = """<!doctype html><html><head><title>Step 2</title></head><body>
+                  <button id="finish-btn" type="button" onclick="document.getElementById('done-msg').textContent = 'Confirmed Step 2'">Confirm Finish</button>
+                  <div id="done-msg"></div>
+                </body></html>"""
+            else:
+                html = "<h1>404</h1>"
+            b = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _TwoPageHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_sp_rec_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in ("/usr/bin/brave", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/google/chrome/google-chrome"):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found"
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=["--headless=new", f"--disable-extensions-except={EXT_DIR}", f"--load-extension={EXT_DIR}"],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+                    ext_id = sw.url.split("/")[2]
+
+                    app_page = ctx.new_page()
+                    app_page.goto(f"http://127.0.0.1:{port}/step1", wait_until="domcontentloaded")
+
+                    sp = ctx.new_page()
+                    sp.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+                    sp.locator("#quick-skills-btn").click()
+
+                    # Click Record Demo directly in the Sidepanel UI
+                    sp.locator("#polyskill-record-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').includes('Recording on 127.0.0.1')",
+                        timeout=5000,
+                    )
+
+                    # User interacts with page 1, navigates across full HTTP reload to page 2, and clicks button
+                    app_page.fill("input[aria-label='Project Name']", "PolySkill Demo")
+                    with app_page.expect_navigation(wait_until="domcontentloaded"):
+                        app_page.click("a[href='/step2']")
+                    app_page.wait_for_timeout(200)
+                    app_page.click("#finish-btn")
+                    app_page.wait_for_timeout(200)
+
+                    # Live counter in Sidepanel must show >= 3 captured actions
+                    sp.wait_for_function(
+                        """() => {
+                          const t = document.getElementById('polyskill-run-status')?.textContent || '';
+                          const m = t.match(/\\((\\d+) actions? captured\\)/);
+                          return m && Number(m[1]) >= 3;
+                        }""",
+                        timeout=5000,
+                    )
+
+                    # Click Stop & Compile in Sidepanel UI
+                    sp.locator("#polyskill-compile-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').startsWith('Compiled:')",
+                        timeout=5000,
+                    )
+                    assert sp.locator("#polyskill-selftest-btn").is_disabled() is False
+
+                    # Click Self-Test & Save in Sidepanel UI
+                    sp.locator("#polyskill-selftest-btn").click()
+                    sp.wait_for_function(
+                        "() => { const t = document.getElementById('polyskill-run-status')?.textContent || ''; return t.includes('Self-test passed') || t.includes('Self-test failed'); }",
+                        timeout=10000,
+                    )
+                    st_text = sp.locator("#polyskill-run-status").inner_text()
+                    assert "Self-test passed & saved!" in st_text, f"Unexpected self-test status: {st_text}"
+
+                    # Verify saved skill is selected in the Skill Library dropdown
+                    selected_val = sp.locator("#polyskill-skill-select").input_value()
+                    assert selected_val.startswith("demo-") or selected_val.startswith("custom-"), f"Expected saved demo skill in dropdown, got {selected_val}"
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+
+
+def test_polyskill_worker_compile_disconnect_and_restricted_url() -> None:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _ShopHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_polyskill_disc_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in (
+                    "/usr/bin/brave",
+                    "/usr/bin/chromium",
+                    "/usr/bin/chromium-browser",
+                    "/opt/google/chrome/google-chrome",
+                ):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found for extension test"
+
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=[
+                        "--headless=new",
+                        f"--disable-extensions-except={EXT_DIR}",
+                        f"--load-extension={EXT_DIR}",
+                    ],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+                    ext_id = sw.url.split("/")[2]
+                    sp = ctx.new_page()
+                    sp.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+
+                    # (b) Restricted URL (about:blank) returns friendly message, never "Receiving end does not exist"
+                    blank_page = ctx.new_page()
+                    blank_page.goto("about:blank")
+                    blank_tid = sp.evaluate(
+                        """async () => {
+                          const t = (await chrome.tabs.query({})).find(x => x.url === 'about:blank');
+                          return t ? t.id : null;
+                        }"""
+                    )
+                    assert blank_tid is not None
+                    restricted = sp.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:startRecord',
+                          payload: { tabId: tid }
+                        })""",
+                        [blank_tid],
+                    )
+                    assert restricted.get("ok") is False
+                    assert "Cannot record on browser internal page" in (restricted.get("error") or "")
+                    assert "Receiving end does not exist" not in (restricted.get("error") or "")
+
+                    # (a) Record on open http tab, then close tab so content script port is gone before stopAndCompile
+                    base_url = f"http://127.0.0.1:{port}/"
+                    shop_page = ctx.new_page()
+                    shop_page.goto(base_url, wait_until="load")
+                    shop_tid = sp.evaluate(
+                        """async ([u]) => {
+                          const t = (await chrome.tabs.query({})).find(x => x.url && x.url.startsWith(u));
+                          return t ? t.id : null;
+                        }""",
+                        [base_url],
+                    )
+                    assert shop_tid is not None
+                    started = sp.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:startRecord',
+                          payload: { tabId: tid, narration: 'search headphones' }
+                        })""",
+                        [shop_tid],
+                    )
+                    assert started.get("ok") is True
+
+                    shop_page.fill("input[name='q']", "headphones")
+                    shop_page.wait_for_timeout(200)
+                    # Close tab so content script port is disconnected before stopAndCompile
+                    shop_page.close()
+
+                    compiled = sp.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:stopAndCompile',
+                          payload: { tabId: tid }
+                        })""",
+                        [shop_tid],
+                    )
+                    assert compiled.get("ok") is True, f"Worker compile failed after tab close: {compiled}"
+                    assert compiled.get("eventCount", 0) >= 1
+                    assert compiled.get("teachBack")
+                    assert compiled.get("compiled") is not None
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     test_voice_router_polyskill_triggers()
     test_webx_extension_polyskill_end_to_end()
     test_webx_multipage_teach_by_demo_and_self_test()
     test_custom_workflow_teach_by_demo_in_sidepanel()
+    test_sidepanel_record_demo_ui_multipage_reload_and_save()
+    test_polyskill_worker_compile_disconnect_and_restricted_url()
     print("PASS: webx-extension PolySkill integration (UI + cold->warm + Ed25519 + PolicyGate + Voice)")

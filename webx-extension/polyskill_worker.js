@@ -127,6 +127,36 @@
     return await chrome.tabs.sendMessage(tabId, { __webx: true, type, payload });
   }
 
+  async function ensurePolySkillContent(tabId) {
+    if (!tabId) return false;
+    try {
+      const ping = await sendToTab(tabId, "polyskill:ping", {});
+      if (ping && ping.ok) return true;
+    } catch (_err) {
+      // Not attached yet (e.g. tab was opened before extension reload)
+    }
+    if (chrome.scripting && chrome.scripting.executeScript) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          files: [
+            "policy.js",
+            "polyskill_trust.js",
+            "polyskill_engine.js",
+            "polyskill_overlay.js",
+            "polyskill_recorder.js",
+            "polyskill_compiler.js",
+            "polyskill_content.js",
+          ],
+        });
+        return true;
+      } catch (_injErr) {
+        return false;
+      }
+    }
+    return false;
+  }
+
   async function sha256Hex(s) {
     const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
     return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -360,18 +390,32 @@
         const d = await chrome.storage.local.get(SKILLS_KEY);
         return { ok: true, skills: Array.isArray(d && d[SKILLS_KEY]) ? d[SKILLS_KEY] : [] };
       }
+      case "polyskill:startRecord":
       case "polyskill:demoStart": {
         if (!tabId) return { ok: false, error: "no_active_tab" };
         const recKey = `polyskill_recording_${tabId}`;
         const tInfo = await chrome.tabs.get(tabId).catch(() => null);
-        await chrome.storage.local.set({ [recKey]: { active: true, startUrl: (tInfo && tInfo.url) || "", narration: (payload && payload.narration) || "", events: [] } });
-        return await sendToTab(tabId, "polyskill:demoStart", payload || {}).catch(() => ({ ok: true }));
+        const startUrl = (tInfo && tInfo.url) || "";
+        const origin = (() => { try { return new URL(startUrl).origin; } catch (_e) { return ""; } })();
+        if (!/^https?:/i.test(startUrl)) {
+          return { ok: false, error: "Cannot record on browser internal page. Open a website tab first." };
+        }
+        await chrome.storage.local.set({
+          [recKey]: { active: true, tabId, origin, startUrl, narration: (payload && payload.narration) || "", events: [] },
+        });
+        const attached = await ensurePolySkillContent(tabId);
+        if (!attached) {
+          return { ok: false, error: "Could not attach recorder to this tab. Reload the page and try again." };
+        }
+        return await sendToTab(tabId, "polyskill:demoStart", payload || {}).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
       }
+      case "polyskill:recordEvent":
       case "polyskill:demoAppendEvent": {
-        if (!tabId) return { ok: false, error: "no_active_tab" };
-        const recKey = `polyskill_recording_${tabId}`;
+        const recTabId = (sender && sender.tab && sender.tab.id) || tabId;
+        if (!recTabId) return { ok: false, error: "no_active_tab" };
+        const recKey = `polyskill_recording_${recTabId}`;
         const d = await chrome.storage.local.get(recKey);
-        const rec = (d && d[recKey]) || { active: true, narration: "", events: [] };
+        const rec = (d && d[recKey]) || { active: true, tabId: recTabId, narration: "", events: [] };
         if (payload && payload.event) {
           if (payload.event.replaceLastInput && rec.events.length && rec.events[rec.events.length - 1].kind === "input") {
             rec.events[rec.events.length - 1] = payload.event;
@@ -382,19 +426,73 @@
         await chrome.storage.local.set({ [recKey]: rec });
         return { ok: true, count: rec.events.length };
       }
+      case "polyskill:stopAndCompile":
       case "polyskill:demoStopAndCompile": {
-        if (!tabId) return { ok: false, error: "no_active_tab" };
-        const recKey = `polyskill_recording_${tabId}`;
-        const d = await chrome.storage.local.get(recKey);
-        const rec = (d && d[recKey]) || { events: [] };
-        await chrome.storage.local.remove(recKey);
-        const localStop = await sendToTab(tabId, "polyskill:demoStopLocal", {}).catch(() => ({ events: [] }));
-        const events = Array.isArray(rec.events) && rec.events.length ? rec.events : (Array.isArray(localStop && localStop.events) ? localStop.events : []);
-        return await sendToTab(tabId, "polyskill:demoCompileEvents", {
-          events,
-          startUrl: rec.startUrl || "",
-          narration: (payload && payload.narration) || rec.narration || "",
+        let recKey = tabId ? `polyskill_recording_${tabId}` : "";
+        let rec = null;
+        if (recKey) {
+          const d = await chrome.storage.local.get(recKey);
+          if (d && d[recKey]) rec = d[recKey];
+        }
+        if (!rec) {
+          const all = await chrome.storage.local.get(null).catch(() => ({}));
+          const candidates = Object.entries(all || {})
+            .filter(([k, v]) => k.startsWith("polyskill_recording_") && v && typeof v === "object")
+            .sort((a, b) => Number((b[1] && b[1].updatedAt) || 0) - Number((a[1] && a[1].updatedAt) || 0));
+          if (candidates.length) {
+            const activeFirst = candidates.find(([, v]) => v.active) || candidates[0];
+            recKey = activeFirst[0];
+            rec = activeFirst[1];
+          }
+        }
+        const recTabId = (rec && rec.tabId) || tabId;
+        if (recKey) {
+          await chrome.storage.local.remove(recKey).catch(() => {});
+        }
+        let localStop = { events: [] };
+        if (recTabId) {
+          try {
+            localStop = (await sendToTab(recTabId, "polyskill:flushRecorder", {})) || { events: [] };
+          } catch (_disconnectErr) {
+            // Non-fatal: tab may have closed or navigated; use events already flushed to chrome.storage.local
+            localStop = { events: [] };
+          }
+        }
+        const storedEvents = Array.isArray(rec && rec.events) ? rec.events : [];
+        const localEvents = Array.isArray(localStop && localStop.events) ? localStop.events : [];
+        const events = storedEvents.slice();
+        for (const ev of localEvents) {
+          const dup = events.some((x) => x.ts === ev.ts && x.kind === ev.kind);
+          if (!dup) events.push(ev);
+        }
+        if (!events.length) {
+          return { ok: false, error: "No actions were recorded. Stay on the target site while recording." };
+        }
+        const comp = root.__polySkillCompiler;
+        if (!comp || typeof comp.compileDemo !== "function") {
+          return { ok: false, error: "Compiler unavailable in service worker." };
+        }
+        const startUrl = (rec && rec.startUrl) || "";
+        const origin = (rec && rec.origin) || (() => { try { return startUrl ? new URL(startUrl).origin : ""; } catch (_e) { return ""; } })();
+        const site = (() => {
+          try { return startUrl ? new URL(startUrl).host : "unknown"; } catch (_e) { return "unknown"; }
+        })();
+        const skill = comp.compileDemo(events, {
+          narration: (payload && payload.narration) || (rec && rec.narration) || "",
+          site,
+          startUrl,
+          origin,
         });
+        await chrome.storage.local.set({ webx_polyskill_draft_v1: skill }).catch(() => {});
+        return {
+          ok: true,
+          eventsCount: events.length,
+          eventCount: events.length,
+          compiled: skill,
+          skill,
+          teachBack: skill.teachBack || "",
+          skillMd: (skill.bundle && skill.bundle["SKILL.md"]) || "",
+        };
       }
       case "polyskill:selfTest": {
         if (!tabId) return { ok: false, error: "no_active_tab" };
@@ -446,6 +544,7 @@
       rec.events.push({ kind: "navigate", url: tab.url, title: tab.title || "", ts: Date.now() });
       await chrome.storage.local.set({ [recKey]: rec }).catch(() => { });
     }
+    await ensurePolySkillContent(tabId);
     await sendToTab(tabId, "polyskill:demoResume", { narration: rec.narration || "", events: rec.events }).catch(() => { });
   });
 

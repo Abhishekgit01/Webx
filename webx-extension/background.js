@@ -1,7 +1,7 @@
 /* Webx service worker: orchestration, cross-tab state, and run memory. */
 "use strict";
 
-importScripts("providers.js", "policy.js", "receipt.js", "vault.js", "skills_recorder.js", "polyskill_worker.js");
+importScripts("providers.js", "policy.js", "receipt.js", "vault.js", "skills_recorder.js", "polyskill_compiler.js", "polyskill_worker.js");
 
 const SETTINGS_KEY = "webxSettings";
 const STATE_KEY = "webxState";

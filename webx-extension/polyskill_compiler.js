@@ -46,7 +46,7 @@
       for (const w of bp.words) if (textBlob.includes(w)) s += 1;
       if (bpName === "shopping_search_sort_open") {
         if (evs.some((e) => e.kind === "input")) s += 2;
-        if (evs.some((e) => e.kind === "change" || (e.target && e.target.option))) s += 2;
+        if (evs.some((e) => (e.target && (e.target.option || e.target.role === "combobox" || e.target.role === "listbox")))) s += 2;
         if (evs.some((e) => e.after && isAsc(e.after.prices))) s += 3;
         if (evs.some((e) => e.kind === "click" && e.target && e.target.role === "link")) s += 2;
       } else if (bpName === "video_search_play") {
@@ -156,7 +156,7 @@
     }
 
     const skill = {
-      id: `${blueprint}_${Date.now()}`,
+      id: `demo-${blueprint}_${Date.now()}`,
       name: blueprint.replace(/_/g, "-"),
       blueprint,
       skillKey: bpMeta.skillKey,
