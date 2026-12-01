@@ -5168,29 +5168,110 @@ async function init() {
     }
   }, true);
 
+  function applySidepanelI18n() {
+    const i18n = window.__webxI18n;
+    if (!i18n) return;
+    const t = i18n.t;
+    if ($("tab-live")) $("tab-live").textContent = t("tab_live");
+    if ($("tab-vault")) $("tab-vault").textContent = t("tab_vault");
+    if ($("tab-skills")) $("tab-skills").textContent = t("tab_skills");
+    if ($("state-label") && $("state-pill") && $("state-pill").dataset.state === "idle") {
+      $("state-label").textContent = t("status_ready");
+    }
+    if ($("command-input")) $("command-input").placeholder = t("cmd_placeholder");
+    if ($("plan-btn")) $("plan-btn").textContent = t("plan_btn");
+    if ($("fill-form-autopilot-btn")) $("fill-form-autopilot-btn").textContent = t("vault_fill");
+    if ($("skill-record-btn")) $("skill-record-btn").textContent = t("skill_record");
+    if ($("skill-stop-save-btn")) $("skill-stop-save-btn").textContent = t("skill_stop_save");
+  }
+
   if ($("lang-toggle-btn")) {
     const langBtn = $("lang-toggle-btn");
-    const syncLangBtn = (l) => {
-      const isKn = String(l || "en").toLowerCase().startsWith("kn");
-      langBtn.textContent = isKn ? "ಕನ್ನಡ" : "EN";
-      langBtn.setAttribute("aria-pressed", String(isKn));
-    };
-    if (chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get("webx_lang", (st) => {
-        const saved = String((st && st.webx_lang) || "en");
-        if (ui.settings) ui.settings.webx_lang = saved;
-        syncLangBtn(saved);
-      });
+    const i18n = window.__webxI18n;
+    const langList = (i18n && Array.isArray(i18n.LANGUAGES)) ? i18n.LANGUAGES : [{ code: "en", name: "English", badge: "EN" }];
+    const wrap = document.createElement("div");
+    wrap.style.position = "relative";
+    wrap.style.display = "inline-flex";
+    if (langBtn.parentNode) {
+      langBtn.parentNode.insertBefore(wrap, langBtn);
+      wrap.appendChild(langBtn);
     }
-    langBtn.addEventListener("click", () => {
-      const cur = (ui.settings && ui.settings.webx_lang) || "en";
-      const next = String(cur).toLowerCase().startsWith("kn") ? "en" : "kn";
-      if (ui.settings) ui.settings.webx_lang = next;
-      syncLangBtn(next);
-      if (chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ webx_lang: next }).catch(() => { });
+    const menu = document.createElement("div");
+    menu.hidden = true;
+    menu.setAttribute("role", "listbox");
+    Object.assign(menu.style, {
+      position: "absolute",
+      top: "calc(100% + 6px)",
+      right: "0",
+      minWidth: "145px",
+      background: "rgba(15, 23, 42, 0.96)",
+      border: "1px solid rgba(148, 163, 184, 0.28)",
+      borderRadius: "10px",
+      padding: "4px",
+      display: "flex",
+      flexDirection: "column",
+      gap: "2px",
+      zIndex: "999",
+      boxShadow: "0 12px 28px rgba(2, 6, 23, 0.45)",
+    });
+    wrap.appendChild(menu);
+
+    const syncLangBtn = (l) => {
+      const code = i18n ? i18n.normalizeLang(l) : "en";
+      const meta = langList.find((x) => x.code === code) || langList[0];
+      langBtn.textContent = `${meta.badge} ▾`;
+      langBtn.title = `Language: ${meta.name}`;
+      if (ui.settings) ui.settings.webx_lang = code;
+      applySidepanelI18n();
+    };
+
+    for (const item of langList) {
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.setAttribute("role", "option");
+      opt.textContent = item.name;
+      Object.assign(opt.style, {
+        textAlign: "left",
+        background: "transparent",
+        color: "#F8FAFC",
+        border: "none",
+        borderRadius: "7px",
+        padding: "7px 10px",
+        fontSize: "12px",
+        fontWeight: "600",
+        cursor: "pointer",
+      });
+      opt.addEventListener("click", () => {
+        menu.hidden = true;
+        langBtn.setAttribute("aria-expanded", "false");
+        if (typeof window.__webxStopSidepanelAudio === "function") window.__webxStopSidepanelAudio();
+        send("voice:stopAll").catch(() => { });
+        if (i18n && typeof i18n.setLang === "function") i18n.setLang(item.code);
+        else if (chrome.storage && chrome.storage.local) chrome.storage.local.set({ webx_lang: item.code }).catch(() => { });
+        syncLangBtn(item.code);
+      });
+      menu.appendChild(opt);
+    }
+
+    langBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const open = menu.hidden;
+      menu.hidden = !open;
+      langBtn.setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("click", () => {
+      if (!menu.hidden) {
+        menu.hidden = true;
+        langBtn.setAttribute("aria-expanded", "false");
       }
     });
+
+    if (i18n && typeof i18n.onChange === "function") {
+      i18n.onChange((nextCode) => syncLangBtn(nextCode));
+    }
+    if (chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get("webx_lang", (st) => syncLangBtn((st && st.webx_lang) || "en"));
+    }
   }
 
   if ($("theme-toggle-btn")) {
@@ -5357,7 +5438,9 @@ async function init() {
     const ctrl = new AbortController();
     jarvis.currentTurnAbortController = ctrl;
     const settings = ui.settings || {};
-    const effLang = String(settings.webx_lang || (/[\u0C80-\u0CFF]/.test(text) ? "kn" : "en")).toLowerCase().startsWith("kn") ? "kn" : "en";
+    const i18nSpeak = window.__webxI18n;
+    const rawLang = String(settings.webx_lang || (i18nSpeak ? i18nSpeak.getLang() : "en")).trim().toLowerCase().split("-", 1)[0];
+    const effLang = i18nSpeak ? i18nSpeak.normalizeLang(rawLang) : (rawLang || "en");
     const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.15)));
     const ttsMode = String(settings.ttsMode || "auto");
     const hasPII = containsSensitivePII(text);
@@ -5506,7 +5589,9 @@ async function init() {
         try {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(text);
-          u.lang = effLang === "kn" ? "kn-IN" : "en-US";
+          u.lang = (window.__webxI18n && typeof window.__webxI18n.bcp47For === "function")
+            ? window.__webxI18n.bcp47For(effLang)
+            : (effLang === "kn" ? "kn-IN" : "en-US");
           u.rate = 1.18;
           u.onend = done;
           u.onerror = done;

@@ -28,16 +28,23 @@ from webx.canvas_gen import CanvasComposer
 from webx.community_lists import validate_community_trap_list
 from webx.cursor_explain import CursorExplainEngine
 from webx.doc_dropzone import DocDropzoneEngine
+from webx.dryrun_audit import (
+    audit_dryrun_plan,
+    mint_dryrun_receipt,
+    verify_dryrun_receipt_payload,
+)
+from webx.explain_beats import generate_explain_beats
 from webx.memory_store import LocalMemoryStore
 from webx.mindmap_gen import MindmapGenerator
 from webx.pocket_export import PocketBundleStore
 from webx.prereq_learning import explain_prerequisite, extract_prereq_graph, extract_prerequisites
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
-from webx.providers.stt_adapters import WhisperLocalSTTProvider, elevenlabs_transcribe_kannada
+from webx.providers.stt_adapters import WhisperLocalSTTProvider, elevenlabs_transcribe_indic
 from webx.providers.elevenlabs_tts import HybridTTSProvider, resolve_tts_lang
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech, strip_think_blocks
 from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
+from webx.tab_comparator import compare_tabs_with_reasoning
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
@@ -456,9 +463,11 @@ def create_bridge_server(
                 if not page_url and hostname:
                     page_url = f"https://{hostname}/"
                 t0 = time.perf_counter()
+                explain_text = str(data.get("text") or "")
+                explain_lang = str(data.get("lang") or "en")
                 res = explain_engine.explain(
                     tag=str(data.get("tag") or "p"),
-                    text=str(data.get("text") or ""),
+                    text=explain_text,
                     role=str(data.get("role") or ""),
                     href=str(data.get("href") or ""),
                     page_url=page_url,
@@ -466,12 +475,26 @@ def create_bridge_server(
                     title_attr=str(data.get("titleAttr") or ""),
                     input_type=str(data.get("inputType") or ""),
                 )
+                beats_res = generate_explain_beats(
+                    text=explain_text or str(res.get("line1") or ""),
+                    title=str(data.get("title") or ""),
+                    url=page_url,
+                    lang=explain_lang,
+                )
                 llm_ms = round((time.perf_counter() - t0) * 1000, 1)
                 print(
                     f"[Webx Timing] /explain llm_ms={llm_ms} provider_used={res.get('provider', 'local')}",
                     flush=True,
                 )
-                self._send_json(200, {"ok": True, "explanation": res})
+                summary_text = f"{res.get('line1', '')} {res.get('line2', '')}".strip()
+                self._send_json(200, {
+                    "ok": True,
+                    "explanation": res,
+                    "text": summary_text,
+                    "summary": summary_text,
+                    "lang": beats_res["lang"],
+                    "beats": beats_res["beats"],
+                })
                 return
 
             if path == "/vision_explain":
@@ -867,6 +890,19 @@ def create_bridge_server(
                     self._send_json(503, {"ok": False, "error": str(exc)})
                 return
 
+            if path == "/tabs/compare":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = compare_tabs_with_reasoning(
+                    items=data.get("items") if isinstance(data.get("items"), list) else [],
+                    priority=str(data.get("priority") or "best_overall"),
+                    custom_preference=str(data.get("custom_preference") or ""),
+                )
+                self._send_json(200, res)
+                return
+
             if path == "/xray/analyze":
                 try:
                     data = json.loads(raw.decode("utf-8") or "{}")
@@ -891,10 +927,10 @@ def create_bridge_server(
                     return
                 tmp_path: Path | None = None
                 try:
-                    if stt_lang.startswith("kn"):
-                        kn_text = elevenlabs_transcribe_kannada(audio_bytes, suffix=suffix, lang="kn")
-                        if kn_text:
-                            self._send_json(200, {"ok": True, "text": kn_text, "provider": "elevenlabs/scribe_v3", "lang": "kn"})
+                    if stt_lang and stt_lang != "en":
+                        indic_text = elevenlabs_transcribe_indic(audio_bytes, suffix=suffix, lang=stt_lang)
+                        if indic_text:
+                            self._send_json(200, {"ok": True, "text": indic_text, "provider": "elevenlabs/scribe_v3", "lang": stt_lang})
                             return
                     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
                         tf.write(audio_bytes)
@@ -947,13 +983,22 @@ def create_bridge_server(
                     data = json.loads(raw.decode("utf-8") or "{}")
                 except Exception:
                     data = {}
+                lang = str(data.get("lang") or "en")
                 res = generate_spoken_page_brief(
                     page_text=str(data.get("page_text") or ""),
                     title=str(data.get("title") or ""),
                     url=str(data.get("url") or ""),
                     duration_mins=data.get("duration_mins"),
-                    lang=str(data.get("lang") or "en"),
+                    lang=lang,
                 )
+                beats_res = generate_explain_beats(
+                    text=str(data.get("page_text") or res.get("spoken_text") or ""),
+                    title=str(data.get("title") or ""),
+                    url=str(data.get("url") or ""),
+                    lang=lang,
+                )
+                res["beats"] = beats_res["beats"]
+                res["lang"] = beats_res["lang"]
                 self._send_json(200, res)
                 return
 
@@ -1006,6 +1051,43 @@ def create_bridge_server(
                     term=str(data.get("term") or ""),
                     source_url=str(data.get("url") or data.get("source_url") or ""),
                 )
+                self._send_json(200 if res.get("ok") else 400, res)
+                return
+
+            if path == "/dryrun/audit":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = audit_dryrun_plan(data)
+                self._send_json(200, res)
+                return
+
+            if path == "/dryrun/receipt/mint":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                try:
+                    res = mint_dryrun_receipt(data)
+                    latest_receipt_info.update({
+                        "ok": True,
+                        "final_hash": res["receipt"].get("final_hash"),
+                        "signature": res["receipt"].get("signature"),
+                        "local_only": True,
+                        "events_count": len(res["receipt"].get("events") or []),
+                    })
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/dryrun/receipt/verify":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = verify_dryrun_receipt_payload(data)
                 self._send_json(200 if res.get("ok") else 400, res)
                 return
 

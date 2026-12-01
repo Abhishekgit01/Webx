@@ -21,19 +21,40 @@ DEFAULT_JUNO_VOICE = "21m00Tcm4TlvDq8ikWAM"  # Rachel
 DEFAULT_MIRA_VOICE = "pNInz6obpgDQGcFmaJgB"  # Adam
 DEFAULT_MODEL_ID = "eleven_flash_v2_5"
 FALLBACK_MULTILINGUAL_MODEL = "eleven_v4_turbo"
-KANNADA_FALLBACK_MODEL = "eleven_v3"
+INDIC_FALLBACK_MODEL = "eleven_v3"
+KANNADA_FALLBACK_MODEL = INDIC_FALLBACK_MODEL
+INDIC_LANG_CODES = frozenset({"kn", "hi", "ta", "te", "ml", "mr", "bn"})
 _KANNADA_RE = re.compile(r"[\u0C80-\u0CFF]")
+_INDIC_SCRIPT_REGEXES = (
+    ("kn", _KANNADA_RE),
+    ("ta", re.compile(r"[\u0B80-\u0BFF]")),
+    ("te", re.compile(r"[\u0C00-\u0C7F]")),
+    ("ml", re.compile(r"[\u0D00-\u0D7F]")),
+    ("bn", re.compile(r"[\u0980-\u09FF]")),
+    ("hi", re.compile(r"[\u0900-\u097F]")),
+)
 
 
 def contains_kannada(text: str) -> bool:
     return bool(_KANNADA_RE.search(str(text or "")))
 
 
+def detect_indic_script(text: str) -> str:
+    s = str(text or "")
+    for code, rx in _INDIC_SCRIPT_REGEXES:
+        if rx.search(s):
+            return code
+    return ""
+
+
 def resolve_tts_lang(text: str, lang: str = "en") -> str:
-    raw_lang = str(lang or "en").strip().lower()
-    if raw_lang.startswith("kn") or contains_kannada(text):
-        return "kn"
-    return raw_lang.split("-", 1)[0] or "en"
+    raw_lang = str(lang or "en").strip().lower().split("-", 1)[0]
+    if raw_lang and raw_lang != "en":
+        return raw_lang
+    detected = detect_indic_script(text)
+    if detected:
+        return detected
+    return "en"
 FLASH_V2_5_LANGUAGES = frozenset({
     "en", "ja", "zh", "de", "hi", "fr", "ko", "pt", "it", "es", "id", "nl", "tr",
     "fil", "pl", "sv", "bg", "ro", "ar", "cs", "el", "fi", "hr", "ms", "sk",
@@ -89,9 +110,7 @@ class ElevenLabsTTSProvider(TTSProvider):
     def model_for_language(self, language: str = "en") -> str:
         lang = str(language or "en").strip().lower()[:5]
         base = lang.split("-", 1)[0]
-        if base and base not in FLASH_V2_5_LANGUAGES:
-            return FALLBACK_MULTILINGUAL_MODEL
-        if base == "kn":
+        if base in INDIC_LANG_CODES or (base and base not in FLASH_V2_5_LANGUAGES):
             return FALLBACK_MULTILINGUAL_MODEL
         return self.model_id
 
@@ -213,8 +232,8 @@ class ElevenLabsTTSProvider(TTSProvider):
             return
 
         candidate_models = [chosen_model]
-        if eff_lang == "kn" and chosen_model == FALLBACK_MULTILINGUAL_MODEL:
-            candidate_models.append(KANNADA_FALLBACK_MODEL)
+        if eff_lang != "en" and chosen_model == FALLBACK_MULTILINGUAL_MODEL:
+            candidate_models.append(INDIC_FALLBACK_MODEL)
 
         with self._conn_lock:
             for model_candidate in candidate_models:

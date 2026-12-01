@@ -459,11 +459,42 @@ def route_deterministic(
 
 _KANNADA_DETECT_RE = re.compile(r"[\u0C80-\u0CFF]|\b(?:in\s+kannada|kannada\s+dalli|kannadadalli)\b", re.I)
 
+LANGUAGE_NAMES: dict[str, str] = {
+    "en": "English",
+    "kn": "Kannada (ಕನ್ನಡ)",
+    "hi": "Hindi (हिन्दी)",
+    "ta": "Tamil (தமிழ்)",
+    "te": "Telugu (తెలుగు)",
+    "ml": "Malayalam (മലയാളം)",
+    "mr": "Marathi (मराठी)",
+    "bn": "Bengali (বাংলা)",
+}
+
+
+def resolve_lang_code(text: str = "", lang: str = "en") -> str:
+    raw = str(lang or "en").strip().lower().split("-", 1)[0]
+    if raw in LANGUAGE_NAMES and raw != "en":
+        return raw
+    s = str(text or "")
+    if re.search(r"[\u0C80-\u0CFF]|\b(?:in\s+kannada|kannada\s+dalli)\b", s, re.I):
+        return "kn"
+    if re.search(r"[\u0B80-\u0BFF]|\bin\s+tamil\b", s, re.I):
+        return "ta"
+    if re.search(r"[\u0C00-\u0C7F]|\bin\s+telugu\b", s, re.I):
+        return "te"
+    if re.search(r"[\u0D00-\u0D7F]|\bin\s+malayalam\b", s, re.I):
+        return "ml"
+    if re.search(r"[\u0980-\u09FF]|\bin\s+bengali\b", s, re.I):
+        return "bn"
+    if re.search(r"\bin\s+marathi\b", s, re.I):
+        return "mr"
+    if re.search(r"[\u0900-\u097F]|\bin\s+hindi\b", s, re.I):
+        return "hi"
+    return "en"
+
 
 def is_kannada_mode(text: str = "", lang: str = "en") -> bool:
-    if str(lang or "en").strip().lower().startswith("kn"):
-        return True
-    return bool(_KANNADA_DETECT_RE.search(str(text or "")))
+    return resolve_lang_code(text, lang) == "kn"
 
 
 def _clean_spoken_text(text: str) -> str:
@@ -492,12 +523,13 @@ def route_voice_utterance(
 ) -> dict[str, Any]:
     """Route natural-language voice command via fast deterministic matcher + local Ollama fallback."""
     recent_history = [h for h in (history or []) if isinstance(h, dict)][-6:]
-    kn_mode = is_kannada_mode(utterance, lang)
+    eff_lang = resolve_lang_code(utterance, lang)
+    is_indic = eff_lang != "en"
     fast = route_deterministic(utterance, active_url, active_title, open_tab_count, history=recent_history)
     if fast is not None:
         fast["route_source"] = "deterministic"
-        if kn_mode:
-            fast.setdefault("params", {})["lang"] = "kn"
+        if is_indic:
+            fast.setdefault("params", {})["lang"] = eff_lang
         fast["spoken_sentences"] = split_spoken_sentences(fast.get("spoken_reply", ""))
         return fast
 
@@ -506,9 +538,10 @@ def route_voice_utterance(
         lines = [f"{h.get('role', 'user')}: {str(h.get('text', ''))[:160]}" for h in recent_history]
         history_block = "Recent conversation:\n" + "\n".join(lines) + "\n"
 
+    lang_label = LANGUAGE_NAMES.get(eff_lang, "English")
     lang_instruction = (
-        "IMPORTANT: Write 'spoken_reply' in clear, natural everyday spoken Kannada (ಕನ್ನಡ script) in 2-3 short crisp sentences with NO markdown bullets or symbols.\n"
-        if kn_mode else ""
+        f"IMPORTANT: Write 'spoken_reply' in clear, natural everyday spoken {lang_label} in its native script in 2-3 short crisp sentences with NO markdown bullets or symbols.\n"
+        if is_indic else ""
     )
 
     prompt = (
@@ -541,9 +574,9 @@ def route_voice_utterance(
                 "stream": False,
                 "think": False,
                 "keep_alive": "15m",
-                "options": {"num_ctx": 4096, "temperature": 0.3, "num_predict": 140 if kn_mode else 90},
+                "options": {"num_ctx": 4096, "temperature": 0.3, "num_predict": 140 if is_indic else 90},
             },
-            timeout=6.0 if kn_mode else 5.0,
+            timeout=6.0 if is_indic else 5.0,
         )
         if resp.status_code == 200:
             raw_txt = strip_think_blocks(resp.json().get("response") or "")
@@ -552,8 +585,8 @@ def route_voice_utterance(
             if action not in ALLOWED_ACTIONS:
                 action = "chat_reply"
             params = parsed.get("params") if isinstance(parsed.get("params"), dict) else {}
-            if kn_mode:
-                params["lang"] = "kn"
+            if is_indic:
+                params["lang"] = eff_lang
             spoken = _clean_spoken_text(str(parsed.get("spoken_reply") or "On it.")) or "On it."
             return {
                 "ok": True,
@@ -561,7 +594,7 @@ def route_voice_utterance(
                 "params": params,
                 "spoken_reply": spoken,
                 "spoken_sentences": split_spoken_sentences(spoken),
-                "lang": "kn" if kn_mode else "en",
+                "lang": eff_lang,
                 "route_source": model_name,
             }
     except Exception:
@@ -637,27 +670,29 @@ def generate_spoken_page_brief(
 ) -> dict[str, Any]:
     """Generate a tailored spoken briefing for explain_page (30s default or multi-turn Juno & Mira)."""
     snippet = _clean_article_text(page_text, max_chars=4500)
-    kn_mode = is_kannada_mode("", lang)
+    eff_lang = resolve_lang_code(title, lang)
+    is_indic = eff_lang != "en"
     if not snippet:
         msg = (
             f"ಈ ಪುಟ ({title or url or 'ಲೋಡ್ ಆಗಿದೆ'}) ತೆರೆದಿದೆ, ಆದರೆ ಓದಬಹುದಾದ ಪಠ್ಯ ಸಿಗಲಿಲ್ಲ."
-            if kn_mode
+            if eff_lang == "kn"
             else f"This page is {title or url or 'loaded'}, but I could not extract readable body text."
         )
         return {
             "ok": True,
             "spoken_text": msg,
             "turns": [],
-            "lang": "kn" if kn_mode else "en",
+            "lang": eff_lang,
             "local": True,
         }
 
     is_deep = bool(duration_mins and int(duration_mins) >= 2)
     word_budget = min(450, max(180, int(duration_mins) * 130)) if is_deep else 75
 
-    if kn_mode:
+    if is_indic:
+        lang_label = LANGUAGE_NAMES.get(eff_lang, eff_lang)
         prompt = (
-            "Summarize this article in clear, natural everyday spoken Kannada (ಕನ್ನಡ script) in 3 to 4 short crisp sentences. "
+            f"Summarize this article in clear, natural everyday spoken {lang_label} in its native script in 3 to 4 short crisp sentences. "
             "Do NOT use markdown bullets, asterisks, or symbols so text-to-speech reads smoothly. Do NOT include menu chrome.\n"
             f"Title: {title}\nArticle:\n{snippet}\n"
             'Return ONLY JSON: {"summary": "..."}'
@@ -710,7 +745,7 @@ def generate_spoken_page_brief(
                     "spoken_text": summary,
                     "turns": turns,
                     "model": model_name,
-                    "lang": "kn" if kn_mode else "en",
+                    "lang": eff_lang,
                     "local": True,
                 }
     except Exception:

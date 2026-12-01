@@ -624,21 +624,22 @@
     const banner = document.createElement("div");
     banner.className = "lens-summary-banner";
     banner.style.borderColor = palette.stroke;
+    const i18n = root.__webxI18n;
     const textEl = document.createElement("span");
-    textEl.textContent = String(opts.text || "X-Ray Clear");
+    textEl.textContent = String(opts.text || (i18n ? i18n.t("xray_clear") : "X-Ray Clear"));
     banner.appendChild(textEl);
     if (typeof opts.onSpeak === "function") {
       const speakBtn = document.createElement("button");
       speakBtn.type = "button";
       speakBtn.className = "lens-summary-btn primary";
-      speakBtn.textContent = "Speak Summary";
+      speakBtn.textContent = i18n ? i18n.t("speak_summary") : "Speak Summary";
       speakBtn.addEventListener("click", () => opts.onSpeak());
       banner.appendChild(speakBtn);
     }
     const dismissBtn = document.createElement("button");
     dismissBtn.type = "button";
     dismissBtn.className = "lens-summary-btn";
-    dismissBtn.textContent = "Dismiss (Esc)";
+    dismissBtn.textContent = i18n ? i18n.t("dismiss_esc") : "Dismiss (Esc)";
     dismissBtn.addEventListener("click", () => clear());
     banner.appendChild(dismissBtn);
     return mountCard("summary-banner", banner);

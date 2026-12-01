@@ -17,7 +17,7 @@ import httpx
 
 from webx.memory_store import LocalMemoryStore
 from webx.providers.tts_woof import strip_think_blocks
-from webx.voice_router import OLLAMA_URL, resolve_default_ollama_model
+from webx.voice_router import LANGUAGE_NAMES, OLLAMA_URL, resolve_default_ollama_model, resolve_lang_code
 
 _STOPWORDS = frozenset({
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with", "by",
@@ -242,7 +242,7 @@ def explain_prerequisite(
     clean_term = strip_think_blocks(str(term or "")).strip()[:100]
     clean_parent = strip_think_blocks(str(parent_topic or "")).strip()[:140]
     clean_snippet = re.sub(r"\s+", " ", str(context_snippet or "")).strip()[:600]
-    eff_lang = "kn" if str(lang or "en").strip().lower().startswith("kn") else "en"
+    eff_lang = resolve_lang_code("", lang)
 
     if not clean_term:
         return {"ok": False, "error": "Missing term."}
@@ -253,9 +253,10 @@ def explain_prerequisite(
         return {**cached_entry, "cached": True}
 
     model_name = resolve_default_ollama_model(OLLAMA_URL)
+    lang_label = LANGUAGE_NAMES.get(eff_lang, "English")
     lang_note = (
-        "Write 'explanation' and 'analogy' in clear, natural everyday spoken Kannada (ಕನ್ನಡ script) with NO markdown.\n"
-        if eff_lang == "kn" else ""
+        f"Write 'explanation' and 'analogy' in clear, natural everyday spoken {lang_label} in its native script with NO markdown.\n"
+        if eff_lang != "en" else ""
     )
     prompt = (
         f"Explain '{clean_term}' for someone reading about '{clean_parent or 'this topic'}'.\n"

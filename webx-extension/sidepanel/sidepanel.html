@@ -26,9 +26,9 @@
             <span class="state-glyph" aria-hidden="true">●</span>
             <span id="state-label">Ready</span>
           </span>
-          <button class="btn-icon" id="lang-toggle-btn" type="button" aria-pressed="false"
-            aria-label="Toggle language EN or Kannada" title="Toggle English / Kannada (ಕನ್ನಡ)"
-            style="width:auto;padding:0 10px;font-size:12px;font-weight:700;">EN</button>
+          <button class="btn-icon" id="lang-toggle-btn" type="button" aria-haspopup="listbox" aria-expanded="false"
+            aria-label="Select language" title="Select language"
+            style="width:auto;padding:0 10px;font-size:12px;font-weight:700;">EN ▾</button>
           <button class="btn-icon" id="theme-toggle-btn" type="button" aria-pressed="false"
             aria-label="Toggle dark theme" title="Toggle theme">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -815,6 +815,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="../providers.js"></script>
+  <script src="../i18n.js"></script>
   <script src="../policy.js"></script>
   <script src="../receipt.js"></script>
   <script src="../vault.js"></script>

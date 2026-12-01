@@ -375,7 +375,7 @@
     const speakBtn = document.createElement("button");
     speakBtn.type = "button";
     speakBtn.className = "cmp-btn primary";
-    speakBtn.textContent = "🔊 Speak Verdict";
+    speakBtn.textContent = (global.__webxI18n && global.__webxI18n.t("speak_verdict")) || "🔊 Speak Verdict";
     speakBtn.addEventListener("click", () => {
       const verdict = (data && data.verdict_spoken) || (rankings[0] ? `${rankings[0].site} wins at ${rankings[0].score} out of 100.` : "");
       if (verdict) sendMsg("voice:speak", { text: verdict, voice: "Juno" });
@@ -465,7 +465,7 @@
     const rerankBtn = document.createElement("button");
     rerankBtn.type = "button";
     rerankBtn.className = "cmp-btn primary";
-    rerankBtn.textContent = "Re-Rank";
+    rerankBtn.textContent = (global.__webxI18n && global.__webxI18n.t("re_rank")) || "Re-Rank";
     const triggerRerank = async () => {
       currentPref = prefInput.value.trim();
       const updated = await sendMsg("tabs:smartCompare", {
@@ -552,7 +552,7 @@
       jumpBtn.type = "button";
       jumpBtn.className = item.rank === 1 ? "cmp-btn primary" : "cmp-btn";
       jumpBtn.style.alignSelf = "flex-start";
-      jumpBtn.textContent = "Jump to Tab →";
+      jumpBtn.textContent = (global.__webxI18n && global.__webxI18n.t("jump_to_tab")) || "Jump to Tab →";
       jumpBtn.addEventListener("click", () => sendMsg("tabs:jumpTo", { tabId: item.tabId }));
       card.appendChild(jumpBtn);
 
@@ -572,7 +572,7 @@
         const jumpBtn = document.createElement("button");
         jumpBtn.type = "button";
         jumpBtn.className = "cmp-btn";
-        jumpBtn.textContent = "Jump to Tab →";
+        jumpBtn.textContent = (global.__webxI18n && global.__webxI18n.t("jump_to_tab")) || "Jump to Tab →";
         jumpBtn.addEventListener("click", () => sendMsg("tabs:jumpTo", { tabId: item.tabId }));
         row.appendChild(info);
         row.appendChild(jumpBtn);

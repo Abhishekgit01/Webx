@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -7196,11 +7196,24 @@ async function fetchElevenLabsDataUri(sentence, settings, speed) {
 
 let speechGenerationId = 0;
 
+const SUPPORTED_LANGS = new Set(["en", "kn", "hi", "ta", "te", "ml", "mr", "bn"]);
+
+function detectIndicLangFromText(text) {
+  const s = String(text || "");
+  if (/[\u0C80-\u0CFF]/.test(s)) return "kn";
+  if (/[\u0B80-\u0BFF]/.test(s)) return "ta";
+  if (/[\u0C00-\u0C7F]/.test(s)) return "te";
+  if (/[\u0D00-\u0D7F]/.test(s)) return "ml";
+  if (/[\u0980-\u09FF]/.test(s)) return "bn";
+  if (/[\u0900-\u097F]/.test(s)) return "hi";
+  return "";
+}
+
 async function getActiveLang() {
   try {
     const st = await chrome.storage.local.get("webx_lang");
-    const raw = String((st && st.webx_lang) || "en").trim().toLowerCase();
-    return raw.startsWith("kn") ? "kn" : "en";
+    const raw = String((st && st.webx_lang) || "en").trim().toLowerCase().split("-", 1)[0];
+    return SUPPORTED_LANGS.has(raw) ? raw : "en";
   } catch (_e) {
     return "en";
   }
@@ -7227,9 +7240,9 @@ async function synthesizeVoiceBase64(payload = {}) {
   if (!text) return { ok: false, error: "Empty text" };
   const myGen = await broadcastTtsStopAll();
   const settings = await getSettings().catch(() => ({}));
-  const lang = String(payload.lang || (await getActiveLang()) || "en").trim().toLowerCase();
-  const hasKannada = /[\u0C80-\u0CFF]/.test(text);
-  const effLang = (lang.startsWith("kn") || hasKannada) ? "kn" : "en";
+  const rawLang = String(payload.lang || (await getActiveLang()) || "en").trim().toLowerCase().split("-", 1)[0];
+  const scriptLang = detectIndicLangFromText(text);
+  const effLang = SUPPORTED_LANGS.has(rawLang) && rawLang !== "en" ? rawLang : (scriptLang || "en");
   const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.15)));
   const ttsMode = String(settings.ttsMode || "auto");
   const voice = String(payload.voice || "Juno");
@@ -7241,7 +7254,7 @@ async function synthesizeVoiceBase64(payload = {}) {
   if (offscreenReady && myGen === speechGenerationId) {
     const elFirst = effLang === "en" ? await fetchElevenLabsDataUri(firstSentence, settings, speed) : null;
     if (myGen !== speechGenerationId) return { ok: false, cancelled: true, speechGenerationId: myGen };
-    const localRate = effLang === "kn" ? 1.12 : (speed >= 1.0 ? 1.14 : 1.0);
+    const localRate = effLang !== "en" ? 1.12 : (speed >= 1.0 ? 1.14 : 1.0);
     const src = elFirst || `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(firstSentence)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}&lang=${encodeURIComponent(effLang)}`;
     const playbackRate = elFirst ? 1.0 : localRate;
     try {

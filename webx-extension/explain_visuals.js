@@ -424,7 +424,7 @@
     const stopBtn = document.createElement("button");
     stopBtn.type = "button";
     stopBtn.className = "cin-btn";
-    stopBtn.textContent = "✕ Stop (Esc)";
+    stopBtn.textContent = (global.__webxI18n && global.__webxI18n.t("stop_esc")) || "✕ Stop (Esc)";
     stopBtn.addEventListener("click", stop);
 
     rightGrp.appendChild(langBtn);

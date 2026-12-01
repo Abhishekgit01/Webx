@@ -302,13 +302,14 @@
     const l1 = document.createElement("span");
     const d1 = document.createElement("span");
     d1.className = "wx-pg-dot wx-pg-dot-known";
+    const i18nPg = typeof window !== "undefined" ? window.__webxI18n : null;
     l1.appendChild(d1);
-    l1.appendChild(document.createTextNode("Already Known (SQLite FTS5 / Marked)"));
+    l1.appendChild(document.createTextNode(i18nPg ? i18nPg.t("already_known") : "Already Known (SQLite FTS5 / Marked)"));
     const l2 = document.createElement("span");
     const d2 = document.createElement("span");
     d2.className = "wx-pg-dot wx-pg-dot-learn";
     l2.appendChild(d2);
-    l2.appendChild(document.createTextNode("Learn First"));
+    l2.appendChild(document.createTextNode(i18nPg ? i18nPg.t("learn_first") : "Learn First"));
     legend.appendChild(l1);
     legend.appendChild(l2);
     panel.appendChild(legend);
@@ -573,9 +574,10 @@
         drawer.appendChild(ana);
       }
 
+      const i18nBtn = typeof window !== "undefined" ? window.__webxI18n : null;
       const actions = document.createElement("div");
       actions.className = "wx-pg-actions";
-      actions.appendChild(makeBtn("🔊 Listen", "", async () => {
+      actions.appendChild(makeBtn(i18nBtn ? i18nBtn.t("listen") : "🔊 Listen", "", async () => {
         const spoken = `${node.term}. ${detail.explanation || ""} ${detail.analogy || ""}`.trim();
         const ttsRes = await sendBg("voice:speak", { text: spoken, voice: "Juno" });
         if (ttsRes && ttsRes.playedOffscreen) return;
@@ -591,24 +593,25 @@
           try {
             speechSynthesis.cancel();
             const u = new SpeechSynthesisUtterance(spoken);
+            u.lang = i18nBtn ? i18nBtn.bcp47For(i18nBtn.getLang()) : "en-US";
             u.rate = 1.18;
             speechSynthesis.speak(u);
           } catch (_e) { }
         }
       }));
 
-      const gotItBtn = makeBtn("Got it ✓", "wx-pg-btn-primary", async () => {
+      const gotItBtn = makeBtn(i18nBtn ? i18nBtn.t("got_it") : "Got it ✓", "wx-pg-btn-primary", async () => {
         node.status = "known";
         node.seen_in = "Marked known";
         renderSvg();
         await sendBg("prereq:mark_known", { term: node.term, url });
         if (typeof opts.onMarkKnown === "function") opts.onMarkKnown(node.term);
-        gotItBtn.textContent = "Unlocked ✓";
+        gotItBtn.textContent = i18nBtn ? i18nBtn.t("unlocked") : "Unlocked ✓";
         gotItBtn.disabled = true;
       });
       gotItBtn.setAttribute("data-testid", "wx-pg-got-it");
       if (node.status === "known") {
-        gotItBtn.textContent = "Unlocked ✓";
+        gotItBtn.textContent = i18nBtn ? i18nBtn.t("unlocked") : "Unlocked ✓";
         gotItBtn.disabled = true;
       }
       actions.appendChild(gotItBtn);

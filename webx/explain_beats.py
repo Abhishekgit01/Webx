@@ -13,6 +13,7 @@ import urllib.request
 from typing import Any, Callable
 
 from webx.pii import redact_pii
+from webx.voice_router import LANGUAGE_NAMES, resolve_lang_code
 
 _KEY_FACT_RE = re.compile(r"(?:₹|Rs\.?|\$)\s?[\d,]+(?:\.\d+)?(?:/\w+)?|\b\d+(?:\.\d+)?%|\b[A-Z][a-zA-Z0-9-]{3,}\b")
 
@@ -126,14 +127,19 @@ def generate_explain_beats(
     """Generate 3-4 synchronized Cinema Spotlight beats in `en` or `kn`."""
     safe_text = redact_pii(str(text or ""))[:4000]
     safe_title = redact_pii(str(title or ""))[:140]
-    lang_norm = "kn" if str(lang or "").lower().startswith("kn") else "en"
+    lang_norm = resolve_lang_code(safe_text, lang)
 
-    lang_instruction = (
-        'Write "label" and "spoken" in natural everyday Kannada (ಕನ್ನಡ), '
-        'while keeping "anchor_quote" as 3-6 exact English words copied verbatim from the source text.'
-        if lang_norm == "kn"
-        else 'Write "label" and "spoken" in crisp natural English, and "anchor_quote" as 3-6 exact words copied verbatim from the source text.'
-    )
+    if lang_norm == "en":
+        lang_instruction = (
+            'Write "label" and "spoken" in crisp natural English, '
+            'and "anchor_quote" as 3-6 exact words copied verbatim from the source text.'
+        )
+    else:
+        lang_name = LANGUAGE_NAMES.get(lang_norm, "English")
+        lang_instruction = (
+            f'Write "label" and "spoken" in natural everyday {lang_name} using native script, '
+            'while keeping "anchor_quote" as 3-6 exact English words copied verbatim from the source text.'
+        )
     prompt = (
         "Break this webpage into 3 to 4 ordered guided-tour beats.\n"
         f"{lang_instruction}\n"

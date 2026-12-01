@@ -150,8 +150,8 @@ class WhisperLocalSTTProvider(STTProvider):
                         "no_speech_threshold": 0.6,
                         "log_prob_threshold": -1.0,
                     }
-                    if eff_lang == "kn":
-                        kw["language"] = "kn"
+                    if eff_lang != "en":
+                        kw["language"] = eff_lang
                     segments, _ = model.transcribe(str(path), **kw)
                 except TypeError:
                     segments, _ = model.transcribe(str(path), beam_size=1)
@@ -179,8 +179,9 @@ class WhisperLocalSTTProvider(STTProvider):
 
                 model_path = _find_whisper_model(self.model)
                 cmd = [cli, "-f", str(wav_path), "-nt"]
-                if str(lang or "").strip().lower().startswith("kn"):
-                    cmd += ["-l", "kn"]
+                eff_cli_lang = str(lang or "en").strip().lower().split("-", 1)[0]
+                if eff_cli_lang and eff_cli_lang != "en":
+                    cmd += ["-l", eff_cli_lang]
                 elif not str(self.model or "").endswith(".en"):
                     cmd += ["-l", "auto"]
                 if model_path:
@@ -209,8 +210,8 @@ class CloudSTTStubProvider(STTProvider):
         raise ProviderError("Cloud STT stub is not configured.")
 
 
-def elevenlabs_transcribe_kannada(audio_bytes: bytes, suffix: str = ".webm", lang: str = "kn") -> str | None:
-    """Transcribe Kannada speech via ElevenLabs scribe_v3 when ELEVENLABS_API_KEY is configured."""
+def elevenlabs_transcribe_indic(audio_bytes: bytes, suffix: str = ".webm", lang: str = "kn") -> str | None:
+    """Transcribe Indic speech via ElevenLabs scribe_v3 when ELEVENLABS_API_KEY is configured."""
     key = str(os.environ.get("ELEVENLABS_API_KEY") or "").strip()
     if not key or not audio_bytes:
         return None
@@ -244,3 +245,6 @@ def elevenlabs_transcribe_kannada(audio_bytes: bytes, suffix: str = ".webm", lan
             return txt or None
     except Exception:
         return None
+
+
+elevenlabs_transcribe_kannada = elevenlabs_transcribe_indic

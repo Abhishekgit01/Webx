@@ -2693,6 +2693,9 @@
       const readMins = Number(ctx.read_mins || Math.max(1, Math.round(Number(ctx.word_count || 0) / 220)));
       const openTabs = Number(ctx.open_tab_count || 0);
 
+      const i18n = window.__webxI18n;
+      const tr = (k, p) => (i18n && typeof i18n.t === "function" ? i18n.t(k, p) : k);
+
       let obsText = "Webx ready";
       let chips = [];
       if (kind === "checkout_traps" || kind === "checkout_form" || trapCount > 0) {
@@ -2715,14 +2718,14 @@
         obsText = `${priceCount} prices found`;
         chips = [
           { label: "Price Audit", intent: "unit_price", primary: true },
-          { label: "Compare Tabs", intent: "compare_tabs", primary: false },
+          { label: tr("compare_tabs") === "compare_tabs" ? "Compare Tabs" : tr("compare_tabs"), intent: "compare_tabs", primary: false },
         ];
         ambientState.collapsed = false;
       } else if (kind === "dense_article" || kind === "article") {
-        obsText = `~${readMins} min read`;
+        obsText = tr("min_read", { n: readMins }).replace("min_read", `~${readMins} min read`);
         chips = [
-          { label: "Explain", intent: "explain_page", primary: true },
-          { label: "Comfort Lens", intent: "comfort_lens", primary: false },
+          { label: tr("explain") === "explain" ? "Explain" : tr("explain"), intent: "explain_page", primary: true, i18nKey: "explain" },
+          { label: tr("comfort_lens") === "comfort_lens" ? "Comfort Lens" : tr("comfort_lens"), intent: "comfort_lens", primary: false, i18nKey: "comfort_lens" },
         ];
         ambientState.collapsed = false;
       } else if (kind === "tab_chaos" || openTabs >= 6) {
@@ -2780,7 +2783,13 @@
       obs.className = "ambient-obs";
       obs.textContent = obsText;
 
-      if (!ambientState.lang) ambientState.lang = "en";
+      const i18nApi = window.__webxI18n;
+      if (!ambientState.lang) {
+        ambientState.lang = (i18nApi && typeof i18nApi.getLang === "function") ? i18nApi.getLang() : "en";
+      }
+      const langWrap = document.createElement("div");
+      langWrap.style.position = "relative";
+      langWrap.style.display = "inline-flex";
       const langBtn = document.createElement("button");
       langBtn.type = "button";
       langBtn.className = "ambient-collapse-btn";
@@ -2788,26 +2797,102 @@
       langBtn.style.padding = "0 8px";
       langBtn.style.fontSize = "11px";
       langBtn.style.fontWeight = "700";
-      langBtn.setAttribute("aria-label", "Toggle language EN or Kannada");
+      langBtn.setAttribute("aria-haspopup", "listbox");
+      langBtn.setAttribute("aria-expanded", "false");
+      langBtn.setAttribute("aria-label", "Select language");
+
+      const langMenu = document.createElement("div");
+      langMenu.hidden = true;
+      langMenu.setAttribute("role", "listbox");
+      Object.assign(langMenu.style, {
+        position: "absolute",
+        top: "calc(100% + 6px)",
+        right: "0",
+        minWidth: "140px",
+        background: "rgba(15, 23, 42, 0.96)",
+        border: "1px solid rgba(148, 163, 184, 0.28)",
+        borderRadius: "10px",
+        padding: "4px",
+        display: "flex",
+        flexDirection: "column",
+        gap: "2px",
+        zIndex: "2147483647",
+        boxShadow: "0 12px 28px rgba(2, 6, 23, 0.45)",
+      });
+
+      const langList = (i18nApi && Array.isArray(i18nApi.LANGUAGES))
+        ? i18nApi.LANGUAGES
+        : [
+            { code: "en", name: "English", badge: "EN" },
+            { code: "kn", name: "ಕನ್ನಡ", badge: "ಕನ್ನಡ" },
+            { code: "hi", name: "हिन्दी", badge: "हिन्दी" },
+            { code: "ta", name: "தமிழ்", badge: "தமிழ்" },
+            { code: "te", name: "తెలుగు", badge: "తెలుగు" },
+            { code: "ml", name: "മലയാളം", badge: "മലയാളം" },
+            { code: "mr", name: "मराठी", badge: "मराठी" },
+            { code: "bn", name: "বাংলা", badge: "বাংলা" },
+          ];
+
       const syncLangBtn = () => {
-        langBtn.textContent = ambientState.lang === "kn" ? "ಕನ್ನಡ" : "EN";
-        langBtn.title = ambientState.lang === "kn" ? "Switch to English" : "Switch to Kannada (ಕನ್ನಡ)";
+        const meta = langList.find((l) => l.code === ambientState.lang) || langList[0];
+        langBtn.textContent = `${meta.badge} ▾`;
+        langBtn.title = `Language: ${meta.name}`;
       };
       syncLangBtn();
-      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get("webx_lang", (st) => {
-          const saved = String((st && st.webx_lang) || "en").trim().toLowerCase();
-          ambientState.lang = saved.startsWith("kn") ? "kn" : "en";
+
+      for (const item of langList) {
+        const opt = document.createElement("button");
+        opt.type = "button";
+        opt.setAttribute("role", "option");
+        opt.textContent = item.name;
+        Object.assign(opt.style, {
+          textAlign: "left",
+          background: item.code === ambientState.lang ? "rgba(16, 185, 129, 0.24)" : "transparent",
+          color: "#F8FAFC",
+          border: "none",
+          borderRadius: "7px",
+          padding: "6px 10px",
+          fontSize: "12px",
+          fontWeight: item.code === ambientState.lang ? "700" : "500",
+          cursor: "pointer",
+        });
+        opt.addEventListener("click", () => {
+          ambientState.lang = item.code;
+          langMenu.hidden = true;
+          langBtn.setAttribute("aria-expanded", "false");
           syncLangBtn();
+          stopAllOverlayAudio();
+          chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
+          if (i18nApi && typeof i18nApi.setLang === "function") {
+            i18nApi.setLang(item.code);
+          } else if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+            chrome.storage.local.set({ webx_lang: item.code }).catch(() => { });
+          }
+          window.__webxOverlay.renderAmbientHud(ambientState.ctx || { kind: "idle" });
+        });
+        langMenu.appendChild(opt);
+      }
+
+      langBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const open = langMenu.hidden;
+        langMenu.hidden = !open;
+        langBtn.setAttribute("aria-expanded", String(open));
+      });
+      langWrap.appendChild(langBtn);
+      langWrap.appendChild(langMenu);
+
+      if (!window.__webxOverlayI18nBound && i18nApi && typeof i18nApi.onChange === "function") {
+        window.__webxOverlayI18nBound = true;
+        i18nApi.onChange((nextCode) => {
+          if (ambientState.lang !== nextCode) {
+            ambientState.lang = nextCode;
+            if (ambientEl && ambientEl.isConnected && !ambientState.collapsed) {
+              window.__webxOverlay.renderAmbientHud(ambientState.ctx || { kind: "idle" });
+            }
+          }
         });
       }
-      langBtn.addEventListener("click", () => {
-        ambientState.lang = ambientState.lang === "kn" ? "en" : "kn";
-        syncLangBtn();
-        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.set({ webx_lang: ambientState.lang }).catch(() => { });
-        }
-      });
 
       const collapseBtn = document.createElement("button");
       collapseBtn.type = "button";
@@ -2818,9 +2903,7 @@
 
       topRow.appendChild(dot);
       topRow.appendChild(obs);
-      topRow.appendChild(langBtn);
-      topRow.appendChild(collapseBtn);
-      topRow.appendChild(obs);
+      topRow.appendChild(langWrap);
       topRow.appendChild(collapseBtn);
       pill.appendChild(topRow);
 
@@ -2883,10 +2966,12 @@
         }
         stopAllOverlayAudio();
         const mySeq = ambientState.turnSeq;
-        const effLang = ambientState.lang === "kn" ? "kn" : "en";
+        const effLang = (window.__webxI18n && typeof window.__webxI18n.getLang === "function")
+          ? window.__webxI18n.getLang()
+          : (ambientState.lang || "en");
         ambientState.intentRunning = true;
         if (btnRef && (intent === "explain_page" || intent === "explain_page_3m")) {
-          btnRef.textContent = "Speaking… (Stop)";
+          btnRef.textContent = (window.__webxI18n && window.__webxI18n.t("speaking_stop")) || "Speaking… (Stop)";
         }
         // Unlock audio immediately inside user click gesture so Brave autoplay never blocks playback
         try {
@@ -2922,7 +3007,7 @@
                   if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                     try {
                       const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
-                      audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? (effLang === "kn" ? 1.12 : 1.0) : 1.14;
+                      audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? (effLang !== "en" ? 1.12 : 1.0) : 1.14;
                       ambientState.currentAudio = audio;
                       audio.addEventListener("ended", () => {
                         ambientState.intentRunning = false;
@@ -2939,7 +3024,9 @@
                       try {
                         window.speechSynthesis.cancel();
                         const u = new SpeechSynthesisUtterance(spoken);
-                        u.lang = effLang === "kn" ? "kn-IN" : "en-US";
+                        u.lang = (window.__webxI18n && typeof window.__webxI18n.bcp47For === "function")
+                          ? window.__webxI18n.bcp47For(effLang)
+                          : (effLang === "kn" ? "kn-IN" : "en-US");
                         u.rate = 1.18;
                         u.onend = () => {
                           ambientState.intentRunning = false;
@@ -3884,9 +3971,10 @@
       const memCount = memConflicts.length;
       const total = trapCount + dpCount + memCount;
 
+      const i18nX = window.__webxI18n;
       const summaryText = total > 0
-        ? `X-Ray: ${trapCount} traps · ${dpCount} dark patterns · ${memCount} memory conflicts`
-        : "X-Ray Clear: 0 hidden traps detected";
+        ? (i18nX ? i18nX.t("xray_summary", { traps: trapCount, dark: dpCount, memory: memCount }) : `X-Ray: ${trapCount} traps · ${dpCount} dark patterns · ${memCount} memory conflicts`)
+        : (i18nX ? i18nX.t("xray_clear") : "X-Ray Clear: 0 hidden traps detected");
 
       canvas.showSummaryBanner({
         text: summaryText,
