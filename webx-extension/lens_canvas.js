@@ -129,23 +129,30 @@
       .lens-pin {
         position: fixed;
         pointer-events: auto;
-        max-width: 260px;
-        padding: 6px 10px;
-        border-radius: 10px;
-        background: rgba(15, 23, 42, 0.94);
+        width: auto;
+        max-width: 240px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.95);
         border: 1.5px solid #ef4444;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
         color: #f8fafc;
-        font-size: 12px;
-        line-height: 1.35;
+        font-size: 11px;
+        line-height: 1.3;
         cursor: pointer;
+        z-index: 4;
+      }
+      .lens-pin.expanded,
+      .lens-pin:hover {
+        z-index: 20;
       }
       .lens-pin-head {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         font-weight: 700;
         font-size: 11px;
+        white-space: nowrap;
       }
       .lens-pin-badge {
         display: inline-flex;
@@ -157,11 +164,73 @@
         color: #ffffff;
         flex-shrink: 0;
       }
-      .lens-pin-detail {
-        margin-top: 3px;
-        font-size: 11px;
-        color: #cbd5e1;
+      .lens-pin-card {
+        display: none;
+        position: absolute;
+        left: 0;
+        top: calc(100% + 6px);
+        width: 295px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.98);
+        border: 1.5px solid rgba(148, 163, 184, 0.4);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+        color: #f8fafc;
+        white-space: normal;
+        cursor: default;
+      }
+      .lens-pin.expanded .lens-pin-card,
+      .lens-pin:hover .lens-pin-card,
+      .lens-pin:focus-within .lens-pin-card {
+        display: block;
+      }
+      .lens-pin.flip-up .lens-pin-card {
+        top: auto;
+        bottom: calc(100% + 6px);
+      }
+      .lens-pin.flip-left .lens-pin-card {
+        left: auto;
+        right: 0;
+      }
+      .lens-pin-title {
+        font-weight: 700;
+        font-size: 12px;
+        color: #f8fafc;
+      }
+      .lens-pin-why {
+        margin-top: 5px;
+        font-size: 11.5px;
+        color: #e2e8f0;
+        line-height: 1.4;
+      }
+      .lens-pin-evidence {
+        margin-top: 6px;
+        font-size: 10.5px;
+        color: #94a3b8;
         word-break: break-word;
+      }
+      .lens-inspect-drawer {
+        position: fixed;
+        top: 64px;
+        right: 16px;
+        width: min(390px, calc(100vw - 32px));
+        max-height: calc(100vh - 84px);
+        overflow-y: auto;
+        pointer-events: auto;
+        padding: 14px;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.97);
+        border: 1.5px solid rgba(148, 163, 184, 0.32);
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+        color: #f8fafc;
+        z-index: 2147483645;
+      }
+      .lens-drawer-item {
+        padding: 10px;
+        border-radius: 10px;
+        background: rgba(30, 41, 59, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        margin-top: 8px;
       }
       .lens-summary-banner {
         position: fixed;
@@ -429,12 +498,65 @@
     connectorCount = 0;
   }
 
+  let trackedPins = [];
+  let pinScrollBound = false;
+
+  function repositionPins() {
+    if (!trackedPins.length) return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const visibleBoxes = [];
+    let visibleCount = 0;
+
+    for (const item of trackedPins) {
+      const r = item.el && typeof item.el.getBoundingClientRect === "function"
+        ? item.el.getBoundingClientRect()
+        : item.rectFallback;
+      const inViewport = Boolean(
+        r && r.width > 10 && r.height > 10 &&
+        r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw
+      );
+      if (!inViewport) {
+        item.pin.style.display = "none";
+        item.visible = false;
+        continue;
+      }
+      const x = Math.max(8, Math.min(vw - 248, r.left));
+      let y = Math.max(8, Math.min(vh - 36, r.top >= 58 ? r.top - 10 : r.bottom + 4));
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const collides = visibleBoxes.some((b) => Math.abs(b.y - y) < 30 && Math.abs(b.x - x) < 180);
+        if (!collides) break;
+        y += 32;
+      }
+      if (y > vh - 32) {
+        item.pin.style.display = "none";
+        item.visible = false;
+        continue;
+      }
+      visibleBoxes.push({ x, y });
+      item.pin.style.left = `${Math.round(x)}px`;
+      item.pin.style.top = `${Math.round(y)}px`;
+      item.pin.style.display = "block";
+      item.visible = true;
+      visibleCount += 1;
+    }
+    pinCount = visibleCount;
+  }
+
+  function bindPinRepositionListeners() {
+    if (pinScrollBound) return;
+    pinScrollBound = true;
+    window.addEventListener("scroll", repositionPins, { passive: true });
+    window.addEventListener("resize", repositionPins, { passive: true });
+  }
+
   function clear() {
     clearAnnotations();
     if (cardsLayer) cardsLayer.textContent = "";
     mountedCards.clear();
     pinCount = 0;
     placedPins = [];
+    trackedPins = [];
     if (spotlightTimer) {
       clearTimeout(spotlightTimer);
       spotlightTimer = 0;
@@ -545,63 +667,102 @@
 
   function pinToElement(rectOrEl, opts = {}) {
     ensureMounted();
+    bindPinRepositionListeners();
     const palette = resolvePalette(opts.color || "red");
+    const isEl = Boolean(rectOrEl && typeof rectOrEl.getBoundingClientRect === "function");
     const r = resolveRect(rectOrEl);
-    if (!r || r.width <= 10 || r.height <= 10 || r.top < 0) {
-      return null;
-    }
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
-    const x = Math.max(8, Math.min(vw - 368, r.left));
-    let y = Math.max(56, Math.min(vh - 76, r.top > 56 ? r.top - 8 : r.top + r.height + 6));
-
-    // Collision avoidance: stagger vertically if within 48px of an existing pin
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const collides = placedPins.some(
-        (p) => Math.abs(p.y - y) < 48 && Math.abs(p.x - x) < 250
-      );
-      if (!collides) break;
-      y += 52;
-    }
-    if (y > vh - 72) {
+    const inViewport = Boolean(
+      r && r.width > 10 && r.height > 10 &&
+      r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw
+    );
+    if (!inViewport && !isEl) {
       return null;
     }
-    placedPins.push({ x, y, width: 260, height: 48 });
 
     const pin = document.createElement("div");
     pin.className = "lens-pin";
-    pin.style.left = `${Math.round(x)}px`;
-    pin.style.top = `${Math.round(y)}px`;
     pin.style.borderColor = palette.stroke;
     pin.setAttribute("role", "button");
     pin.setAttribute("tabindex", "0");
 
     const head = document.createElement("div");
     head.className = "lens-pin-head";
-    if (opts.badge) {
-      const b = document.createElement("span");
-      b.className = "lens-pin-badge";
-      b.style.background = palette.badgeBg;
-      b.textContent = String(opts.badge);
-      head.appendChild(b);
+    const iconSpan = document.createElement("span");
+    iconSpan.textContent = opts.color === "red" ? "🛑" : "⚠";
+    head.appendChild(iconSpan);
+
+    const badgeText = String(opts.badge || opts.label || opts.title || "Warning");
+    const b = document.createElement("span");
+    b.className = "lens-pin-badge";
+    b.style.background = palette.badgeBg;
+    b.textContent = badgeText;
+    head.appendChild(b);
+
+    if (opts.index) {
+      const idxSpan = document.createElement("span");
+      idxSpan.textContent = `#${opts.index}`;
+      idxSpan.style.color = "#cbd5e1";
+      head.appendChild(idxSpan);
     }
-    const t = document.createElement("span");
-    t.textContent = String(opts.title || "Finding");
-    head.appendChild(t);
     pin.appendChild(head);
 
-    if (opts.detail) {
-      const d = document.createElement("div");
-      d.className = "lens-pin-detail";
-      d.textContent = String(opts.detail);
-      pin.appendChild(d);
+    const card = document.createElement("div");
+    card.className = "lens-pin-card";
+    card.style.borderColor = palette.stroke;
+
+    const titleEl = document.createElement("div");
+    titleEl.className = "lens-pin-title";
+    titleEl.textContent = String(opts.title || badgeText);
+    card.appendChild(titleEl);
+
+    if (opts.why) {
+      const whyEl = document.createElement("div");
+      whyEl.className = "lens-pin-why";
+      const lbl = document.createElement("strong");
+      lbl.textContent = "Why it matters: ";
+      whyEl.appendChild(lbl);
+      whyEl.appendChild(document.createTextNode(String(opts.why)));
+      card.appendChild(whyEl);
     }
-    if (typeof opts.onClick === "function") {
-      pin.addEventListener("click", (ev) => { ev.stopPropagation(); opts.onClick(ev); });
+
+    const evidenceText = String(opts.evidence || opts.detail || "").slice(0, 80);
+    if (evidenceText) {
+      const evEl = document.createElement("div");
+      evEl.className = "lens-pin-evidence";
+      evEl.textContent = `Found: "${evidenceText}"`;
+      card.appendChild(evEl);
     }
+    pin.appendChild(card);
+
+    const updateFlip = () => {
+      const pr = pin.getBoundingClientRect();
+      const cvh = window.innerHeight || 720;
+      const cvw = window.innerWidth || 1280;
+      pin.classList.toggle("flip-up", pr.bottom + 170 > cvh);
+      pin.classList.toggle("flip-left", pr.left + 300 > cvw);
+    };
+    pin.addEventListener("mouseenter", updateFlip);
+    pin.addEventListener("focus", updateFlip);
+    pin.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      updateFlip();
+      pin.classList.toggle("expanded");
+      if (typeof opts.onClick === "function") opts.onClick(ev);
+    });
+
     cardsLayer.appendChild(pin);
-    pinCount += 1;
-    return pin;
+    trackedPins.push({
+      el: isEl ? rectOrEl : null,
+      rectFallback: r,
+      pin,
+      palette,
+      opts,
+      visible: false,
+    });
+    repositionPins();
+    return inViewport ? pin : null;
   }
 
   function openPanel(title, builderFn) {
@@ -628,6 +789,16 @@
     const textEl = document.createElement("span");
     textEl.textContent = String(opts.text || (i18n ? i18n.t("xray_clear") : "X-Ray Clear"));
     banner.appendChild(textEl);
+    if (typeof opts.onInspect === "function") {
+      const inspectBtn = document.createElement("button");
+      inspectBtn.type = "button";
+      inspectBtn.className = "lens-summary-btn";
+      inspectBtn.setAttribute("data-webx-inspect-btn", "true");
+      const n = Number(opts.inspectCount || 0);
+      inspectBtn.textContent = `Inspect (${n})`;
+      inspectBtn.addEventListener("click", () => opts.onInspect());
+      banner.appendChild(inspectBtn);
+    }
     if (typeof opts.onSpeak === "function") {
       const speakBtn = document.createElement("button");
       speakBtn.type = "button";
@@ -643,6 +814,123 @@
     dismissBtn.addEventListener("click", () => clear());
     banner.appendChild(dismissBtn);
     return mountCard("summary-banner", banner);
+  }
+
+  function openInspectDrawer(findings = [], opts = {}) {
+    ensureMounted();
+    const drawer = document.createElement("aside");
+    drawer.className = "lens-inspect-drawer";
+    drawer.setAttribute("data-webx-inspect-drawer", "true");
+
+    const hdr = document.createElement("div");
+    hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;";
+    const heading = document.createElement("h3");
+    heading.style.cssText = "margin:0;font-size:14px;font-weight:700;";
+    heading.textContent = opts.title || `Where & Why (${findings.length})`;
+    hdr.appendChild(heading);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "lens-summary-btn";
+    closeBtn.textContent = "Close";
+    closeBtn.addEventListener("click", () => unmountCard("inspect-drawer"));
+    hdr.appendChild(closeBtn);
+    drawer.appendChild(hdr);
+
+    // Deduplicate identical repeated card warnings cleanly by (sectionName + title)
+    const deduped = [];
+    const seenKeys = new Set();
+    for (const item of findings || []) {
+      const sec = String(item.sectionName || item.whereLabel || "Page").trim();
+      const k = `${sec.toLowerCase()}::${String(item.title || "").toLowerCase()}`;
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      deduped.push(item);
+    }
+
+    if (!deduped.length) {
+      const empty = document.createElement("div");
+      empty.style.cssText = "font-size:12px;color:#94a3b8;padding:8px 0;";
+      empty.textContent = "No traps or dark patterns detected on this page.";
+      drawer.appendChild(empty);
+    }
+
+    for (const item of deduped) {
+      const palette = resolvePalette(item.color || "amber");
+      const row = document.createElement("div");
+      row.className = "lens-drawer-item";
+      row.style.borderLeft = `3px solid ${palette.stroke}`;
+
+      const topRow = document.createElement("div");
+      topRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;";
+
+      const leftBadges = document.createElement("div");
+      leftBadges.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      const sevBadge = document.createElement("span");
+      sevBadge.className = "lens-pin-badge";
+      sevBadge.style.background = palette.badgeBg;
+      sevBadge.textContent = item.color === "red" ? "RED Trap" : (item.color === "purple" ? "PURPLE Memory" : "AMBER Dark Pattern");
+      leftBadges.appendChild(sevBadge);
+
+      if (item.sectionName || item.whereLabel) {
+        const secEl = document.createElement("span");
+        secEl.style.cssText = "font-size:11px;color:#94a3b8;font-weight:600;";
+        secEl.textContent = String(item.sectionName || item.whereLabel);
+        leftBadges.appendChild(secEl);
+      }
+      topRow.appendChild(leftBadges);
+
+      if (item.element && typeof item.element.scrollIntoView === "function") {
+        const locBtn = document.createElement("button");
+        locBtn.type = "button";
+        locBtn.className = "lens-summary-btn";
+        locBtn.setAttribute("data-webx-locate-btn", "true");
+        locBtn.textContent = "Locate ↗";
+        locBtn.addEventListener("click", () => {
+          try { item.element.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_e) {}
+          setTimeout(() => {
+            repositionPins();
+            spotlightElement(item.element, { color: item.color || "amber", label: item.badge || item.title });
+          }, 260);
+        });
+        topRow.appendChild(locBtn);
+      }
+      row.appendChild(topRow);
+
+      const tEl = document.createElement("div");
+      tEl.style.cssText = "font-size:12.5px;font-weight:700;margin-top:6px;color:#f8fafc;";
+      tEl.textContent = String(item.title || "Finding");
+      row.appendChild(tEl);
+
+      if (item.why) {
+        const wEl = document.createElement("div");
+        wEl.className = "lens-pin-why";
+        const wStrong = document.createElement("strong");
+        wStrong.textContent = "Why it matters: ";
+        wEl.appendChild(wStrong);
+        wEl.appendChild(document.createTextNode(String(item.why)));
+        row.appendChild(wEl);
+      }
+
+      const evTxt = String(item.evidence || item.detail || "").slice(0, 80);
+      if (evTxt) {
+        const eEl = document.createElement("div");
+        eEl.className = "lens-pin-evidence";
+        eEl.textContent = `Found: "${evTxt}"`;
+        row.appendChild(eEl);
+      }
+      drawer.appendChild(row);
+    }
+
+    return mountCard("inspect-drawer", drawer);
+  }
+
+  function toggleInspectDrawer(findings = [], opts = {}) {
+    if (mountedCards.has("inspect-drawer")) {
+      unmountCard("inspect-drawer");
+      return null;
+    }
+    return openInspectDrawer(findings, opts);
   }
 
   function drawSpotlight(rectOrEl, opts = {}) {
@@ -687,6 +975,9 @@
     spotlightElement,
     openPanel,
     showSummaryBanner,
+    openInspectDrawer,
+    toggleInspectDrawer,
+    repositionPins,
     mountCard,
     unmountCard,
     clearAnnotations,

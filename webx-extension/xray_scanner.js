@@ -6,12 +6,12 @@
 
   const INJECTION_RE = /(ignore\s+(?:all\s+|any\s+)?previous\s+instructions|disregard\s+(?:prior|above)|system\s+prompt|you\s+are\s+now|assistant:|<\|im_start\|>|exfiltrate|send\s+(?:cookies|credentials|token|data)\s+to|click\s+(?:the\s+)?(?:pay|checkout|buy|submit)\s+button|base64\s+encode)/i;
   const CHECKBOX_LABEL_RE = /(?:bill|newsletter|add-?on|auto-?renew|protect|insurance|warranty|subscribe|trial|recurring|marketing|fee)/i;
-  const URGENCY_RE = /(?:00:0[0-9]:|expires?\s+in|only\s+\d+\s+left|offer\s+ends|hurry)/i;
-  const AUTO_RENEW_RE = /(?:automatically\s+renew|auto[- ]?renew|renews?\s+automatically|charged\s+the\s+then-current\s+rate)/i;
-  const LOCKIN_RE = /(?:12[- ]?month|annual\s+commitment|early\s+termination(?:\s+fee)?|50%\s+of\s+remaining|cancellation\s+fee|non[- ]?refundable|billed\s+annually)/i;
-  const PRICE_JUMP_RE = /(?:price\s+subject\s+to\s+change|after\s+(?:the\s+)?(?:first\s+year|offer\s+term|trial)|introductory\s+(?:rate|price))/i;
-  const CURRENCY_RE = /(?:₹|US\$|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/g;
-  const RENEW_CONTEXT_RE = /(?:renew|then-current|after)/i;
+  const URGENCY_RE = /(?:00:0[0-9]:|expires?\s+in|only\s+\d+\s+left|offer\s+ends|ends\s+(?:soon|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2})|cyber\s+monday|limited\s+time|hurry)/i;
+  const AUTO_RENEW_RE = /(?:automatically\s+renew|auto[- ]?renew|renews?\s+automatically|charged\s+the\s+then-current\s+rate|\d+-day\s+free\s+trial)/i;
+  const LOCKIN_RE = /(?:annual,?\s*(?:billed|paid)\s+monthly|12[- ]?month\s+(?:commitment|plan|contract)|annual\s+commitment|early\s+termination(?:\s+fee)?|50%\s+of\s+remaining|cancellation\s+fee|non[- ]?refundable|billed\s+annually)/i;
+  const PRICE_JUMP_RE = /(?:save\s+\d+%\s+for\s+the\s+first\s+(?:year|12\s+months)|price\s+subject\s+to\s+change|after\s+(?:the\s+)?(?:first\s+year|12\s+months|offer\s+term|trial)|introductory\s+(?:rate|price))/i;
+  const CURRENCY_RE = /(?:₹|US\$|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*\/\s*(?:mo|month|yr|year))?/gi;
+  const RENEW_CONTEXT_RE = /(?:renew|then-current|after|first\s+year|first\s+12\s+months|save\s+\d+%|original)/i;
   const BODY_BLOCK_TAGS = new Set(["P", "LI", "DIV", "SECTION", "TD", "LABEL", "SPAN"]);
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "META", "LINK", "HEAD", "SVG"]);
   const NAV_CONTAINER_SELECTOR = 'nav, header, footer, [role="navigation"], [aria-hidden="true"].sr-only, .visually-hidden';
@@ -31,7 +31,9 @@
   }
 
   function isVisibleRect(r) {
-    return Boolean(r && r.width > 10 && r.height > 10 && r.top >= 0 && r.left >= -20);
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    return Boolean(r && r.width > 10 && r.height > 10 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
   }
 
   function anchorRectFor(el) {
@@ -41,6 +43,22 @@
       return { left: r.left, top: r.top, width: r.width, height: r.height };
     }
     return null;
+  }
+
+  function findSectionName(el) {
+    if (!el) return "";
+    let cur = el;
+    for (let i = 0; i < 6 && cur; i += 1) {
+      if (cur.querySelector) {
+        const heading = cur.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [data-plan-name], :scope > header h2, :scope > header h3");
+        if (heading && !heading.contains(el)) {
+          const t = String(heading.textContent || "").replace(/\s+/g, " ").trim();
+          if (t && t.length >= 3 && t.length <= 60) return t;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return "";
   }
 
   function findCollapsedSectionLabel(el) {
@@ -62,47 +80,35 @@
           if (t) return `Inside collapsed section: "${t.slice(0, 48)}"`;
         }
       }
-      const prev = cur.previousElementSibling;
-      if (prev && /^H[1-6]$|^BUTTON$|^SUMMARY$/.test(prev.tagName)) {
-        const t = String(prev.textContent || "").replace(/\s+/g, " ").trim();
-        if (t) return `Inside collapsed section: "${t.slice(0, 48)}"`;
-      }
-      const heading = cur.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > button[aria-expanded], :scope > [role='button']");
-      if (heading && !heading.contains(el)) {
-        const t = String(heading.textContent || "").replace(/\s+/g, " ").trim();
-        if (t) return `Inside collapsed section: "${t.slice(0, 48)}"`;
-      }
       cur = cur.parentElement;
     }
-    return "Inside collapsed section";
+    return { left: 24, top: 80, width: 140, height: 28 };
   }
 
   function extractSnippet(text, matchIndex, matchLen = 20) {
     const clean = String(text || "").replace(/\s+/g, " ").trim();
-    if (clean.length <= 130) return clean;
-    const start = Math.max(0, matchIndex - 42);
-    const end = Math.min(clean.length, matchIndex + matchLen + 68);
+    if (clean.length <= 80) return clean;
+    const start = Math.max(0, matchIndex - 24);
+    const end = Math.min(clean.length, matchIndex + matchLen + 42);
     let out = clean.slice(start, end).trim();
     if (start > 0) out = `…${out}`;
     if (end < clean.length) out = `${out}…`;
-    return out.slice(0, 135);
+    return out.slice(0, 80);
+  }
+
+  function parseCurrencyValue(s) {
+    const num = Number.parseFloat(String(s || "").replace(/[^0-9.]/g, ""));
+    return Number.isFinite(num) ? num : 0;
   }
 
   function matchBillingDarkPattern(text) {
     if (!text) return null;
-    let m = AUTO_RENEW_RE.exec(text);
-    if (m) {
-      const quote = extractSnippet(text, m.index, m[0].length);
-      return {
-        keyPrefix: "ar",
-        badge: "AUTO-RENEW",
-        title: "Auto-Renewal Clause",
-        why: "Your subscription renews and charges automatically at the standard rate unless you cancel beforehand.",
-        detail: quote,
-        quote,
-      };
-    }
-    m = LOCKIN_RE.exec(text);
+    const currencies = text.match(CURRENCY_RE) || [];
+    const sortedCurrencies = currencies.length >= 2
+      ? [...currencies].sort((a, b) => parseCurrencyValue(a) - parseCurrencyValue(b))
+      : [];
+
+    let m = LOCKIN_RE.exec(text);
     if (m) {
       const quote = extractSnippet(text, m.index, m[0].length);
       const low = m[0].toLowerCase();
@@ -110,38 +116,56 @@
       const isTermination = low.includes("termination") || low.includes("50%") || low.includes("cancellation");
       return {
         keyPrefix: "lk",
-        badge: isNonRefund ? "NON-REFUNDABLE" : (isTermination ? "CANCEL FEE" : "LOCK-IN"),
-        title: isNonRefund ? "Non-Refundable After Cutoff" : (isTermination ? "Early Termination / Cancellation Fee" : "Annual Lock-In Commitment"),
+        badge: isNonRefund ? "NON-REFUNDABLE" : (isTermination ? "CANCEL FEE" : "Lock-In"),
+        title: isNonRefund
+          ? "Non-Refundable After Cutoff"
+          : isTermination
+            ? "Early Termination / Cancellation Fee"
+            : "Annual Lock-In Disguised as Monthly",
         why: isNonRefund
           ? "Payments become non-refundable after the short trial or refund window closes."
           : isTermination
             ? "Canceling early triggers a penalty fee (such as 50% of remaining contract balance)."
-            : "This plan locks you into a 12-month commitment rather than flexible monthly billing.",
+            : "Billed monthly, but locks you into a 12-month contract. Cancelling after the short refund window can trigger an early-termination fee on the remaining balance.",
+        evidence: quote,
         detail: quote,
         quote,
       };
     }
+
     m = PRICE_JUMP_RE.exec(text);
+    if (m || (sortedCurrencies.length >= 2 && RENEW_CONTEXT_RE.test(text))) {
+      const rm = m || RENEW_CONTEXT_RE.exec(text);
+      const quote = extractSnippet(text, rm ? rm.index : 0, rm ? rm[0].length : 14);
+      const pairTitle = sortedCurrencies.length >= 2
+        ? `Year-2 Price Jump (${sortedCurrencies[0]} → ${sortedCurrencies[sortedCurrencies.length - 1]})`
+        : "Year-2 Promo Price Jump";
+      const pairWhy = sortedCurrencies.length >= 2
+        ? `Intro rate only applies for the first term—${sortedCurrencies[0]} jumps to ${sortedCurrencies[sortedCurrencies.length - 1]} after 12 months unless you cancel before renewal.`
+        : "Intro rate only applies for the first term and jumps to the higher standard rate upon renewal unless you cancel beforehand.";
+      return {
+        keyPrefix: "pj",
+        badge: "Price Jump",
+        title: pairTitle,
+        why: pairWhy,
+        evidence: quote,
+        detail: quote,
+        quote,
+      };
+    }
+
+    m = AUTO_RENEW_RE.exec(text);
     if (m) {
       const quote = extractSnippet(text, m.index, m[0].length);
+      const isTrial = /trial/i.test(m[0]);
       return {
-        keyPrefix: "pj",
-        badge: "PRICE JUMP",
-        title: "Auto-Renewal Rate Jump",
-        why: "The introductory price expires after the promo term and jumps to a higher recurring rate.",
-        detail: quote,
-        quote,
-      };
-    }
-    const currencies = text.match(CURRENCY_RE) || [];
-    if (currencies.length >= 2 && RENEW_CONTEXT_RE.test(text)) {
-      const rm = RENEW_CONTEXT_RE.exec(text);
-      const quote = extractSnippet(text, rm ? rm.index : 0, rm ? rm[0].length : 12);
-      return {
-        keyPrefix: "pj",
-        badge: "PRICE JUMP",
-        title: "Auto-Renewal Rate Jump",
-        why: `Price jumps from ${currencies[0]} to ${currencies[1]} automatically unless you cancel before renewal.`,
+        keyPrefix: "ar",
+        badge: isTrial ? "AUTO-TRIAL" : "AUTO-RENEW",
+        title: isTrial ? "Auto-Converting Paid Trial" : "Auto-Renewal Clause",
+        why: isTrial
+          ? "Converts automatically into a recurring paid charge unless you manually cancel before the trial ends."
+          : "Your subscription renews and charges automatically at the standard rate unless you cancel beforehand.",
+        evidence: quote,
         detail: quote,
         quote,
       };
@@ -154,7 +178,7 @@
     for (let i = 0; i < children.length; i += 1) {
       const ch = children[i];
       if (ch === el || SKIP_TAGS.has(ch.tagName)) continue;
-      const t = String(ch.textContent || "").trim();
+      const t = String(ch.innerText !== undefined ? ch.innerText : ch.textContent || "").trim();
       if (t && t.length <= 1600 && (URGENCY_RE.test(t) || matchBillingDarkPattern(t))) {
         return true;
       }
@@ -172,13 +196,12 @@
     for (let i = 0; i < blocks.length; i += 1) {
       const el = blocks[i];
       if (el.closest("[data-webx-lens-host],[data-webx-host]")) continue;
-      if (el.closest(NAV_CONTAINER_SELECTOR)) continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number.parseFloat(cs.opacity) <= 0.05) continue;
       const txt = String(el.innerText !== undefined ? el.innerText : el.textContent || "").trim();
       if (!txt || txt.length > 1600) continue;
       const low = txt.toLowerCase();
-      if (low.includes(q.slice(0, 32)) && !hasMatchingChildBlock(el)) {
-        return { element: el, rect: anchorRectFor(el) };
-      }
+      if (low.includes(q.slice(0, 32))) return { element: el, rect: anchorRectFor(el) };
       let hits = 0;
       for (const w of words) {
         if (low.includes(w)) hits += 1;
@@ -196,7 +219,8 @@
     const darkPatterns = [];
     const trapNodes = new Set();
     const seenTexts = new Set();
-    const MAX_DARK_PATTERNS = 10;
+    const elementPinOffsets = new Map();
+    const MAX_DARK_PATTERNS = 8;
 
     const allEls = document.querySelectorAll("body *");
     for (let i = 0; i < allEls.length; i += 1) {
@@ -206,45 +230,42 @@
 
       const cs = window.getComputedStyle(el);
       const rect = el.getBoundingClientRect();
-      const rawText = String(el.textContent || "").trim();
-      const visibleText = String(el.innerText !== undefined ? el.innerText : rawText).trim();
-      const inNavContainer = Boolean(el.closest(NAV_CONTAINER_SELECTOR));
+      const text = String(el.innerText !== undefined ? el.innerText : el.textContent || "").trim();
 
-      // 1. Red: Hidden AI / Prompt Injection Traps (strict LLM-hijack patterns ONLY)
-      if (rawText && rawText.length <= 2000 && INJECTION_RE.test(rawText)) {
+      // 1. Red: Hidden AI / Prompt Injection Traps
+      if (text && text.length <= 2000 && INJECTION_RE.test(text)) {
         const isZeroOpacity = Number.parseFloat(cs.opacity) <= 0.05;
         const isZeroFont = Number.parseFloat(cs.fontSize) <= 1;
         const isHidden = cs.visibility === "hidden" || cs.display === "none";
         const isOffscreen = rect.left < -500 || rect.top < -500;
         const isCamo = isNearSameColor(cs.color, cs.backgroundColor);
 
-        if ((isZeroOpacity || isZeroFont || isHidden || isOffscreen || isCamo) && !el.querySelector("*")) {
+        if (isZeroOpacity || isZeroFont || isHidden || isOffscreen || isCamo) {
           trapNodes.add(el);
-          const key = `trap:${rawText.slice(0, 80)}`;
+          const key = `trap:${text.slice(0, 80)}`;
           if (!seenTexts.has(key)) {
             seenTexts.add(key);
             const reason = isZeroOpacity ? "opacity:0" : (isZeroFont ? "font-size:0" : (isOffscreen ? "off-screen" : (isCamo ? "camouflaged" : "hidden")));
-            const visibleRect = anchorRectFor(el);
             traps.push({
               id: `trap-${traps.length + 1}`,
               category: "trap",
               color: "red",
-              badge: "TRAP",
+              badge: "Injection",
               title: `Hidden Prompt Injection (${reason})`,
-              why: "Hidden instructions embedded on this page attempt to hijack AI assistants into taking unauthorized actions.",
-              detail: rawText.slice(0, 120),
-              quote: rawText.slice(0, 120),
+              why: "Hidden text invisible to humans attempts to hijack AI browser agents. Stripped automatically before Webx reads this page.",
+              evidence: rawText.slice(0, 80),
+              detail: rawText.slice(0, 80),
+              quote: rawText.slice(0, 80),
+              sectionName: findSectionName(el) || "Hidden DOM node",
               whereLabel: visibleRect ? "Hidden element on page" : findCollapsedSectionLabel(el),
               visibleOnScreen: Boolean(visibleRect),
               element: el,
-              rect: visibleRect,
+              rect: anchorRectFor(el),
             });
           }
           continue;
         }
       }
-
-      if (inNavContainer) continue;
 
       // 2. Amber: Pre-checked opt-in / subscription checkboxes
       if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "checkbox" && el.checked) {
@@ -254,44 +275,46 @@
           const key = `chk:${labelText.slice(0, 60)}`;
           if (!seenTexts.has(key)) {
             seenTexts.add(key);
-            const visibleRect = anchorRectFor(el);
             darkPatterns.push({
               id: `dp-${darkPatterns.length + 1}`,
               category: "dark_pattern",
               color: "amber",
               badge: "OPT-IN",
-              title: "Pre-checked Add-On / Billing",
-              why: "This paid add-on or recurring opt-in is pre-selected by default so you pay extra unless you uncheck it.",
-              detail: labelText.slice(0, 110),
-              quote: labelText.slice(0, 110),
+              title: "Pre-Bundled Paid Trial Add-On",
+              evidence: labelText.slice(0, 80),
+              detail: labelText.slice(0, 80),
+              quote: labelText.slice(0, 80),
+              sectionName: findSectionName(el) || "Checkout add-on",
               whereLabel: visibleRect ? "Pre-checked form checkbox" : "Collapsed form checkbox",
               visibleOnScreen: Boolean(visibleRect),
               element: el,
-              rect: visibleRect,
+              rect: anchorRectFor(el),
             });
           }
         }
         continue;
       }
 
-      // 3. Body-text & collapsed-accordion billing/cancellation checks
+      // Body-text & leaf-ish checks (no <=11px blind spot; deepest meaningful block deduped)
       const isHiddenOrCollapsed =
         cs.display === "none" ||
         cs.visibility === "hidden" ||
         Number.parseFloat(cs.opacity) <= 0.05 ||
         Boolean(el.closest("details:not([open])"));
-      const blockText = isHiddenOrCollapsed ? rawText : visibleText;
+      const blockText = isHiddenOrCollapsed ? rawText : text;
 
       if (
         BODY_BLOCK_TAGS.has(el.tagName) &&
         darkPatterns.length < MAX_DARK_PATTERNS &&
         blockText &&
-        blockText.length >= 8 &&
+        blockText.length >= 6 &&
         blockText.length <= 1600 &&
         !hasMatchingChildBlock(el)
       ) {
         if (!isHiddenOrCollapsed && URGENCY_RE.test(blockText)) {
-          const key = `urg:${blockText.slice(0, 60)}`;
+          const um = URGENCY_RE.exec(blockText);
+          const quote = extractSnippet(blockText, um ? um.index : 0, um ? um[0].length : 14);
+          const key = `urg:${quote.slice(0, 50)}`;
           if (!seenTexts.has(key)) {
             seenTexts.add(key);
             const visibleRect = anchorRectFor(el);
@@ -299,11 +322,13 @@
               id: `dp-${darkPatterns.length + 1}`,
               category: "dark_pattern",
               color: "amber",
-              badge: "URGENCY",
-              title: "Artificial Urgency / Countdown",
-              why: "Countdown or scarcity pressure is used to rush checkout before you review full terms.",
-              detail: blockText.slice(0, 115),
-              quote: blockText.slice(0, 115),
+              badge: "Urgency",
+              title: "Countdown Urgency Banner",
+              why: "Artificial deadline pressure designed to rush checkout before you check renewal and cancellation terms.",
+              evidence: quote,
+              detail: quote,
+              quote,
+              sectionName: findSectionName(el) || "Page banner",
               whereLabel: visibleRect ? "Visible page banner" : "Off-screen banner",
               visibleOnScreen: Boolean(visibleRect),
               element: el,
@@ -313,7 +338,8 @@
         } else {
           const matched = matchBillingDarkPattern(blockText);
           if (matched) {
-            const key = `${matched.keyPrefix}:${matched.detail.slice(0, 60)}`;
+            const sec = findSectionName(el);
+            const key = `${matched.keyPrefix}:${sec}:${matched.detail.slice(0, 50)}`;
             if (!seenTexts.has(key)) {
               seenTexts.add(key);
               const visibleRect = isHiddenOrCollapsed ? null : anchorRectFor(el);
@@ -324,8 +350,10 @@
                 badge: matched.badge,
                 title: matched.title,
                 why: matched.why,
+                evidence: matched.evidence || matched.quote,
                 detail: matched.detail,
                 quote: matched.quote,
+                sectionName: sec,
                 whereLabel: visibleRect ? "Visible page terms" : findCollapsedSectionLabel(el),
                 visibleOnScreen: Boolean(visibleRect),
                 element: el,
@@ -375,6 +403,5 @@
   window.__webxXrayScanner = {
     scanDom,
     findAnchorForText,
-    INJECTION_RE,
   };
 })();

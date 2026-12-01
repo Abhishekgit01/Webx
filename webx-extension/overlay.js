@@ -1856,19 +1856,13 @@
     const linkLabels = [];
     let selectedLen = 0;
     let anchorEl = null;
-    let firstImgAlt = "";
-    let firstImgTitle = "";
 
     const isGenericAlt = (txt) => /^(?:pin|image|photo|picture|thumbnail|avatar|icon|logo|graphic|untitled|\d+)$/i.test(String(txt || "").trim());
     const pushImgMeta = (el) => {
       if (!el || el.nodeType !== 1) return;
       const img = el.tagName === "IMG" ? el : (el.querySelector && el.querySelector("img"));
       if (img) {
-        const rawAlt = String(img.getAttribute("alt") || "").replace(/\s+/g, " ").trim();
-        const rawTitle = String(img.getAttribute("title") || "").replace(/\s+/g, " ").trim();
-        if (rawAlt && !isGenericAlt(rawAlt) && !firstImgAlt) firstImgAlt = rawAlt.slice(0, 140);
-        if (rawTitle && !isGenericAlt(rawTitle) && !firstImgTitle) firstImgTitle = rawTitle.slice(0, 140);
-        const alt = rawAlt || rawTitle;
+        const alt = String(img.getAttribute("alt") || img.getAttribute("title") || "").replace(/\s+/g, " ").trim();
         if (alt && !isGenericAlt(alt) && !imgLabels.includes(alt)) imgLabels.push(alt.slice(0, 120));
       }
       const fig = el.closest ? el.closest("figure, .infobox, .thumb") : null;
@@ -1963,7 +1957,6 @@
     const docTitle = String(document.title || "").replace(/\s+/g, " ").trim();
     if (docTitle) ctxParts.push(`Page: ${docTitle.slice(0, 90)}`);
 
-    let nearbyCaption = "";
     if (anchorEl) {
       // Nearest heading
       let headingText = "";
@@ -1978,14 +1971,11 @@
       }
       if (headingText) ctxParts.push(`Heading: ${headingText}`);
 
-      // Enclosing tile/card or paragraph/block (excluding browser/chat chrome)
-      const tile = anchorEl.closest("figure, article, [role='listitem'], [data-testid*='card'], [data-testid*='pin'], .result, .card, tr, p, li, td, th, dd, dt, blockquote, figcaption");
-      if (tile && !tile.closest("nav, header, aside, [role='navigation'], [role='banner'], [data-wxh]")) {
-        const tileTxt = (tile.innerText || tile.textContent || "").replace(/\s+/g, " ").trim().slice(0, 300);
-        if (tileTxt) {
-          nearbyCaption = tileTxt;
-          ctxParts.push(`Context: ${tileTxt.slice(0, 240)}`);
-        }
+      // Enclosing table row or parent paragraph/block (excluding browser/chat chrome)
+      const block = anchorEl.closest("tr, p, li, td, th, dd, dt, blockquote, figcaption");
+      if (block && !block.closest("nav, header, aside, [role='navigation'], [role='banner'], [data-wxh]")) {
+        const blockTxt = (block.innerText || block.textContent || "").replace(/\s+/g, " ").trim().slice(0, 240);
+        if (blockTxt) ctxParts.push(`Context: ${blockTxt}`);
       }
     }
 
@@ -1999,10 +1989,6 @@
     return {
       selectedText: selCombined,
       surroundingContext: [...ctxParts, ...linkLabels.slice(0, 2)].join(" | ").slice(0, 400).trim(),
-      imgAlt: firstImgAlt,
-      imgTitle: firstImgTitle,
-      nearbyCaption,
-      pageTitle: docTitle.slice(0, 140),
       baselineSummary,
       baselineQuery,
     };
@@ -2024,10 +2010,6 @@
     const selCtx = extractCircleSelectionContext(rect);
     circleState.selectedText = selCtx.selectedText;
     circleState.surroundingContext = selCtx.surroundingContext;
-    circleState.imgAlt = selCtx.imgAlt || "";
-    circleState.imgTitle = selCtx.imgTitle || "";
-    circleState.nearbyCaption = selCtx.nearbyCaption || "";
-    circleState.pageTitle = selCtx.pageTitle || "";
 
     const onCapture = circleState.callbacks && circleState.callbacks.onCapture;
     let res = null;
@@ -2096,10 +2078,6 @@
                 imageBase64: circleState.imageBase64,
                 selectedText: circleState.selectedText,
                 surroundingContext: circleState.surroundingContext,
-                imgAlt: circleState.imgAlt || "",
-                imgTitle: circleState.imgTitle || "",
-                nearbyCaption: circleState.nearbyCaption || "",
-                pageTitle: circleState.pageTitle || "",
               },
             }, (reply) => {
               if (chrome.runtime && chrome.runtime.lastError) {
@@ -2176,10 +2154,6 @@
               imageBase64: circleState.imageBase64,
               selectedText: circleState.selectedText,
               surroundingContext: circleState.surroundingContext,
-              imgAlt: circleState.imgAlt || "",
-              imgTitle: circleState.imgTitle || "",
-              nearbyCaption: circleState.nearbyCaption || "",
-              pageTitle: circleState.pageTitle || "",
             },
           }, (reply) => {
             if (chrome.runtime && chrome.runtime.lastError) {
@@ -2447,7 +2421,7 @@
       spinner.setAttribute("aria-hidden", "true");
       const statusEl = document.createElement("div");
       statusEl.className = "circle-title";
-      statusEl.textContent = "Analyzing & verifying…";
+      statusEl.textContent = "Analyzing image…";
       loadRow.appendChild(spinner);
       loadRow.appendChild(statusEl);
       body.appendChild(loadRow);
@@ -2470,13 +2444,6 @@
       titleEl.className = "circle-title";
       titleEl.textContent = v.title || "Selection";
       meta.appendChild(kindPill);
-      if (Array.isArray(v.sources) && v.sources.length > 0) {
-        const srcChip = document.createElement("span");
-        srcChip.className = "circle-kind-pill";
-        const firstSrc = v.sources[0];
-        srcChip.textContent = `Grounded · ${(firstSrc && firstSrc.name) || "Web"}`;
-        meta.appendChild(srcChip);
-      }
       meta.appendChild(titleEl);
       body.appendChild(meta);
 
@@ -3369,25 +3336,12 @@
               window.__webxOverlay.renderVoiceHud({ state: "idle" });
               return;
             }
-            const finishSpeaking = () => {
-              window.__webxOverlay.renderVoiceHud({ state: "idle" });
-              if (res && res.rearmVoice && mySeq === ambientState.turnSeq) {
-                setTimeout(() => {
-                  if (mySeq === ambientState.turnSeq && !ambientState.listening) {
-                    startLocalWhisperVoice();
-                  }
-                }, 150);
-              }
-            };
             window.__webxOverlay.renderVoiceHud({ state: "speaking", transcript: pill });
             chrome.runtime.sendMessage(
               { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } },
               (ttsRes) => {
                 if (mySeq !== ambientState.turnSeq) return;
                 if (ttsRes && ttsRes.playedOffscreen) {
-                  if (res && res.rearmVoice) {
-                    setTimeout(finishSpeaking, 1900);
-                  }
                   return;
                 }
                 if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
@@ -3397,13 +3351,15 @@
                     ambientState.currentAudio = audio;
                     audio.addEventListener("ended", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
-                      finishSpeaking();
+                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
                     }, { once: true });
                     audio.addEventListener("error", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
-                      finishSpeaking();
+                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
                     }, { once: true });
-                    audio.play().catch(finishSpeaking);
+                    audio.play().catch(() => {
+                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    });
                     return;
                   } catch (_e) { }
                 }
@@ -3412,14 +3368,14 @@
                     window.speechSynthesis.cancel();
                     const u = new SpeechSynthesisUtterance(spoken);
                     u.rate = 1.18;
-                    u.onend = finishSpeaking;
-                    u.onerror = finishSpeaking;
+                    u.onend = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    u.onerror = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
                     window.speechSynthesis.speak(u);
                   } catch (_e) {
-                    finishSpeaking();
+                    window.__webxOverlay.renderVoiceHud({ state: "idle" });
                   }
                 } else {
-                  finishSpeaking();
+                  window.__webxOverlay.renderVoiceHud({ state: "idle" });
                 }
               }
             );
@@ -3503,8 +3459,9 @@
                 executeSpoken("");
                 return;
               }
+              const effLang = (window.__webxI18n && typeof window.__webxI18n.getLang === "function") ? window.__webxI18n.getLang() : (ambientState.lang || "en");
               chrome.runtime.sendMessage(
-                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm" } },
+                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm", lang: effLang } },
                 (tr) => {
                   if (tr && tr.ok && tr.text) {
                     executeSpoken(tr.text);
@@ -3569,9 +3526,10 @@
         } catch (_err) {
           ambientState.listening = false;
           if (activeMic) activeMic.setAttribute("data-listening", "false");
-          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Allow mic for this site" });
-          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2500);
-          setProg(100, "Mic permission denied — allow mic for this site");
+          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Using Sidepanel mic…" });
+          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2000);
+          setProg(100, "Site blocked mic — opening Sidepanel mic");
+          chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:startVoice" }).catch(() => { });
         }
       };
 
@@ -4058,20 +4016,39 @@
         });
       }
 
+      const allFindings = [];
+      const addFinding = (f) => {
+        allFindings.push({
+          color: f.color || "amber",
+          badge: f.badge || "Warning",
+          title: f.title || "Finding",
+          why: f.why || "",
+          evidence: String(f.evidence || f.quote || f.detail || "").slice(0, 80),
+          sectionName: f.sectionName || f.whereLabel || "",
+          whereLabel: f.whereLabel || "",
+          element: f.element || null,
+          rect: f.rect || null,
+        });
+      };
+
       for (const trap of scan.traps || []) {
+        addFinding(trap);
         canvas.pinToElement(trap.element || trap.rect, {
           color: "red",
-          badge: trap.badge || "TRAP",
+          badge: trap.badge || "Injection",
           title: trap.title,
-          detail: trap.detail,
+          why: trap.why,
+          evidence: trap.evidence || trap.quote || trap.detail,
         });
       }
       for (const dp of scan.darkPatterns || []) {
+        addFinding(dp);
         canvas.pinToElement(dp.element || dp.rect, {
           color: "amber",
-          badge: dp.badge || "DARK PATTERN",
+          badge: dp.badge || "Dark Pattern",
           title: dp.title,
-          detail: dp.detail,
+          why: dp.why,
+          evidence: dp.evidence || dp.quote || dp.detail,
         });
       }
 
@@ -4084,35 +4061,47 @@
       const unanchoredFindings = [];
       memConflicts.forEach((mc) => {
         const hit = findAnchor(mc.quote || mc.detail || mc.title);
+        const item = {
+          color: "purple",
+          badge: "MEMORY",
+          title: mc.title || "Memory Contradiction",
+          why: mc.why || mc.detail || "",
+          evidence: String(mc.evidence || mc.quote || mc.detail || "").slice(0, 80),
+          sectionName: mc.where_label || "Visited tab",
+          element: hit ? hit.element : null,
+          rect: hit ? hit.rect : null,
+        };
+        addFinding(item);
         if (hit) {
-          canvas.pinToElement(hit.element || hit.rect, {
-            color: "purple",
-            badge: "MEMORY",
-            title: mc.title || "Memory Contradiction",
-            detail: mc.detail || "",
-          });
+          canvas.pinToElement(hit.element || hit.rect, item);
         } else {
-          unanchoredFindings.push({ color: "purple", badge: "MEMORY", title: mc.title || "Memory Contradiction", detail: mc.detail || "" });
+          unanchoredFindings.push({ ...item, detail: item.why || item.evidence });
         }
       });
 
       const extraFinePrints = [];
-      const domDetailsLower = (scan.darkPatterns || []).map((d) => String(d.detail || "").toLowerCase());
+      const domDetailsLower = (scan.darkPatterns || []).map((d) => String(d.evidence || d.detail || "").toLowerCase());
       finePrints.forEach((fp) => {
-        const fpLow = String(fp.detail || "").toLowerCase().slice(0, 32);
+        const fpLow = String(fp.evidence || fp.detail || "").toLowerCase().slice(0, 32);
         const alreadyInDom = fpLow && domDetailsLower.some((d) => d.includes(fpLow) || fpLow.includes(d.slice(0, 24)));
         if (alreadyInDom) return;
         extraFinePrints.push(fp);
         const hit = findAnchor(fp.quote || fp.detail || fp.title);
+        const item = {
+          color: "amber",
+          badge: "FINE PRINT",
+          title: fp.title || "Fine-Print Trap",
+          why: fp.why || fp.detail || "",
+          evidence: String(fp.evidence || fp.quote || fp.detail || "").slice(0, 80),
+          sectionName: fp.where_label || "Terms section",
+          element: hit ? hit.element : null,
+          rect: hit ? hit.rect : null,
+        };
+        addFinding(item);
         if (hit) {
-          canvas.pinToElement(hit.element || hit.rect, {
-            color: "amber",
-            badge: "FINE PRINT",
-            title: fp.title || "Fine-Print Trap",
-            detail: fp.detail || "",
-          });
+          canvas.pinToElement(hit.element || hit.rect, item);
         } else {
-          unanchoredFindings.push({ color: "amber", badge: "FINE PRINT", title: fp.title || "Fine-Print Trap", detail: fp.detail || "" });
+          unanchoredFindings.push({ ...item, detail: item.why || item.evidence });
         }
       });
 
@@ -4186,9 +4175,22 @@
       canvas.showSummaryBanner({
         text: summaryText,
         tone: total > 0 ? (trapCount > 0 ? "red" : "amber") : "emerald",
+        inspectCount: allFindings.length,
+        onInspect: total > 0 && typeof canvas.toggleInspectDrawer === "function"
+          ? () => canvas.toggleInspectDrawer(allFindings, { title: `Where & Why (${allFindings.length})` })
+          : undefined,
         onSpeak: total > 0
           ? () => {
-            const spoken = `X-Ray found ${trapCount} hidden traps, ${dpCount} dark patterns, and ${memCount} memory conflicts.`;
+            const uniqueTitles = [];
+            for (const f of allFindings) {
+              const t = String(f.title || "").trim();
+              if (t && !uniqueTitles.includes(t)) uniqueTitles.push(t);
+              if (uniqueTitles.length >= 3) break;
+            }
+            const catchesStr = uniqueTitles.length
+              ? `Key catches include ${uniqueTitles.join(", ")}.`
+              : "";
+            const spoken = `X-Ray found ${total} issue${total === 1 ? "" : "s"} on this page. ${catchesStr} Click Inspect to review where each catch appears and why it matters.`.replace(/\s+/g, " ").trim();
             if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
               chrome.runtime.sendMessage({ __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } }, () => { });
             }
@@ -4207,6 +4209,16 @@
 
   if (!window.__webxOverlayBound && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     window.__webxOverlayBound = true;
+    window.addEventListener("keydown", (e) => {
+      const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
+      if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
+          window.__webxOverlay.toggleAmbientVoice();
+        }
+      }
+    }, true);
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.__webx && msg.type === "webx:tts_stop_all") {
         if (typeof window.__webxStopOverlayAudio === "function") window.__webxStopOverlayAudio();

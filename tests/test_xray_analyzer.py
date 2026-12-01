@@ -155,3 +155,103 @@ def test_xray_scanner_zero_false_positives_and_strict_injection_match():
     parsed = json.loads(out)
     assert parsed["benignMatch"] is False, "Collapsed commerce text must produce 0 prompt-injection traps"
     assert parsed["hijackMatch"] is True, "Adversarial hijack text must match strict INJECTION_RE"
+
+
+def test_xray_why_explanations_offscreen_pin_no_clamp_and_inspect_drawer():
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+    from webx.browser import find_browser
+    from webx.config import load_settings
+
+    root = Path(__file__).resolve().parent.parent
+    lens_js = (root / "webx-extension" / "lens_canvas.js").read_text(encoding="utf-8")
+    scanner_js = (root / "webx-extension" / "xray_scanner.js").read_text(encoding="utf-8")
+
+    html = """<!doctype html><html><body style="margin:0;padding:20px;">
+      <div id="banner" style="background:#b91c1c;color:#fff;padding:8px;">Cyber Monday: Ends 6 Dec.</div>
+      <section id="cc-pro" style="margin-top:20px;">
+        <h2>Creative Cloud Pro</h2>
+        <p id="cc-price">₹2,714.00/mo ₹999.00/mo Save 63% for the first year</p>
+        <p id="cc-lockin">Annual, billed monthly</p>
+      </section>
+      <section id="acrobat" style="margin-top:2200px;">
+        <h2>Acrobat Pro</h2>
+        <p id="acrobat-lockin">Annual, billed monthly</p>
+      </section>
+    </body></html>"""
+
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=find_browser(load_settings()), headless=True)
+        try:
+            pg = b.new_page(viewport={"width": 1280, "height": 720})
+            pg.set_content(html)
+            pg.add_script_tag(content=lens_js)
+            pg.add_script_tag(content=scanner_js)
+
+            res = pg.evaluate("""() => {
+              const scan = window.__webxXrayScanner.scanDom();
+              const canvas = window.__webxLensCanvas;
+              const findings = scan.darkPatterns.map((dp) => ({
+                color: dp.color,
+                badge: dp.badge,
+                title: dp.title,
+                why: dp.why,
+                evidence: dp.evidence,
+                sectionName: dp.sectionName,
+                element: dp.element,
+                rect: dp.rect,
+                visibleOnScreen: dp.visibleOnScreen,
+              }));
+              for (const f of findings) {
+                canvas.pinToElement(f.element || f.rect, f);
+              }
+              let inspectOpened = false;
+              canvas.showSummaryBanner({
+                text: `X-Ray: 0 traps · ${findings.length} dark patterns`,
+                tone: "amber",
+                inspectCount: findings.length,
+                onInspect: () => {
+                  inspectOpened = true;
+                  canvas.openInspectDrawer(findings, { title: `Where & Why (${findings.length})` });
+                },
+              });
+              const stateBeforeDrawer = canvas.getState();
+              canvas.openInspectDrawer(findings, { title: `Where & Why (${findings.length})` });
+              const stateAfterDrawer = canvas.getState();
+              return {
+                findings: findings.map((f) => ({
+                  badge: f.badge,
+                  title: f.title,
+                  why: f.why,
+                  evidence: f.evidence,
+                  sectionName: f.sectionName,
+                  visibleOnScreen: f.visibleOnScreen,
+                })),
+                visiblePins: stateBeforeDrawer.pinCount,
+                cardCountAfterDrawer: stateAfterDrawer.cardCount,
+                closedShadow: stateAfterDrawer.closedShadow,
+              };
+            }""")
+
+            findings = res["findings"]
+            assert len(findings) >= 4
+            assert res["closedShadow"] is True
+
+            # Every finding has non-empty why distinct from raw evidence, and evidence <= 80 chars
+            for f in findings:
+                assert f["why"] and f["why"] != f["evidence"]
+                assert len(f["evidence"]) <= 80
+
+            titles_lower = " | ".join(f["title"].lower() for f in findings)
+            assert "urgency" in titles_lower or "countdown" in titles_lower
+            assert "price jump" in titles_lower
+            assert "lock-in" in titles_lower
+
+            # Off-screen Acrobat Pro finding must NOT be clamped as a visible pin above the fold
+            acrobat_findings = [f for f in findings if "acrobat" in f["sectionName"].lower()]
+            assert acrobat_findings and all(f["visibleOnScreen"] is False for f in acrobat_findings)
+            assert res["visiblePins"] < len(findings)
+            assert res["cardCountAfterDrawer"] >= 2
+        finally:
+            b.close()
+

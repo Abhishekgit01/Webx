@@ -18,10 +18,13 @@ from webx.pii import redact_pii
 _PRICE_RE = re.compile(r"((?:₹|US\$|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?)")
 _FINE_PRINT_RE = re.compile(
     r"([^.!?\n]*(?:automatically\s+renew|auto[- ]?renew|renews?\s+automatically|"
-    r"charged\s+the\s+then-current\s+rate|12[- ]?month|annual\s+commitment|"
-    r"early\s+termination|cancellation\s+fee|non[- ]?refundable|billed\s+annually|"
-    r"hidden\s+fee|price\s+subject\s+to\s+change|after\s+(?:the\s+)?(?:first\s+year|offer\s+term|trial)|"
-    r"introductory\s+(?:rate|price))[^.!?\n]*)",
+    r"charged\s+the\s+then-current\s+rate|annual,?\s*(?:billed|paid)\s+monthly|"
+    r"12[- ]?month|annual\s+commitment|early\s+termination|cancellation\s+fee|"
+    r"non[- ]?refundable|billed\s+annually|hidden\s+fee|price\s+subject\s+to\s+change|"
+    r"save\s+\d+%\s+for\s+the\s+first\s+(?:year|12\s+months)|"
+    r"after\s+(?:the\s+)?(?:first\s+year|12\s+months|offer\s+term|trial)|"
+    r"introductory\s+(?:rate|price)|\d+-day\s+free\s+trial|"
+    r"ends\s+(?:soon|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2})|cyber\s+monday|only\s+\d+\s+left|offer\s+ends)[^.!?\n]*)",
     re.IGNORECASE,
 )
 _RENEW_JUMP_RE = re.compile(r"(?:renew|then-current|after)", re.IGNORECASE)
@@ -84,20 +87,33 @@ def _infer_why_and_title(snippet: str) -> tuple[str, str]:
             "Early Cancellation Penalty",
             "Canceling before the term ends triggers an extra termination fee.",
         )
-    if "automatically renew" in low or "auto-renew" in low or "auto renew" in low or "renews automatically" in low or "then-current rate" in low:
+    if "annual, billed monthly" in low or "annual billed monthly" in low or "12-month" in low or "annual commitment" in low or "billed annually" in low:
         return (
-            "Auto-Renewal Rate Jump",
-            "Your subscription renews and charges you automatically at the standard rate unless you cancel beforehand.",
+            "Annual Lock-In Disguised as Monthly",
+            "Billed monthly, but locks you into a 12-month contract. Cancelling after the short refund window can trigger an early-termination fee on the remaining balance.",
         )
-    if "12-month" in low or "annual commitment" in low or "billed annually" in low:
+    if "free trial" in low or "automatically renew" in low or "auto-renew" in low or "auto renew" in low or "renews automatically" in low or "then-current rate" in low:
         return (
-            "Annual Lock-In Commitment",
-            "You are locked into a full-year commitment rather than a flexible monthly plan.",
+            "Auto-Converting Paid Trial" if "free trial" in low else "Auto-Renewal Rate Jump",
+            "Converts automatically into a recurring paid charge unless you manually cancel before the trial ends."
+            if "free trial" in low
+            else "Your subscription renews and charges you automatically at the standard rate unless you cancel beforehand.",
         )
-    if "price subject to change" in low or "after the offer" in low or "after the first year" in low or "introductory" in low or len(_PRICE_RE.findall(snippet)) >= 2:
+    if "ends " in low or "cyber monday" in low or "only " in low and "left" in low or "offer ends" in low:
         return (
-            "Introductory Price Jump",
-            "The promotional price expires after the intro period and jumps to a higher recurring rate.",
+            "Countdown Urgency Banner",
+            "Artificial deadline pressure designed to rush checkout before you check renewal and cancellation terms.",
+        )
+    if "save " in low and "first" in low or "price subject to change" in low or "after the offer" in low or "after the first year" in low or "introductory" in low or len(_PRICE_RE.findall(snippet)) >= 2:
+        prices = _PRICE_RE.findall(snippet)
+        if len(prices) >= 2:
+            return (
+                f"Year-2 Price Jump ({prices[0]} → {prices[-1]})",
+                f"Intro rate only applies for the first term—{prices[0]} jumps to {prices[-1]} after 12 months unless you cancel before renewal.",
+            )
+        return (
+            "Year-2 Promo Price Jump",
+            "Intro rate only applies for the first term and jumps to a higher recurring rate unless you cancel before renewal.",
         )
     return (
         "Fine-Print Billing Clause",
@@ -156,7 +172,8 @@ def _heuristic_analyze(
             "title": title,
             "detail": snippet[:140],
             "why": why,
-            "quote": snippet[:96],
+            "evidence": snippet[:80],
+            "quote": snippet[:80],
             "where_label": "Page terms text",
         })
         if len(fine_print) >= 5:
@@ -173,8 +190,9 @@ def _heuristic_analyze(
                         "title": title,
                         "detail": s[:140],
                         "why": why,
-                        "quote": s[:96],
-                        "where_label": "Renewal pricing text",
+                        "evidence": s[:80],
+                        "quote": s[:80],
+                        "where_label": "Page pricing text",
                     })
                     if len(fine_print) >= 5:
                         break
@@ -249,6 +267,11 @@ def analyze_xray(
                 })
     except Exception:
         used_fallback = True
+        contradictions, fine_print = _heuristic_analyze(
+            url=url,
+            text=safe_text,
+            memory_hits=memory_hits,
+        )
 
     # Always merge deterministic fine-print & cross-tab FTS5 checks so LLM omissions never drop traps
     h_contradictions, h_fine_print = _heuristic_analyze(
@@ -275,7 +298,8 @@ def analyze_xray(
             "title": redact_pii(c["title"]),
             "detail": redact_pii(c["detail"]),
             "why": redact_pii(c.get("why") or c["detail"]),
-            "quote": redact_pii(c.get("quote") or c["detail"][:64]),
+            "evidence": redact_pii(c.get("evidence") or c.get("quote") or c["detail"])[:80],
+            "quote": redact_pii(c.get("quote") or c["detail"])[:80],
             "where_label": redact_pii(c.get("where_label") or "Visible page text"),
         }
         for c in contradictions[:4]
@@ -285,7 +309,8 @@ def analyze_xray(
             "title": redact_pii(f["title"]),
             "detail": redact_pii(f["detail"]),
             "why": redact_pii(f.get("why") or _infer_why_and_title(f["detail"])[1]),
-            "quote": redact_pii(f.get("quote") or f["detail"][:64]),
+            "evidence": redact_pii(f.get("evidence") or f.get("quote") or f["detail"])[:80],
+            "quote": redact_pii(f.get("quote") or f["detail"])[:80],
             "where_label": redact_pii(f.get("where_label") or "Page terms text"),
         }
         for f in fine_print[:6]
