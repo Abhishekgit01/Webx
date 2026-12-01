@@ -1808,6 +1808,8 @@ async function handleMessage(message, sender) {
     "context:runPrimary",
     "voice:stopAll",
     "voice:speak",
+    "prereq:extract",
+    "prereq:explain",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1910,6 +1912,29 @@ async function handleMessage(message, sender) {
       return transcribeAudioBase64(payload || {});
     case "voice:speak":
       return synthesizeVoiceBase64(payload || {});
+    case "prereq:extract":
+    case "prereq:explain": {
+      const endpoint = type === "prereq:extract" ? "/prereq/extract" : "/prereq/explain";
+      return withKeepAlive(async () => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 14000);
+        try {
+          const resp = await fetch(`http://127.0.0.1:8766${endpoint}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload || {}),
+            signal: ctrl.signal,
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data) return data;
+          return { ok: false, error: (data && data.error) || `Bridge ${endpoint} returned ${resp.status}` };
+        } catch (err) {
+          return { ok: false, error: messageOf(err) };
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+    }
     case "voice:hud_state": {
       const tab = await resolveActiveHttpTab().catch(() => null);
       if (!tab || !tab.id) return { ok: false };

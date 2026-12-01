@@ -30,6 +30,7 @@ from webx.doc_dropzone import DocDropzoneEngine
 from webx.memory_store import LocalMemoryStore
 from webx.mindmap_gen import MindmapGenerator
 from webx.pocket_export import PocketBundleStore
+from webx.prereq_learning import explain_prerequisite, extract_prerequisites
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.elevenlabs_tts import HybridTTSProvider
@@ -864,6 +865,31 @@ def create_bridge_server(
                     duration_mins=data.get("duration_mins"),
                 )
                 self._send_json(200, res)
+                return
+
+            if path == "/prereq/extract":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = extract_prerequisites(
+                    title=str(data.get("title") or ""),
+                    text=str(data.get("text") or ""),
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/prereq/explain":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = explain_prerequisite(
+                    term=str(data.get("term") or ""),
+                    parent_topic=str(data.get("parent_topic") or ""),
+                    context_snippet=str(data.get("context_snippet") or ""),
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
                 return
 
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
