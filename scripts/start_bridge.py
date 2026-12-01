@@ -15,11 +15,13 @@ from webx.bridge_server import (
     DEFAULT_BRIDGE_PORT,
     DEFAULT_OLLAMA_MODEL,
     create_bridge_server,
+    load_dotenv_file,
 )
 from webx.voice_router import unload_other_ollama_models
 
 
 def main() -> int:
+    load_dotenv_file()
     parser = argparse.ArgumentParser(description="Start the Webx local bridge server (LLM + Underdog Woof + Whisper).")
     parser.add_argument("--host", default=DEFAULT_BRIDGE_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_BRIDGE_PORT)

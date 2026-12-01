@@ -186,18 +186,26 @@
           <ul class="brief-lines" id="page-brief-lines"></ul>
           <div id="brief-price-history" style="margin: 8px 0;" hidden></div>
           <p class="field-note" id="brief-true-total" hidden></p>
-          <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
-          <div class="brief-pills" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers"
-            style="margin-top:8px;">
-            <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
-            <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
-            <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
-            <button class="brief-pill" id="sp-hopper-btn" type="button">Clip Hopper</button>
-            <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
-            <button class="brief-pill" id="sp-mindmap-btn" type="button">Web-to-Mindmap</button>
-            <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
-            <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
-          </div>
+          <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Suggested actions"></div>
+          <details class="tools-dropdown" id="more-tools-dropdown">
+            <summary class="tools-dropdown-trigger">
+              <span>More tools</span>
+              <span class="tools-dropdown-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="tools-dropdown-menu">
+              <div class="brief-pills" id="more-tools-pills" role="group" aria-label="Additional page actions" hidden></div>
+              <div class="brief-pills" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers">
+                <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
+                <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
+                <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
+                <button class="brief-pill" id="sp-hopper-btn" type="button">Clip Hopper</button>
+                <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
+                <button class="brief-pill" id="sp-mindmap-btn" type="button">Web-to-Mindmap</button>
+                <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
+                <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
+              </div>
+            </div>
+          </details>
         </section>
 
         <section class="card glass" id="video-copilot-card" aria-labelledby="video-copilot-title" hidden>
@@ -675,9 +683,11 @@
 
     <footer class="command-dock glass voice-first-dock">
       <form class="command-bar" id="command-form">
-        <button class="btn-primary btn--round mic-button mic-hero" id="mic-button" type="button"
+        <button class="btn-primary btn--round mic-button mic-hero dock-blob-btn" id="mic-button" type="button"
           aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
+          <canvas id="dock-voice-blob-canvas" width="54" height="54" aria-hidden="true"
+            style="position:absolute;inset:-5px;width:54px;height:54px;pointer-events:none;"></canvas>
+          <svg viewBox="0 0 24 24" aria-hidden="true" style="position:relative;z-index:1;">
             <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
               stroke-width="1.8" stroke-linecap="round" />

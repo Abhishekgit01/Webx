@@ -37,7 +37,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         *,
         api_key: str | None = None,
         model_id: str = DEFAULT_MODEL_ID,
-        timeout: float = 3.5,
+        timeout: float = 3.0,
         request_fn: Callable[[urllib.request.Request, float], bytes] | None = None,
         stream_fn: Callable[[str, dict[str, Any], dict[str, str], float], Iterator[bytes]] | None = None,
     ) -> None:
@@ -143,7 +143,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         text: str,
         voice: str = "Juno",
         language: str = "en",
-        speed: float = 1.14,
+        speed: float = 1.15,
     ) -> Iterator[bytes]:
         """Stream raw mp3_22050_32 chunks over a persistent keep-alive HTTPS connection."""
         key = self.api_key
@@ -159,7 +159,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         vid = self.voice_id_for(voice)
         chosen_model = self.model_for_language(language)
         clamped_speed = self.clamp_speed(speed)
-        path = f"/v1/text-to-speech/{vid}/stream?output_format=mp3_22050_32"
+        path = f"/v1/text-to-speech/{vid}/stream?output_format=mp3_22050_32&optimize_streaming_latency=3"
         url = f"https://api.elevenlabs.io{path}"
         payload_dict: dict[str, Any] = {
             "text": clean,
@@ -319,7 +319,7 @@ class HybridTTSProvider(TTSProvider):
         text: str,
         *,
         voice: str = "Juno",
-        speed: float = 1.14,
+        speed: float = 1.15,
         tts_mode: str | None = None,
         language: str = "en",
     ) -> tuple[str, Iterator[bytes]]:

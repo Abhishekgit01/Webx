@@ -1428,7 +1428,8 @@ async function transcribeAudio(blob) {
         : "Local bridge unreachable — start it with: python3 scripts/start_bridge.py";
     }
 
-    if (!text && key) {
+    const allowCloudStt = Boolean(settings && settings.webx_allow_cloud_stt === true);
+    if (!text && key && allowCloudStt) {
       if (transcript) transcript.textContent = "Transcribing with ElevenLabs…";
       const extension = blob.type.includes("mp4") ? "mp4" : "webm";
       const form = new FormData();
@@ -3369,8 +3370,11 @@ function bindEvents() {
         li.textContent = line;
         linesEl.appendChild(li);
       }
+      const allPills = Array.isArray(brief.pills) ? brief.pills : [];
+      const suggestedPills = allPills.slice(0, 3);
+      const overflowPills = allPills.slice(3);
       pillsEl.innerHTML = "";
-      for (const pill of brief.pills || []) {
+      for (const pill of suggestedPills) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "brief-pill";
@@ -3378,6 +3382,20 @@ function bindEvents() {
         btn.textContent = pill.label;
         btn.addEventListener("click", () => handleBriefPillAction(pill.id));
         pillsEl.appendChild(btn);
+      }
+      const morePillsEl = $("more-tools-pills");
+      if (morePillsEl) {
+        morePillsEl.innerHTML = "";
+        morePillsEl.hidden = overflowPills.length === 0;
+        for (const pill of overflowPills) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "brief-pill";
+          btn.dataset.pillId = pill.id;
+          btn.textContent = pill.label;
+          btn.addEventListener("click", () => handleBriefPillAction(pill.id));
+          morePillsEl.appendChild(btn);
+        }
       }
 
       // Update pause toggle button
@@ -5168,6 +5186,9 @@ async function init() {
     blob: ($("jarvis-orb-canvas") && typeof window.WebxVoiceBlob === "function")
       ? new window.WebxVoiceBlob($("jarvis-orb-canvas"), { size: 76, mode: "idle" })
       : null,
+    dockBlob: ($("dock-voice-blob-canvas") && typeof window.WebxVoiceBlob === "function")
+      ? new window.WebxVoiceBlob($("dock-voice-blob-canvas"), { size: 54, mode: "idle" })
+      : null,
     recognition: null,
     mediaRecorder: null,
     stream: null,
@@ -5190,6 +5211,7 @@ async function init() {
     if (cap && caption !== undefined) cap.textContent = caption;
     if (stopBtn) stopBtn.hidden = !jarvis.active;
     if (jarvis.blob) jarvis.blob.setState(state);
+    if (jarvis.dockBlob) jarvis.dockBlob.setState(state);
     send("voice:hud_state", { state, transcript: caption || "" }).catch(() => { });
   }
 
@@ -5229,6 +5251,7 @@ async function init() {
     stopJarvisListening();
     jarvis.active = true;
     if (jarvis.blob) jarvis.blob.triggerInterrupt();
+    if (jarvis.dockBlob) jarvis.dockBlob.triggerInterrupt();
     startJarvisListening();
   }
 
@@ -5579,6 +5602,7 @@ async function init() {
         const rms = Math.sqrt(sum / buf.length);
         const level = Math.min(1, rms * 4.5);
         if (jarvis.blob) jarvis.blob.setLevel(level);
+        if (jarvis.dockBlob) jarvis.dockBlob.setLevel(level);
         const now = Date.now();
         if (now - lastHudPush >= 50) {
           lastHudPush = now;

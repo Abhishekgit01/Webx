@@ -7005,12 +7005,12 @@ async function stopOffscreenAudio() {
 
 function splitSentencesForTTS(text) {
   const clean = String(text || "").trim();
-  if (!clean || clean.length <= 140) return clean ? [clean] : [];
+  if (!clean) return [];
   const raw = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
   if (raw.length <= 1) return [clean];
   const merged = [];
   for (const part of raw) {
-    if (merged.length > 0 && merged[merged.length - 1].length < 28) {
+    if (merged.length > 0 && merged[merged.length - 1].length < 18) {
       merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
     } else {
       merged.push(part);
@@ -7054,7 +7054,7 @@ async function synthesizeVoiceBase64(payload = {}) {
   const text = String(payload.text || "").trim();
   if (!text) return { ok: false, error: "Empty text" };
   const settings = await getSettings().catch(() => ({}));
-  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.14)));
+  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.15)));
   const ttsMode = String(settings.ttsMode || "auto");
   const voice = String(payload.voice || "Juno");
   const sentences = splitSentencesForTTS(text.slice(0, 1200));
@@ -7064,7 +7064,7 @@ async function synthesizeVoiceBase64(payload = {}) {
   const offscreenReady = await ensureOffscreenAudio();
   if (offscreenReady) {
     const elFirst = await fetchElevenLabsDataUri(firstSentence, settings, speed);
-    const localRate = speed >= 1.0 ? 1.12 : 1.0;
+    const localRate = speed >= 1.0 ? 1.14 : 1.0;
     const src = elFirst || `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(firstSentence)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
     const playbackRate = elFirst ? 1.0 : localRate;
     try {

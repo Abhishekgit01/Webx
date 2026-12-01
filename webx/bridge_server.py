@@ -57,6 +57,28 @@ DEFAULT_OLLAMA_MODEL = resolve_default_ollama_model()
 DEFAULT_CACHE_DIR = Path(os.getenv("WEBX_CACHE_DIR") or (Path(__file__).resolve().parent.parent / ".webx_cache"))
 
 
+def load_dotenv_file(env_path: Path | None = None) -> None:
+    """Auto-load repo .env into os.environ (setdefault) without overwriting explicit env vars."""
+    p = env_path or (Path(__file__).resolve().parent.parent / ".env")
+    if not p.is_file():
+        return
+    try:
+        for raw_line in p.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip("'\"")
+            if key and val:
+                os.environ.setdefault(key, val)
+    except Exception:
+        pass
+
+
+load_dotenv_file()
+
+
 def _sha256_hex(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -224,6 +246,7 @@ def create_bridge_server(
     cache_dir: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
+    load_dotenv_file()
     llm = llm_provider or OpenAICompatibleLLMProvider(
         name="ollama_v1",
         base_url=DEFAULT_OLLAMA_OPENAI_URL,
@@ -286,7 +309,7 @@ def create_bridge_server(
             *,
             text: str,
             voice: str = "Juno",
-            speed: float = 1.14,
+            speed: float = 1.15,
             tts_mode: str | None = None,
         ) -> None:
             t0 = time.perf_counter()
@@ -302,10 +325,20 @@ def create_bridge_server(
                     wav = tts.synthesize(text, voice=voice)
                     mime, chunk_iter = "audio/wav", iter([wav])
 
-                provider_used = "elevenlabs" if mime == "audio/mpeg" else "woof_local"
+                is_el = mime == "audio/mpeg"
+                provider_used = "elevenlabs" if is_el else "woof"
+                el_model = getattr(getattr(raw_tts, "elevenlabs", None), "model_id", "eleven_flash_v2_5")
+                model_used = f"elevenlabs/{el_model}" if is_el else f"Underdog-Woof-{(voice or 'Juno').strip().capitalize()}"
+                el_configured = bool(getattr(getattr(raw_tts, "elevenlabs", None), "api_key", ""))
+                mode_norm = (tts_mode or getattr(raw_tts, "tts_mode", "auto") or "auto").strip().lower()
+                fallback_used = (not is_el) and (mode_norm != "local_only") and el_configured
+
                 self.send_response(200)
                 self._send_cors_headers()
                 self.send_header("Content-Type", mime)
+                self.send_header("X-Webx-TTS-Provider", provider_used)
+                self.send_header("X-Webx-TTS-Model", model_used)
+                self.send_header("X-Webx-TTS-Fallback", "true" if fallback_used else "false")
                 self.send_header("X-Accel-Buffering", "no")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
@@ -340,9 +373,9 @@ def create_bridge_server(
                 text = str((qs.get("text") or [""])[0]).strip()
                 voice = str((qs.get("voice") or ["Juno"])[0]).strip()
                 try:
-                    speed = float((qs.get("speed") or ["1.14"])[0])
+                    speed = float((qs.get("speed") or ["1.15"])[0])
                 except Exception:
-                    speed = 1.14
+                    speed = 1.15
                 tts_mode = str((qs.get("tts_mode") or [""])[0]).strip() or None
                 if not text:
                     self._send_json(400, {"ok": False, "error": "Missing text parameter"})

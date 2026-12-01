@@ -2852,7 +2852,7 @@
                   if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                     try {
                       const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
-                      audio.playbackRate = 1.12;
+                      audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? 1.0 : 1.14;
                       ambientState.currentAudio = audio;
                       audio.play().catch((err) => console.warn("[Webx] Audio playback fallback:", err));
                       return;
@@ -3018,7 +3018,7 @@
                 if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                   try {
                     const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
-                    audio.playbackRate = 1.12;
+                    audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? 1.0 : 1.14;
                     ambientState.currentAudio = audio;
                     audio.addEventListener("ended", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;

@@ -13,6 +13,7 @@
 
   const CSS_TEXT = `
     :host { all: initial; }
+    [hidden] { display: none !important; }
     .wx-sp-layer {
       position: fixed; inset: 0; pointer-events: none; z-index: 2147483645;
       font-family: "Noto Sans", system-ui, -apple-system, sans-serif; color: #0F172A;
@@ -695,9 +696,26 @@
 
       const actions = document.createElement("div");
       actions.className = "wx-sp-actions";
-      actions.appendChild(makeBtn("🔊 Listen", "", () => {
+      actions.appendChild(makeBtn("🔊 Listen", "", async () => {
         const spoken = `${current.term}. ${detail.explanation || ""} ${detail.analogy || ""}`.trim();
-        sendBgMessage("voice:speak", { text: spoken, voice: "Juno" });
+        const ttsRes = await sendBgMessage("voice:speak", { text: spoken, voice: "Juno" });
+        if (ttsRes && ttsRes.playedOffscreen) return;
+        if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
+          try {
+            const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
+            audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? 1.0 : 1.14;
+            audio.play().catch(() => { });
+            return;
+          } catch (_e) { }
+        }
+        if (typeof speechSynthesis !== "undefined") {
+          try {
+            speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(spoken);
+            u.rate = 1.18;
+            speechSynthesis.speak(u);
+          } catch (_e) { }
+        }
       }));
       actions.appendChild(makeBtn("Got it ✓", "wx-sp-btn-primary", () => {
         learnedTerms.add(current.term.toLowerCase());
@@ -769,7 +787,22 @@
           text: articleFullText.slice(0, 4500),
         });
         if (!learnFirstOn) return;
-        prereqConcepts = (res && res.ok && Array.isArray(res.concepts)) ? res.concepts : [];
+        if (res && res.ok && Array.isArray(res.concepts) && res.concepts.length) {
+          prereqConcepts = res.concepts;
+        } else {
+          // Deterministic client-side fallback if bridge is offline
+          const matches = articleFullText.match(/\b[A-Z][a-zA-Z0-9-]{3,}(?:\s+[A-Z][a-zA-Z0-9-]{2,})?\b/g) || [];
+          const seen = new Set();
+          prereqConcepts = [];
+          for (const m of matches) {
+            const lm = m.toLowerCase();
+            if (!seen.has(lm) && !articleTitle.toLowerCase().includes(lm)) {
+              seen.add(lm);
+              prereqConcepts.push({ term: m, level: 1, one_liner: `Key term: ${m}` });
+              if (prereqConcepts.length >= 6) break;
+            }
+          }
+        }
       }
       renderChipBar();
       highlightFirstTerms(prereqConcepts);

@@ -42,6 +42,9 @@
         window.matchMedia("(prefers-reduced-motion: reduce)").matches
       );
       this._resize();
+      if (this.mode === "idle" && this.ctx) {
+        this._drawFrame(this.startTime);
+      }
     }
 
     _resize() {
@@ -103,6 +106,9 @@
       this.targetLevel = 0;
       if (this.ctx) {
         this.ctx.clearRect(0, 0, this.size, this.size);
+        if (this.mode === "idle") {
+          this._drawFrame(this.startTime);
+        }
       }
     }
 

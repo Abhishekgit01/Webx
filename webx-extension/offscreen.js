@@ -19,7 +19,7 @@
 
   function startAudioItem(src, playbackRate, epoch) {
     const audio = new Audio(src);
-    audio.playbackRate = Number(playbackRate || 1.12);
+    audio.playbackRate = Number(playbackRate || 1.14);
     currentAudio = audio;
     audio.addEventListener("ended", () => {
       if (currentAudio === audio) currentAudio = null;
