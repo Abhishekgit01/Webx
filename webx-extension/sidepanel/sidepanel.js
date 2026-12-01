@@ -4225,7 +4225,8 @@ function bindEvents() {
       if (res.chapters && res.chapters.length > 0) {
         send("tab:sendToActive", { type: "context:showChapters", payload: { chapters: res.chapters } }).catch(() => { });
       }
-      showToast(`Loaded ${(res.chapters || []).length} clickable chapters`);
+      const chCount = (res.chapters || []).length;
+      showToast(chCount > 0 ? `Loaded ${chCount} clickable chapters` : "No chapter markers found on this video");
       return res;
     } finally {
       setStatusPill("ready", "Ready", "●");

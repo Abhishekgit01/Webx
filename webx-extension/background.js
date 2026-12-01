@@ -6883,7 +6883,8 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
       spokenReply = (voiceRes && voiceRes.spoken_reply) || "";
     } else if (intent === "video_chapters") {
       const ch = await runVideoChapters({ tabId: tId });
-      summary = `✓ Loaded ${(ch && ch.chapters ? ch.chapters.length : 0)} chapters`;
+      const chCount = (ch && ch.chapters ? ch.chapters.length : 0);
+      summary = chCount > 0 ? `✓ Loaded ${chCount} chapters` : "No chapter markers found on this video";
     } else if (intent === "unit_price") {
       await sendToActiveTabSafe(tId, { type: "sp:unitPriceScan", payload: {} });
       summary = "✓ True-Cost X-Ray active";

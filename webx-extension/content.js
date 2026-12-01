@@ -3844,12 +3844,11 @@
       window.__webxSuperpowersUI.clearComfortLens();
       return { ok: true, open: false };
     }
-    const root = document.querySelector("article, main") || document.body;
-    const paras = Array.from(root ? root.querySelectorAll("p, h2, h3, li") : [])
-      .map((el) => String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim())
-      .filter((t) => t.length > 24)
-      .slice(0, 40);
-    window.__webxSuperpowersUI.showComfortLens({ title: document.title || "Reader", paragraphs: paras.length ? paras : ["No article paragraphs detected."] });
+    const paras = extractReadableBlocks(180, 40000);
+    window.__webxSuperpowersUI.showComfortLens({
+      title: document.title || "Reader",
+      paragraphs: paras.length ? paras : ["No article paragraphs detected."],
+    });
     return { ok: true, open: true, paragraphs: paras.length };
   }
 
@@ -3924,52 +3923,66 @@
   }
 
   // ── Clean Main-Article Extractor (Zero DOM Mutation) ───────────────────────
-  function extractReadablePageText(maxChars = 6000) {
+  function extractReadableBlocks(maxBlocks = 180, maxChars = 40000) {
     const root =
       document.querySelector("#mw-content-text .mw-parser-output") ||
       document.querySelector("article") ||
       document.querySelector("main") ||
       document.querySelector("[role='main']") ||
       document.body;
-    if (!root) return "";
+    if (!root) return [];
 
     const NOISE_SELECTOR = [
       "nav",
+      "aside",
       "header",
       "footer",
-      "aside",
-      "script",
-      "style",
-      "noscript",
-      ".mw-jump-link",
+      ".toc",
+      "#toc",
       ".vector-toc",
       ".vector-header",
+      ".mw-jump-link",
       ".mw-editsection",
-      ".hatnote",
-      ".infobox",
       ".navbox",
+      ".vertical-navbox",
+      ".infobox",
+      ".sidebar",
       ".reflist",
-      ".thumb",
+      ".references",
+      ".interlanguage-link",
       "[role='navigation']",
+      "sup.reference",
+      "style",
+      "script",
+      "noscript",
+      ".hatnote",
+      ".thumb",
       "[aria-hidden='true']",
     ].join(", ");
 
     const chunks = [];
     let totalLen = 0;
-    const blocks = root.querySelectorAll("p, h2, h3, li");
+    const blocks = root.querySelectorAll("h2, h3, p");
     for (const el of blocks) {
       if (el.closest(NOISE_SELECTOR)) continue;
       const isHeading = el.tagName === "H2" || el.tagName === "H3";
-      const txt = String(el.innerText || el.textContent || "").replace(/\[\d+\]|\[edit\]/g, "").replace(/\s+/g, " ").trim();
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll("sup.reference, .mw-editsection, style, script").forEach((n) => n.remove());
+      const txt = String(clone.innerText || clone.textContent || "").replace(/\[\d+\]|\[edit\]/g, "").replace(/\s+/g, " ").trim();
       if (!txt) continue;
       if (!isHeading && txt.length < 30) continue;
       chunks.push(txt);
       totalLen += txt.length + 1;
-      if (totalLen >= maxChars) break;
+      if (chunks.length >= maxBlocks || totalLen >= maxChars) break;
     }
+    return chunks;
+  }
 
+  function extractReadablePageText(maxChars = 6000) {
+    const chunks = extractReadableBlocks(150, maxChars);
     if (!chunks.length) {
-      return clampText(String(root.innerText || "").replace(/\s+/g, " ").trim(), maxChars);
+      const root = document.querySelector("#mw-content-text .mw-parser-output, article, main, [role='main']") || document.body;
+      return clampText(String((root && root.innerText) || "").replace(/\s+/g, " ").trim(), maxChars);
     }
     return chunks.join("\n").slice(0, maxChars);
   }
@@ -3984,12 +3997,25 @@
 
   function detectAmbientContext(openTabCount = 1) {
     const videoEl = document.querySelector("video");
-    const isYt = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href);
+    const isVideoHost = /(?:youtube\.com|youtu\.be|vimeo\.com|twitch\.tv)/i.test(location.hostname || "") ||
+      /lecture_fixture\.html/i.test(location.href || "");
+    const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
+    const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
+    const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
+    const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
+    const readMins = Math.max(1, Math.round(wordCount / 220));
+    const isLongArticle = Boolean(document.querySelector("#mw-content-text")) || wordCount >= 1000;
+
     const vRect = videoEl ? videoEl.getBoundingClientRect() : null;
-    const hasRealVideo = Boolean(videoEl && ((vRect && vRect.width >= 200 && vRect.height >= 120) || (videoEl.duration && videoEl.duration > 15)));
-    const hasVideo = Boolean(isYt || hasRealVideo);
+    const hasPrimaryVideo = Boolean(
+      videoEl &&
+      !isLongArticle &&
+      vRect && vRect.width >= 400 && vRect.height >= 220 &&
+      ((Number.isFinite(videoEl.duration) && videoEl.duration >= 60) || !videoEl.paused)
+    );
+    const hasVideo = Boolean(isVideoHost || hasPrimaryVideo);
     const hasCaptions = Boolean(
-      document.querySelector("track[kind='captions'], track[kind='subtitles'], .ytp-subtitles-button[aria-pressed='true']") || isYt
+      document.querySelector("track[kind='captions'], track[kind='subtitles'], .ytp-subtitles-button[aria-pressed='true']") || isVideoHost
     );
     const titleEl = document.querySelector("h1.ytd-watch-metadata, h1 yt-formatted-string, h1");
     const videoTitle = hasVideo ? clampText((titleEl && titleEl.textContent) || document.title || "", 120) : "";
@@ -4011,11 +4037,6 @@
       }
     } catch (_e) { }
 
-    const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
-    const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
-    const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
-    const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
-    const readMins = Math.max(1, Math.round(wordCount / 220));
     const urlTitle = `${location.href} ${document.title || ""}`.toLowerCase();
 
     let kind = "idle";

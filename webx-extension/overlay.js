@@ -2820,6 +2820,12 @@
       };
 
       const runIntent = async (intent, label) => {
+        // Unlock audio immediately inside user click gesture so Brave autoplay never blocks playback
+        try {
+          const u = new Audio();
+          u.muted = true;
+          u.play().catch(() => { });
+        } catch (_e) { }
         setProgress(25, `25% · ${label}…`);
         try {
           const res = await new Promise((resolve) => {
@@ -2836,7 +2842,35 @@
             setProgress(100, res.error || "Action blocked", "");
           } else {
             const doneText = (res && (res.summary || res.action_pill)) || `✓ ${label} done`;
-            setProgress(100, `100% · ${doneText}`, (res && res.spoken_reply) || "");
+            const spoken = (res && res.spoken_reply) || "";
+            setProgress(100, `100% · ${doneText}`, spoken);
+            if (spoken) {
+              chrome.runtime.sendMessage(
+                { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } },
+                (ttsRes) => {
+                  if (ttsRes && ttsRes.playedOffscreen) return;
+                  if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
+                    try {
+                      const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
+                      audio.playbackRate = 1.05;
+                      ambientState.currentAudio = audio;
+                      audio.play().catch((err) => console.warn("[Webx] Audio playback fallback:", err));
+                      return;
+                    } catch (err) {
+                      console.warn("[Webx] Base64 audio error:", err);
+                    }
+                  }
+                  if ("speechSynthesis" in window) {
+                    try {
+                      window.speechSynthesis.cancel();
+                      window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
+                    } catch (err) {
+                      console.warn("[Webx] speechSynthesis fallback error:", err);
+                    }
+                  }
+                }
+              );
+            }
           }
         } catch (_e) {
           setProgress(100, "100% · Done ✓", "");
