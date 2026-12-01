@@ -4410,30 +4410,54 @@ async function getSmartPageBrief(payload = {}) {
   let finalTldr = tldr.slice(0, 3);
   const activeLang = await getActiveLang().catch(() => "en");
   if (activeLang && activeLang !== "en" && finalTldr.length) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 14000);
-      const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          page_text: finalTldr.join(" "),
-          title: info.title || "",
-          url: info.url || "",
-          lang: activeLang,
-        }),
-        signal: ctrl.signal,
-      }).finally(() => clearTimeout(timer));
-      if (resp && resp.ok) {
-        const lData = await resp.json().catch(() => null);
-        if (lData && Array.isArray(lData.beats) && lData.beats.length) {
-          const localized = lData.beats.map((b) => String((b && b.spoken) || "").trim()).filter(Boolean);
-          if (localized.length) finalTldr = localized.slice(0, 3);
-        } else if (lData && lData.spoken_text) {
-          finalTldr = [String(lData.spoken_text).trim()];
-        }
+    globalThis.__webxBriefLangCache = globalThis.__webxBriefLangCache || new Map();
+    globalThis.__webxBriefInflight = globalThis.__webxBriefInflight || new Map();
+    const cacheKey = `${info.url || tab.url}::${activeLang}`;
+    const cachedLines = globalThis.__webxBriefLangCache.get(cacheKey);
+    if (Array.isArray(cachedLines) && cachedLines.length) {
+      finalTldr = cachedLines;
+    } else {
+      let reqPromise = globalThis.__webxBriefInflight.get(cacheKey);
+      if (!reqPromise) {
+        reqPromise = withKeepAlive(async () => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 20000);
+          try {
+            const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                page_text: finalTldr.join(" "),
+                title: info.title || "",
+                url: info.url || "",
+                lang: activeLang,
+                skip_beats: true,
+              }),
+              signal: ctrl.signal,
+            });
+            if (!resp.ok) return null;
+            const lData = await resp.json().catch(() => null);
+            if (lData && lData.spoken_text) {
+              const sents = String(lData.spoken_text).trim().split(/(?<=[.!?।])\s+/).map((s) => s.trim()).filter(Boolean);
+              return (sents.length ? sents : [String(lData.spoken_text).trim()]).slice(0, 3);
+            }
+            return null;
+          } catch (_e) {
+            return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        }).finally(() => {
+          globalThis.__webxBriefInflight.delete(cacheKey);
+        });
+        globalThis.__webxBriefInflight.set(cacheKey, reqPromise);
       }
-    } catch (_e) { }
+      const translated = await reqPromise;
+      if (Array.isArray(translated) && translated.length) {
+        globalThis.__webxBriefLangCache.set(cacheKey, translated);
+        finalTldr = translated;
+      }
+    }
   }
 
   return {

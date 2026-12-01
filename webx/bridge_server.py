@@ -991,14 +991,15 @@ def create_bridge_server(
                     duration_mins=data.get("duration_mins"),
                     lang=lang,
                 )
-                beats_res = generate_explain_beats(
-                    text=str(data.get("page_text") or res.get("spoken_text") or ""),
-                    title=str(data.get("title") or ""),
-                    url=str(data.get("url") or ""),
-                    lang=lang,
-                )
-                res["beats"] = beats_res["beats"]
-                res["lang"] = beats_res["lang"]
+                if not data.get("skip_beats"):
+                    beats_res = generate_explain_beats(
+                        text=str(data.get("page_text") or res.get("spoken_text") or ""),
+                        title=str(data.get("title") or ""),
+                        url=str(data.get("url") or ""),
+                        lang=lang,
+                    )
+                    res["beats"] = beats_res["beats"]
+                    res["lang"] = beats_res["lang"]
                 self._send_json(200, res)
                 return
 
