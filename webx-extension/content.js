@@ -4067,14 +4067,16 @@
           window.__webxOverlay.renderAmbientHud(ctx);
         }
       };
-      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get("webx_ambient_hud", (res) => {
-          const enabled = res && res.webx_ambient_hud !== undefined ? Boolean(res.webx_ambient_hud) : true;
-          runWithSetting(enabled);
-        });
-      } else {
-        runWithSetting(true);
-      }
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.get("webx_ambient_hud", (res) => {
+            const enabled = res && res.webx_ambient_hud !== undefined ? Boolean(res.webx_ambient_hud) : true;
+            runWithSetting(enabled);
+          });
+        } else {
+          runWithSetting(true);
+        }
+      } catch (_e) { }
     }, delayMs);
   }
 
