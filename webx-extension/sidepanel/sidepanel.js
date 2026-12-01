@@ -6706,89 +6706,16 @@ async function init() {
   function startJarvisListening() {
     if (!jarvis.active) return;
     stopJarvisListening();
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
-      startOfflineVadRecording();
-      return;
-    }
-    try {
-      const rec = new Recognition();
-      jarvis.recognition = rec;
-      rec.lang = "en-US";
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      let finalText = "";
-      let interimText = "";
-      let fellBack = false;
-      let committed = false;
-      let endpointTimer = null;
-      const startedAt = Date.now();
+    // Use MediaRecorder + Local Whisper / Scribe v3 directly (works reliably in Brave without Google STT)
+    startOfflineVadRecording();
+  }
 
-      const commitTranscript = (txt) => {
-        if (committed) return;
-        const clean = String(txt || "").trim();
-        if (!clean) return;
-        committed = true;
-        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
-        try { rec.stop(); } catch (_e) { }
-        jarvis.recognition = null;
-        handleJarvisUtterance(clean);
-      };
-
-      rec.onresult = (event) => {
-        let interim = "";
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const r = event.results[i];
-          if (r.isFinal) finalText += `${r[0].transcript} `;
-          else interim += r[0].transcript;
-        }
-        interimText = interim;
-        const preview = `${finalText}${interim}`.trim();
-        if (preview) {
-          setJarvisState("listening", `“${preview}”`);
-          if (endpointTimer) clearTimeout(endpointTimer);
-          if (finalText.trim()) {
-            commitTranscript(finalText);
-          } else {
-            endpointTimer = setTimeout(() => commitTranscript(preview), 600);
-          }
-        }
-      };
-
-      rec.onerror = (ev) => {
-        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
-        const reason = (ev && ev.error) || "";
-        if (reason === "network" || reason === "service-not-allowed" || reason === "not-allowed" || reason === "audio-capture") {
-          fellBack = true;
-          stopJarvisListening();
-          startOfflineVadRecording();
-        }
-      };
-
-      rec.onend = () => {
-        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
-        jarvis.recognition = null;
-        if (fellBack || committed || !jarvis.active) return;
-        const text = `${finalText}${interimText}`.trim();
-        if (text) {
-          commitTranscript(text);
-        } else if (Date.now() - startedAt < 1500) {
-          // Brave blocks Google Speech API and ends immediately -> use local Whisper
-          fellBack = true;
-          startOfflineVadRecording();
-        } else {
-          setTimeout(() => {
-            if (jarvis.active && jarvis.state === "listening") startJarvisListening();
-          }, 200);
-        }
-      };
-
-      setJarvisState("listening", "Listening… speak naturally");
-      rec.start();
-    } catch (_e) {
-      startOfflineVadRecording();
-    }
+  if (chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.__webx && msg.type === "sidepanel:startVoice" && $("jarvis-orb-btn")) {
+        if (!jarvis.active) $("jarvis-orb-btn").click();
+      }
+    });
   }
 
   if ($("jarvis-autolisten-toggle")) {

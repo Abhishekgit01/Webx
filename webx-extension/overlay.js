@@ -3459,8 +3459,9 @@
                 executeSpoken("");
                 return;
               }
+              const effLang = (window.__webxI18n && typeof window.__webxI18n.getLang === "function") ? window.__webxI18n.getLang() : (ambientState.lang || "en");
               chrome.runtime.sendMessage(
-                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm" } },
+                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm", lang: effLang } },
                 (tr) => {
                   if (tr && tr.ok && tr.text) {
                     executeSpoken(tr.text);
@@ -3525,9 +3526,10 @@
         } catch (_err) {
           ambientState.listening = false;
           if (activeMic) activeMic.setAttribute("data-listening", "false");
-          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Allow mic for this site" });
-          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2500);
-          setProg(100, "Mic permission denied — allow mic for this site");
+          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Using Sidepanel mic…" });
+          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2000);
+          setProg(100, "Site blocked mic — opening Sidepanel mic");
+          chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:startVoice" }).catch(() => { });
         }
       };
 
@@ -4163,6 +4165,16 @@
 
   if (!window.__webxOverlayBound && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     window.__webxOverlayBound = true;
+    window.addEventListener("keydown", (e) => {
+      const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
+      if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
+          window.__webxOverlay.toggleAmbientVoice();
+        }
+      }
+    }, true);
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.__webx && msg.type === "webx:tts_stop_all") {
         if (typeof window.__webxStopOverlayAudio === "function") window.__webxStopOverlayAudio();

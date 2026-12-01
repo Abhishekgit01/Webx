@@ -2041,6 +2041,14 @@ async function handleMessage(message, sender) {
       const gen = await broadcastTtsStopAll();
       return { ok: true, speechGenerationId: gen };
     }
+    case "sidepanel:startVoice": {
+      const tab = (sender && sender.tab) || (await resolveActiveHttpTab().catch(() => null));
+      if (tab && tab.windowId && chrome.sidePanel && typeof chrome.sidePanel.open === "function") {
+        await chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => { });
+      }
+      chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:startVoice" }).catch(() => { });
+      return { ok: true };
+    }
     case "offscreen:ended": {
       const tab = await resolveActiveHttpTab().catch(() => null);
       if (tab && tab.id) {
