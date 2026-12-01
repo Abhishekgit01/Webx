@@ -53,6 +53,13 @@
       font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 10px;
       box-shadow: 0 10px 26px rgba(15, 23, 42, 0.35);
     }
+    .wx-sp-notice {
+      pointer-events: none; position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+      max-width: min(420px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 12px;
+      background: #0F172A; color: #FFFFFF; border: 1px solid #334155;
+      font-size: 12px; font-weight: 600; line-height: 1.4; text-align: center;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.38);
+    }
     .wx-sp-unit-pill {
       pointer-events: none; position: fixed; z-index: 2147483644;
       padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
@@ -176,6 +183,27 @@
 
     layer.appendChild(card);
     peekBox = card;
+  }
+
+  let noticeEl = null;
+  let noticeTimer = 0;
+  function showNotice(text, ms = 3200) {
+    const msg = String(text || "").trim();
+    if (!msg) return false;
+    ensureLayer();
+    if (noticeEl) noticeEl.remove();
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeEl = document.createElement("div");
+    noticeEl.className = "wx-sp-notice";
+    noticeEl.setAttribute("role", "status");
+    noticeEl.textContent = msg;
+    layerEl.appendChild(noticeEl);
+    noticeTimer = setTimeout(() => {
+      if (noticeEl) noticeEl.remove();
+      noticeEl = null;
+      noticeTimer = 0;
+    }, Math.max(1200, Number(ms) || 3200));
+    return true;
   }
 
   let numbersContainer = null;
@@ -397,6 +425,7 @@
   }
 
   global.__webxSuperpowersUI = {
+    showNotice,
     showLinkPeek,
     clearLinkPeek,
     showClickNumbers,

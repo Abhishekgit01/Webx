@@ -2990,8 +2990,10 @@
       }
       case "sp:toggleNumbers":
         return toggleNumberedClickMode();
-      case "sp:clickNumber":
-        return triggerNumberedClick(Number(payload && payload.index));
+      case "sp:clickNumber": {
+        const requested = payload && payload.index !== undefined ? payload.index : (payload && payload.number);
+        return triggerNumberedClick(Number(requested));
+      }
       case "sp:toggleHopper":
         return toggleClipHopper();
       case "sp:unitPriceScan":
@@ -3744,6 +3746,27 @@
     return { ok: true, active: true, count: numberedTargets.length };
   }
 
+  function numberedClickPolicyDecision(target, label) {
+    const role = String(target.getAttribute("role") || target.tagName || "").toLowerCase();
+    const type = String(target.getAttribute("type") || "").toLowerCase();
+    if (window.WebxPolicy && typeof window.WebxPolicy.PolicyGate === "function") {
+      const gate = new window.WebxPolicy.PolicyGate();
+      return gate.evaluate({
+        action: "click",
+        targetOrigin: location.origin,
+        targetRole: role,
+        targetName: label,
+        targetType: type,
+        source: "user_plan",
+      });
+    }
+    // Conservative fallback if policy.js failed to load.
+    const irreversible = /\b(pay|purchase|checkout|place\s+order|buy(?:\s+now)?|submit|confirm\s+(?:order|payment)|delete|remove|send|login|log\s+in|sign\s+in)\b/i.test(label);
+    return irreversible
+      ? { decision: "needs_approval", matched_rule: "irreversible_action_fallback", reason: `Needs your approval (!): irreversible action "${label}".` }
+      : { decision: "allow", matched_rule: "fallback_allow", reason: "Allowed." };
+  }
+
   function triggerNumberedClick(num) {
     if (!numberedActive) toggleNumberedClickMode();
     const idx = Number(num) - 1;
@@ -3752,9 +3775,23 @@
     numberedDigits = "";
     if (window.__webxSuperpowersUI) window.__webxSuperpowersUI.clearClickNumbers();
     if (!target) return { ok: false, error: `Target #${num} not found` };
-    const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || "").trim();
-    if (/\b(place\s+order|pay\s+now|checkout|submit\s+order|delete\s+account|confirm\s+payment)\b/i.test(label)) {
-      return { ok: false, blockedByPolicy: true, label, error: `Policy Gate paused irreversible action: "${label}"` };
+    const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || target.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+    const decision = numberedClickPolicyDecision(target, label);
+    if (decision.decision !== "allow") {
+      const error = decision.decision === "block"
+        ? decision.reason
+        : `Policy Gate paused irreversible action: "${label}" — needs your approval.`;
+      if (window.__webxSuperpowersUI && typeof window.__webxSuperpowersUI.showNotice === "function") {
+        window.__webxSuperpowersUI.showNotice(error, 4200);
+      }
+      return {
+        ok: false,
+        blockedByPolicy: true,
+        decision: decision.decision,
+        matchedRule: decision.matched_rule,
+        label,
+        error,
+      };
     }
     target.focus();
     target.click();

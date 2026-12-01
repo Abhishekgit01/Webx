@@ -22,4 +22,8 @@ webx-extension/_metadata/
 # Local recordings / editor debris
 *.webm
 *.mp4
+*.wav
+*.db
+*.sqlite
+*.sqlite3
 .DS_Store

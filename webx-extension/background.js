@@ -685,7 +685,7 @@ async function confirmGoogleSubmission(tabId, timeout = 20000) {
   };
 }
 
-async function deliverToTarget({ capture, sourceUrl }) {
+async function deliverToTarget({ capture, sourceUrl, approved = false, guardianPin = "" }) {
   const settings = await getSettings();
   const target = await ensureTargetTab();
   const targetUrl = target.url || settings.targetFormUrl;
@@ -721,6 +721,40 @@ async function deliverToTarget({ capture, sourceUrl }) {
     phaseStatus: "done",
     data: { fields: Object.keys(fill.filled || {}), method: fill.field || null },
   });
+
+  const targetOrigin = WebxPolicy.originOf(target.url || settings.targetFormUrl || "");
+  const gate = new WebxPolicy.PolicyGate();
+  const submitDecision = gate.evaluate({
+    action: "click",
+    targetOrigin,
+    initialGoalOrigins: [targetOrigin],
+    targetRole: "button",
+    targetName: "Submit",
+    fields: Object.keys(fill.filled || {}),
+  });
+  if (submitDecision.decision === "block") {
+    const err = new Error(submitDecision.reason || "Form submission blocked by PolicyGate.");
+    err.phase = "verify";
+    throw err;
+  }
+  const guardianCheck = await verifyGuardianBeforeResume({ guardianPin });
+  if (!guardianCheck.ok) {
+    const err = new Error(guardianCheck.error || "Guardian PIN required before form submission.");
+    err.phase = "verify";
+    throw err;
+  }
+  if (submitDecision.decision === "needs_approval" && !approved) {
+    loopState.pendingApproval = {
+      action: "form_submit",
+      target_origin: targetOrigin,
+      fields: Object.keys(fill.filled || {}),
+      reason: submitDecision.reason || "Explicit approval required before submitting form.",
+    };
+    const err = new Error("Form submission paused: explicit user approval required.");
+    err.phase = "verify";
+    err.needsApproval = true;
+    throw err;
+  }
 
   await emit("Verify", "Submitting the form and waiting for the receipt", {
     phase: "verify",
@@ -1714,13 +1748,19 @@ async function runCommand(text) {
       case "mission":
         result = await runMission();
         break;
-      default:
+      default: {
+        const voiceRes = await executeVoiceCommand({ utterance: raw });
+        if (voiceRes && voiceRes.ok) {
+          return { ...voiceRes, intent: voiceRes.action || "voice" };
+        }
         result = {
           ok: false,
           error:
+            (voiceRes && voiceRes.error) ||
             "I did not catch a known intent. Try “get price and apply to target form”, “reject cookies”, “capture price”, or “fill form”.",
         };
         await emit("Command", "No actionable intent found", { level: "warn" });
+      }
     }
   } catch (error) {
     result = { ok: false, error: messageOf(error) };

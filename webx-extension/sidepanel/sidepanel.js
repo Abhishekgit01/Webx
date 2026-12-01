@@ -1892,6 +1892,7 @@ async function submitCommand(text, options = {}) {
   if (
     (/\?$/.test(command) || /^(?:what|when|how|where|can\s+i|is\s+there)\b/i.test(command)) &&
     !/\b(compare|price|reset|search\s+tabs)\b/i.test(command) &&
+    !/^what\s+did\s+i\s+miss\b/i.test(command) &&
     typeof window.__webxAskTaskQuestion === "function"
   ) {
     return window.__webxAskTaskQuestion(command);
@@ -1925,6 +1926,14 @@ async function submitCommand(text, options = {}) {
       showToast("Opened the local storefront.");
     } else if (intent === "sync") {
       showToast("Run memory synced.");
+    } else if (response && response.spoken_reply) {
+      const turnsText = (Array.isArray(response.turns) && response.turns.length)
+        ? response.turns.map((t) => `${t.speaker || "Juno"}: ${t.line || ""}`).join(" ")
+        : "";
+      const reply = turnsText || response.spoken_reply;
+      if (transcript) transcript.textContent = reply;
+      showToast(reply.slice(0, 140));
+      speak(reply, `voice-cmd-${Date.now()}`);
     }
     const input = $("command-input");
     if (input) input.value = "";
@@ -2342,6 +2351,8 @@ function bindEvents() {
     if (!card || !list) return;
     card.hidden = !plan;
     if (!plan) return;
+    const drawer = card.closest("details");
+    if (drawer) drawer.open = true;
     if (src) src.textContent = plan.planner_source || "template";
     if (exportBtn) exportBtn.hidden = !receipt;
     list.innerHTML = "";
@@ -4073,7 +4084,7 @@ function bindEvents() {
   }
   window.__webxOpenVisualExplainer = runVisualExplainerUi;
 
-  async function runToolWithProgress(labelText, taskFn) {
+  async function runVideoToolWithProgress(labelText, taskFn) {
     const row = $("video-progress-row");
     const label = $("video-progress-label");
     const fill = $("video-progress-fill");
@@ -4103,7 +4114,7 @@ function bindEvents() {
   async function runVideoJumpUi(query) {
     setStatusPill("working", "Jumping in video…", "●");
     try {
-      const res = await runToolWithProgress("Seeking & analyzing paused video frame…", () =>
+      const res = await runVideoToolWithProgress("Seeking & analyzing paused video frame…", () =>
         send("video:jump", { query })
       );
       if (!res || !res.ok) {
@@ -4172,7 +4183,7 @@ function bindEvents() {
   async function runVideoChaptersUi() {
     setStatusPill("working", "Extracting chapters…", "●");
     try {
-      const res = await runToolWithProgress("Extracting clickable video chapters…", () =>
+      const res = await runVideoToolWithProgress("Extracting clickable video chapters…", () =>
         send("video:chapters", {})
       );
       if (!res || !res.ok) {
@@ -4195,7 +4206,7 @@ function bindEvents() {
   async function runVideoMindmapUi() {
     setStatusPill("working", "Building video mindmap…", "●");
     try {
-      const res = await runToolWithProgress("Generating interactive video mindmap…", () =>
+      const res = await runVideoToolWithProgress("Generating interactive video mindmap…", () =>
         send("video:mindmap", {})
       );
       if (!res || !res.ok || !res.tree) {
@@ -4224,7 +4235,7 @@ function bindEvents() {
   async function runVideoVoiceSummaryUi() {
     setStatusPill("working", "Summarizing video…", "●");
     try {
-      const res = await runToolWithProgress("Building Juno & Mira voice summary…", () =>
+      const res = await runVideoToolWithProgress("Building Juno & Mira voice summary…", () =>
         send("video:chapters", {})
       );
       if (!res || !res.ok) {
@@ -5080,18 +5091,20 @@ async function init() {
     });
   }
 
-  window.addEventListener("keydown", (e) => {
+  document.addEventListener("keydown", (e) => {
     const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
     if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
+      e.stopPropagation();
       if ($("jarvis-orb-btn")) $("jarvis-orb-btn").click();
+      else if ($("mic-button")) $("mic-button").click();
       return;
     }
     if (e.key === "Escape" && $("approval-sheet") && !$("approval-sheet").hidden) {
       e.preventDefault();
       if ($("approval-cancel")) $("approval-cancel").click();
     }
-  });
+  }, true);
 
   if ($("theme-toggle-btn")) {
     $("theme-toggle-btn").addEventListener("click", () => {
@@ -5553,10 +5566,17 @@ async function init() {
         jarvis.vadRaf = requestAnimationFrame(tick);
       };
       jarvis.vadRaf = requestAnimationFrame(tick);
-    } catch (_err) {
+    } catch (err) {
       jarvis.active = false;
-      setJarvisState("idle", "Microphone unavailable — tap a hint or type below.");
-      showToast("Microphone access denied or unavailable.", true);
+      const errName = String((err && err.name) || "");
+      if (/NotAllowedError|PermissionDeniedError/i.test(errName) && chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html"), active: true }).catch(() => { });
+        setJarvisState("idle", "Approve mic access in the opened tab, then tap Speak.");
+        showToast("Approve microphone access in the opened tab, then press Shift+PgUp or tap Mic.", true);
+      } else {
+        setJarvisState("idle", "Microphone unavailable — tap a hint or type below.");
+        showToast("Microphone access denied or unavailable.", true);
+      }
     }
   }
 

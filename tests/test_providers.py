@@ -141,6 +141,16 @@ def test_stt_adapter_contract(adapter: STTProvider) -> None:
     assert isinstance(h, dict) and isinstance(h.get("ok"), bool)
 
 
+def test_elevenlabs_adapter_refuses_pii(monkeypatch) -> None:
+    def _should_not_run(*_args, **_kwargs):
+        raise AssertionError("cloud call must not happen for PII")
+
+    monkeypatch.setattr("webx.providers.tts_adapters.httpx.post", _should_not_run)
+    adapter = ElevenLabsTTSProvider(api_key="xi-test-key")
+    with pytest.raises(ProviderError):
+        adapter.synthesize("Email aarav@example.com to confirm.")
+
+
 def test_local_store_roundtrip(tmp_path: Path) -> None:
     store = LocalFileStoreProvider(base_dir=tmp_path)
     assert store.health()["ok"] is True

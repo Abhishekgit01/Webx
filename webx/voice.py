@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
+from .pii import contains_sensitive_pii
 
 
 def build_spoken_receipt(result: dict[str, Any]) -> str:
@@ -96,6 +97,8 @@ class VoiceEngine:
         return None
 
     def _synthesize(self, key: str, text: str) -> Path | None:
+        if not text or contains_sensitive_pii(text):
+            return None
         try:
             import httpx
         except Exception:

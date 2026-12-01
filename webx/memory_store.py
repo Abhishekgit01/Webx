@@ -9,6 +9,8 @@ import sqlite3
 import time
 from typing import Any
 
+from .pii import redact_pii
+
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / ".webx_cache" / "webx_memory.db"
 _SECRET_KEY_RE = re.compile(r"(password|passwd|cvv|csc|pin|secret|token|ssn|card_?number)", re.I)
 
@@ -20,14 +22,13 @@ def _sanitize_fields(fields: Any) -> list[str]:
     for item in fields:
         s = str(item or "").strip()
         if s and not _SECRET_KEY_RE.search(s):
-            out.append(s[:60])
+            out.append(redact_pii(s)[:60])
     return out[:20]
 
 
 def _sanitize_summary(text: str) -> str:
     s = re.sub(r"\s+", " ", str(text or "")).strip()
-    s = re.sub(r"(?:password|passwd|cvv|pin|secret)\s*[:=]\s*\S+", "[REDACTED]", s, flags=re.I)
-    return s[:800]
+    return redact_pii(s)[:800]
 
 
 class LocalMemoryStore:
@@ -79,8 +80,8 @@ class LocalMemoryStore:
         prices: list[Any] | None = None,
         shared_fields: list[Any] | None = None,
     ) -> dict[str, Any]:
-        safe_title = str(title or url or "Page").strip()[:140]
-        safe_url = str(url or "").strip()[:400]
+        safe_title = redact_pii(str(title or url or "Page").strip())[:140]
+        safe_url = redact_pii(str(url or "").strip())[:400]
         safe_domain = str(domain or "").strip()[:120]
         safe_kind = str(kind or "page_brief").strip()[:40]
         safe_summary = _sanitize_summary(summary)
