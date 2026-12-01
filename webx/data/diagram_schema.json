@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WebxNarratedDiagram",
+  "type": "object",
+  "required": ["type", "title", "lang", "nodes", "edges", "narration"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": ["workflow", "sequence", "lifecycle", "dataflow"]
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "lang": { "type": "string", "enum": ["en", "kn", "hi", "ta", "te", "ml", "mr", "bn"] },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 9,
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "kind"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 28 },
+          "kind": {
+            "type": "string",
+            "enum": ["start", "step", "decision", "gate", "danger", "end", "actor", "store"]
+          },
+          "lane": { "type": "string", "maxLength": 28 },
+          "quote": { "type": "string", "maxLength": 220 }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "maxItems": 14,
+      "items": {
+        "type": "object",
+        "required": ["from", "to"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "label": { "type": "string", "maxLength": 20 },
+          "style": { "type": "string", "enum": ["normal", "async", "blocked"] }
+        }
+      }
+    },
+    "narration": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["voice", "text", "focus_nodes"],
+        "properties": {
+          "voice": { "type": "string", "enum": ["juno", "mira"] },
+          "text": { "type": "string", "minLength": 1, "maxLength": 320 },
+          "focus_nodes": { "type": "array", "items": { "type": "string" } },
+          "focus_edges": { "type": "array" }
+        }
+      }
+    }
+  }
+}

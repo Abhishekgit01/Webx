@@ -3965,6 +3965,24 @@
           listEl.appendChild(row);
         }
         detailsEl.appendChild(listEl);
+
+        const hasBillingTrap = unanchoredFindings.some((it) =>
+          /renew|fee|lock|price|billing|trial|commit/i.test(`${it.title} ${it.detail}`)
+        );
+        if (hasBillingTrap && window.__webxNarratedDiagram && typeof window.__webxNarratedDiagram.openFromPage === "function") {
+          const tlBtn = document.createElement("button");
+          tlBtn.type = "button";
+          tlBtn.className = "lens-summary-btn primary";
+          tlBtn.style.marginTop = "8px";
+          tlBtn.textContent = (window.__webxI18n && window.__webxI18n.t("show_as_timeline")) || "Show as Timeline";
+          tlBtn.addEventListener("click", () => {
+            window.__webxNarratedDiagram.openFromPage("terms_timeline", {
+              extracted_facts: unanchoredFindings.map((it) => it.detail),
+            });
+          });
+          detailsEl.appendChild(tlBtn);
+        }
+
         card.appendChild(detailsEl);
         canvas.mountCard("xray-findings", card);
       }

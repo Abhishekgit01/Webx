@@ -107,6 +107,8 @@
       scam_blocked: "Webx blocked this form",
       scam_suspicious: "Caution: suspicious signals detected",
       scam_bytes_sent: "Webx bytes sent off-device: {n}",
+      show_as_timeline: "Show as Timeline",
+      diagram_toggle: "Diagram",
     },
     kn: {
       explain: "ವಿವರಿಸಿ",
@@ -195,6 +197,8 @@
       scam_blocked: "Webx ಈ ಫಾರ್ಮ್ ಅನ್ನು ತಡೆದಿದೆ",
       scam_suspicious: "ಎಚ್ಚರಿಕೆ: ಅನುಮಾನಾಸ್ಪದ ಸಂಕೇತಗಳು ಕಂಡುಬಂದಿವೆ",
       scam_bytes_sent: "ಹೊರಗೆ ಕಳುಹಿಸಿದ Webx ಬೈಟ್‌ಗಳು: {n}",
+      show_as_timeline: "ಟೈಮ್‌ಲೈನ್ ಆಗಿ ತೋರಿಸಿ",
+      diagram_toggle: "ರೇಖಾಚಿತ್ರ",
     },
     hi: {
       explain: "समझाएँ",
@@ -283,6 +287,8 @@
       scam_blocked: "Webx ने इस फ़ॉर्म को रोक दिया है",
       scam_suspicious: "सावधान: संदिग्ध संकेत मिले हैं",
       scam_bytes_sent: "बाहर भेजे गए Webx बाइट्स: {n}",
+      show_as_timeline: "टाइमलाइन के रूप में दिखाएँ",
+      diagram_toggle: "आरेख",
     },
     ta: {
       explain: "விளக்கு",
@@ -371,6 +377,8 @@
       scam_blocked: "Webx இந்த படிவத்தைத் தடுத்துள்ளது",
       scam_suspicious: "எச்சரிக்கை: சந்தேகத்திற்குரிய அறிகுறிகள் உள்ளன",
       scam_bytes_sent: "வெளியே அனுப்பப்பட்ட Webx பைட்டுகள்: {n}",
+      show_as_timeline: "காலவரிசையாகக் காட்டு",
+      diagram_toggle: "வரைபடம்",
     },
     te: {
       explain: "వివరించు",
@@ -459,6 +467,8 @@
       scam_blocked: "Webx ఈ ఫారమ్‌ను బ్లాక్ చేసింది",
       scam_suspicious: "జాగ్రత్త: అనుమానాస్పద సంకేతాలు ఉన్నాయి",
       scam_bytes_sent: "బయటకు పంపిన Webx బైట్లు: {n}",
+      show_as_timeline: "టైమ్‌లైన్‌గా చూపించు",
+      diagram_toggle: "డయాగ్రమ్",
     },
     ml: {
       explain: "വിശദീകരിക്കുക",
@@ -547,6 +557,8 @@
       scam_blocked: "Webx ഈ ഫോം തടഞ്ഞു",
       scam_suspicious: "ശ്രദ്ധിക്കുക: സംശയാസ്പദമായ സൂചനകൾ കണ്ടെത്തി",
       scam_bytes_sent: "പുറത്തേക്ക് അയച്ച Webx ബൈറ്റുകൾ: {n}",
+      show_as_timeline: "ടൈംലൈൻ ആയി കാണിക്കുക",
+      diagram_toggle: "ഡയഗ്രം",
     },
     mr: {
       explain: "स्पष्ट करा",
@@ -635,6 +647,8 @@
       scam_blocked: "Webx ने हा फॉर्म थांबवला आहे",
       scam_suspicious: "सावधान: संशयास्पद संकेत आढळले",
       scam_bytes_sent: "बाहेर पाठवलेले Webx बाईट्स: {n}",
+      show_as_timeline: "टाइमलाइन म्हणून दाखवा",
+      diagram_toggle: "आकृती",
     },
     bn: {
       explain: "ব্যাখ্যা করুন",
@@ -723,6 +737,8 @@
       scam_blocked: "Webx এই ফর্মটি ব্লক করেছে",
       scam_suspicious: "সতর্কতা: সন্দেহজনক লক্ষণ পাওয়া গেছে",
       scam_bytes_sent: "বাইরে পাঠানো Webx বাইট: {n}",
+      show_as_timeline: "টাইমলাইন হিসেবে দেখুন",
+      diagram_toggle: "ডায়াগ্রাম",
     },
   };
 

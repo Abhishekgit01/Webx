@@ -431,6 +431,17 @@
     stopBtn.addEventListener("click", stop);
 
     rightGrp.appendChild(langBtn);
+    if (global.__webxNarratedDiagram && typeof global.__webxNarratedDiagram.hasProcessStructure === "function" && global.__webxNarratedDiagram.hasProcessStructure()) {
+      const diagBtn = document.createElement("button");
+      diagBtn.type = "button";
+      diagBtn.className = "cin-btn";
+      diagBtn.textContent = (global.__webxI18n && global.__webxI18n.t("diagram_toggle")) || "Diagram";
+      diagBtn.addEventListener("click", () => {
+        stop();
+        global.__webxNarratedDiagram.openFromPage("explain", { lang: currentLang });
+      });
+      rightGrp.appendChild(diagBtn);
+    }
     rightGrp.appendChild(stopBtn);
     ctrl.appendChild(rightGrp);
     dock.appendChild(ctrl);

@@ -1199,6 +1199,23 @@ def create_bridge_server(
                 self._send_json(200 if res.get("ok") else 400, res)
                 return
 
+            if path == "/diagram/generate":
+                from webx.narrated_diagram import generate_diagram
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = generate_diagram(
+                    intent=str(data.get("intent") or "explain"),
+                    page_context=data.get("page_context") if isinstance(data.get("page_context"), dict) else {},
+                    lang=str(data.get("lang") or "en"),
+                    cache_dir=resolved_cache_dir,
+                    use_ollama=bool(data.get("use_ollama", True)),
+                )
+                self._send_json(200, res)
+                return
+
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
 
         def log_message(self, format: str, *args: Any) -> None:

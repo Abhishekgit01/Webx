@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "diagram_schema.js", "narrated_diagram.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -2113,6 +2113,8 @@ async function handleMessage(message, sender) {
     }
     case "scamshield:family_alert_test":
       return bridgePostJson("/scamshield/family_alert/test", payload || {}, 5000);
+    case "diagram:generate":
+      return bridgePostJson("/diagram/generate", payload || {}, 12000).catch(() => ({ ok: false, offline: true }));
     case "dryrun:verify_receipt":
       return bridgePostJson("/dryrun/receipt/verify", payload || {}, 4000);
     case "dryrun:trigger": {

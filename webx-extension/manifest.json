@@ -82,6 +82,8 @@
         "xray_scanner.js",
         "scam_rules_data.js",
         "scamshield_scanner.js",
+        "diagram_schema.js",
+        "narrated_diagram.js",
         "overlay.js",
         "content.js"
       ],
