@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["superpowers_ui.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1767,6 +1767,7 @@ async function handleMessage(message, sender) {
     "hopper:push",
     "context:runPrimary",
     "voice:stopAll",
+    "voice:speak",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1867,6 +1868,8 @@ async function handleMessage(message, sender) {
       return runAmbientSuggestion(payload || {}, sender);
     case "voice:transcribe":
       return transcribeAudioBase64(payload || {});
+    case "voice:speak":
+      return synthesizeVoiceBase64(payload || {});
     case "voice:hud_state": {
       const tab = await resolveActiveHttpTab().catch(() => null);
       if (!tab || !tab.id) return { ok: false };
@@ -6336,15 +6339,27 @@ async function inspectWebMcpOnActiveTab(payload = {}) {
   };
 }
 
+function redactMemoryPII(value) {
+  let text = String(value || "");
+  text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]");
+  text = text.replace(/(?<![\w.])(?:\+?\d|\(\d)[\d\s().-]{6,}\d(?!\w)/g, (match) => {
+    const digits = match.replace(/\D/g, "");
+    return digits.length >= 10 && digits.length <= 15 ? "[REDACTED_PHONE]" : match;
+  });
+  text = text.replace(/\b(?:password|passwd|pwd|cvv|csc|pin|secret|token|ssn)\b\s*[:=]\s*\S+/gi, "[REDACTED]");
+  return text;
+}
+
 async function recordWebMemory(payload = {}) {
   const safeFields = (Array.isArray(payload.shared_fields) ? payload.shared_fields : [])
-    .filter((f) => !/(password|passwd|cvv|pin|secret)/i.test(String(f)));
+    .filter((f) => !/(password|passwd|cvv|pin|secret|token)/i.test(String(f)))
+    .map((f) => redactMemoryPII(String(f)).slice(0, 60));
   const entry = {
-    title: String(payload.title || "Page").slice(0, 140),
-    url: String(payload.url || "").slice(0, 400),
+    title: redactMemoryPII(String(payload.title || "Page")).slice(0, 140),
+    url: redactMemoryPII(String(payload.url || "")).slice(0, 400),
     domain: String(payload.domain || "").slice(0, 120),
     kind: String(payload.kind || "page_brief").slice(0, 40),
-    summary: String(payload.summary || "").slice(0, 600),
+    summary: redactMemoryPII(String(payload.summary || "")).slice(0, 600),
     prices: Array.isArray(payload.prices) ? payload.prices.slice(0, 10) : [],
     shared_fields: safeFields,
     ts: Date.now(),
@@ -6687,8 +6702,16 @@ async function executeVoiceCommand(payload = {}) {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleNumbers", payload: {} });
           actionPill = "✓ Click numbers active";
         } else if (cmd === "click_number") {
-          await sendToActiveTabSafe(activeTab.id, { type: "sp:clickNumber", payload: { number: params.number } });
-          actionPill = `✓ Clicked #${params.number}`;
+          const clickRes = await sendToActiveTabSafe(activeTab.id, { type: "sp:clickNumber", payload: { number: params.number } });
+          if (clickRes && clickRes.blockedByPolicy) {
+            actionPill = "! Policy Gate paused";
+            spokenReply = clickRes.error || `Policy Gate paused irreversible action #${params.number}.`;
+          } else if (!clickRes || clickRes.ok === false) {
+            actionPill = "! Click failed";
+            spokenReply = (clickRes && clickRes.error) || `Could not click #${params.number}.`;
+          } else {
+            actionPill = `✓ Clicked #${params.number}`;
+          }
         }
       }
     } else if (action === "jarvis_briefing") {
@@ -6865,6 +6888,33 @@ async function transcribeAudioBase64(payload = {}) {
     return { ok: true, text: String(data.text || "").trim() };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err || "STT bridge unavailable") };
+  }
+}
+
+async function synthesizeVoiceBase64(payload = {}) {
+  const text = String(payload.text || "").trim();
+  if (!text) return { ok: false, error: "Empty text" };
+  try {
+    const resp = await fetch("http://127.0.0.1:8766/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: text.slice(0, 1200), voice: String(payload.voice || "Juno") }),
+    });
+    if (!resp.ok) return { ok: false, error: `TTS HTTP ${resp.status}` };
+    const buf = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return {
+      ok: true,
+      audioBase64: btoa(bin),
+      mimeType: resp.headers.get("content-type") || "audio/wav",
+    };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "TTS bridge unavailable") };
   }
 }
 

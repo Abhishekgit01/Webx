@@ -919,6 +919,8 @@
     listening: false,
     turnSeq: 0,
     history: [],
+    currentAudio: null,
+    liveText: "",
     progressPct: 0,
     progressText: "",
     captionText: "",
@@ -935,6 +937,7 @@
   let mutTimer = null;
   let mutObs = null;
   let resizeObs = null;
+  let observersAttached = false;
   const HOST_ATTR = `data-wxh-${Math.random().toString(36).slice(2, 10)}`;
 
   function isSensitiveField(el) {
@@ -1058,6 +1061,8 @@
   }
 
   function attachObservers() {
+    if (observersAttached) return;
+    observersAttached = true;
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("focusin", onFocusIn, true);
     window.addEventListener("blur", onWindowBlur, true);
@@ -2423,6 +2428,7 @@
   }
 
   function destroy() {
+    observersAttached = false;
     circleState.active = false;
     circleState.phase = "idle";
     circleState.loading = false;
@@ -2901,6 +2907,13 @@
       try {
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       } catch (_e) { }
+      if (ambientState.currentAudio) {
+        try {
+          ambientState.currentAudio.pause();
+          ambientState.currentAudio.currentTime = 0;
+        } catch (_e) { }
+        ambientState.currentAudio = null;
+      }
 
       const activeMic = micBtnRef || (ambientEl && ambientEl.querySelector(".ambient-mic-btn"));
 
@@ -2948,26 +2961,55 @@
               },
             ].slice(-6);
             setProg(100, `100% · ${pill}`, spoken);
-            if (spoken && "speechSynthesis" in window) {
-              try {
-                window.speechSynthesis.cancel();
-                const u = new SpeechSynthesisUtterance(spoken);
-                window.__webxOverlay.renderVoiceHud({ state: "speaking", transcript: pill });
-                u.onend = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
-                u.onerror = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
-                window.speechSynthesis.speak(u);
-              } catch (_e) {
-                window.__webxOverlay.renderVoiceHud({ state: "idle" });
-              }
-            } else {
+            if (!spoken) {
               window.__webxOverlay.renderVoiceHud({ state: "idle" });
+              return;
             }
+            window.__webxOverlay.renderVoiceHud({ state: "speaking", transcript: pill });
+            chrome.runtime.sendMessage(
+              { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } },
+              (ttsRes) => {
+                if (mySeq !== ambientState.turnSeq) return;
+                if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
+                  try {
+                    const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
+                    ambientState.currentAudio = audio;
+                    audio.addEventListener("ended", () => {
+                      if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
+                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    }, { once: true });
+                    audio.addEventListener("error", () => {
+                      if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
+                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    }, { once: true });
+                    audio.play().catch(() => {
+                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    });
+                    return;
+                  } catch (_e) { }
+                }
+                if ("speechSynthesis" in window) {
+                  try {
+                    window.speechSynthesis.cancel();
+                    const u = new SpeechSynthesisUtterance(spoken);
+                    u.onend = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    u.onerror = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    window.speechSynthesis.speak(u);
+                  } catch (_e) {
+                    window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                  }
+                } else {
+                  window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                }
+              }
+            );
           }
         );
       };
 
       const startLocalWhisperVoice = async () => {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          window.__webxOverlay.renderVoiceHud({ state: "idle" });
           setProg(100, "Mic unavailable on this page");
           return;
         }
@@ -2981,15 +3023,44 @@
           setProg(25, "Listening… (Shift+PgUp or pause to send)");
 
           let vadRaf = 0;
+          let peekTimer = 0;
+          let peeking = false;
           let audioCtx = null;
+          ambientState.liveText = "";
           const cleanupStream = () => {
             if (vadRaf) cancelAnimationFrame(vadRaf);
+            if (peekTimer) clearInterval(peekTimer);
             if (audioCtx) audioCtx.close().catch(() => { });
             try { stream.getTracks().forEach((t) => t.stop()); } catch (_e) { }
             ambientState.listening = false;
             ambientState.mediaRecorder = null;
             if (activeMic) activeMic.setAttribute("data-listening", "false");
           };
+
+          // Periodic real-time Whisper transcription peek every 1.4s while speaking
+          peekTimer = setInterval(() => {
+            if (!ambientState.listening || peeking || !chunks.length) return;
+            peeking = true;
+            const snap = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+            const r = new FileReader();
+            r.onloadend = () => {
+              const d = String(r.result || "");
+              const b = d.includes(",") ? d.split(",")[1] : "";
+              if (!b || !ambientState.listening) { peeking = false; return; }
+              chrome.runtime.sendMessage(
+                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b, mimeType: snap.type || "audio/webm" } },
+                (tr) => {
+                  peeking = false;
+                  if (ambientState.listening && tr && tr.ok && tr.text) {
+                    ambientState.liveText = tr.text;
+                    window.__webxOverlay.renderVoiceHud({ state: "listening", transcript: `“${tr.text}”` });
+                    setProg(45, `“${tr.text}”`);
+                  }
+                }
+              );
+            };
+            r.readAsDataURL(snap);
+          }, 1400);
 
           rec.ondataavailable = (ev) => {
             if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -3048,7 +3119,7 @@
               const rms = Math.sqrt(sum / buf.length);
               window.__webxOverlay.renderVoiceHud({
                 state: "listening",
-                transcript: heardSpeech ? "Listening…" : "Listening…",
+                transcript: ambientState.liveText ? `“${ambientState.liveText}”` : "Listening…",
                 level: Math.min(1, rms * 5),
               });
               const now = Date.now();
@@ -3072,6 +3143,7 @@
         } catch (_err) {
           ambientState.listening = false;
           if (activeMic) activeMic.setAttribute("data-listening", "false");
+          window.__webxOverlay.renderVoiceHud({ state: "idle" });
           setProg(100, "Mic permission denied — allow mic for this site");
         }
       };

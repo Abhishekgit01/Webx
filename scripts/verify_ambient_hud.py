@@ -64,6 +64,8 @@ def main() -> int:
                     args=[
                         "--headless=new",
                         "--no-sandbox",
+                        "--use-fake-ui-for-media-stream",
+                        "--use-fake-device-for-media-stream",
                         f"--disable-extensions-except={EXT_DIR}",
                         f"--load-extension={EXT_DIR}",
                         "--no-first-run",
