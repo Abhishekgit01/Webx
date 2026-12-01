@@ -148,19 +148,15 @@ function setHeaderStatus(state, label, glyph = "●") {
 function setHeroProgress(pct, label) {
   const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
   ui.heroPct = clamped;
-  const box = $("hero-progress");
-  const fill = $("hero-progress-fill");
-  const pctEl = $("hero-progress-pct");
-  const labelEl = $("hero-progress-label");
-  const bar = $("hero-progress-bar");
-  if (box) {
-    box.hidden = false;
-    box.classList.remove("is-error");
-    box.classList.toggle("is-done", clamped >= 100);
-  }
+  const row = $("proactive-progress-row");
+  const fill = $("proactive-progress-fill");
+  const labelEl = $("proactive-progress-label");
+  const bar = row && row.querySelector(".canvas-progress-track");
+  const card = $("proactive-context-card");
+  if (card) card.classList.toggle("is-scanning", clamped < 100);
+  if (row) row.hidden = false;
   if (fill) fill.style.width = `${clamped}%`;
-  if (pctEl) pctEl.textContent = `${clamped}%`;
-  if (labelEl) labelEl.textContent = label || "Working…";
+  if (labelEl) labelEl.textContent = label ? `${label} (${clamped}%)` : `Working… (${clamped}%)`;
   if (bar) bar.setAttribute("aria-valuenow", String(clamped));
   setHeaderStatus("working", `Running · ${clamped}%`, "●");
 }
@@ -168,12 +164,6 @@ function setHeroProgress(pct, label) {
 function startHeroClock() {
   stopHeroClock();
   ui.heroStartedAt = performance.now();
-  const tick = () => {
-    const elapsed = $("hero-elapsed");
-    if (elapsed) elapsed.textContent = `${((performance.now() - ui.heroStartedAt) / 1000).toFixed(1)}s`;
-  };
-  tick();
-  ui.heroTimer = setInterval(tick, 100);
 }
 
 function stopHeroClock() {
@@ -601,13 +591,6 @@ async function runToolWithProgress(toolName, steps, asyncFn, options = {}) {
     resultWrap.replaceChildren();
     resultWrap.hidden = true;
   }
-  const idle = $("hero-idle");
-  if (idle) idle.hidden = true;
-  const progress = $("hero-progress");
-  if (progress) {
-    progress.hidden = false;
-    progress.classList.remove("is-done", "is-error");
-  }
   stopHeroClock();
   startHeroClock();
   setHeroProgress(list[0].pct ?? 15, list[0].label || "Starting…");
@@ -654,115 +637,33 @@ async function runToolWithProgress(toolName, steps, asyncFn, options = {}) {
     }
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     setHeroProgress(100, `Done in ${seconds}s`);
-    const fill = $("hero-progress-fill");
-    if (fill) fill.style.width = "100%";
-    const elapsed = $("hero-elapsed");
-    if (elapsed) elapsed.textContent = `${seconds}s`;
     stopHeroClock();
     ui.heroRunning = false;
-    if (!ctx.__rendered) {
-      showHeroResult(heroSuccessCard(`${toolName} complete`, "Confirmed in the Live stage", [
-        { label: "Elapsed", value: `${seconds}s` },
-      ]));
-    }
     setTimeout(() => {
       if (seq === ui.heroRunSeq && !ui.heroRunning) {
+        const row = $("proactive-progress-row");
+        const fill = $("proactive-progress-fill");
+        const card = $("proactive-context-card");
+        if (row) row.hidden = true;
+        if (fill) fill.style.width = "0%";
+        if (card) card.classList.remove("is-scanning");
         setHeaderStatus(ui.bridgeOffline ? "error" : "ready", ui.bridgeOffline ? "Bridge Offline" : "Ready", ui.bridgeOffline ? "○" : "●");
       }
-    }, 1300);
+    }, 550);
     return result;
   } catch (error) {
     if (seq !== ui.heroRunSeq || ui.heroCancelled) return null;
     stopHeroClock();
     ui.heroRunning = false;
-    const progressEl = $("hero-progress");
-    if (progressEl) progressEl.classList.add("is-error");
-    const pctEl = $("hero-progress-pct");
-    if (pctEl) pctEl.textContent = `${ui.heroPct || 15}%`;
-    const labelEl = $("hero-progress-label");
-    if (labelEl) labelEl.textContent = "Stopped";
+    const row = $("proactive-progress-row");
+    const card = $("proactive-context-card");
+    if (row) row.hidden = true;
+    if (card) card.classList.remove("is-scanning");
     showHeroError(error);
     return null;
   } finally {
     clearInterval(autoTimer);
   }
-}
-
-function cancelHeroRun() {
-  if (!ui.heroRunning) return;
-  ui.heroRunSeq += 1;
-  ui.heroCancelled = true;
-  ui.heroRunning = false;
-  stopHeroClock();
-  const progress = $("hero-progress");
-  if (progress) progress.hidden = true;
-  const error = $("hero-error");
-  if (error) error.hidden = true;
-  const idle = $("hero-idle");
-  if (idle) idle.hidden = false;
-  setHeaderStatus(ui.bridgeOffline ? "error" : "ready", ui.bridgeOffline ? "Bridge Offline" : "Ready", ui.bridgeOffline ? "○" : "●");
-  showToast("Cancelled.");
-}
-
-async function refreshHeroPreview() {
-  const titleEl = $("hero-page-title");
-  const domainEl = $("hero-page-domain");
-  const hintEl = $("hero-hint");
-  const img = $("hero-favicon");
-  const letter = $("hero-favicon-letter");
-  const stage = $("hero-stage");
-  let tab = null;
-  try {
-    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    tab = (tabs && tabs[0]) || null;
-  } catch (_error) {
-    tab = null;
-  }
-  if (!tab) {
-    if (titleEl) titleEl.textContent = "No active webpage";
-    if (domainEl) domainEl.textContent = "Open a normal webpage to begin";
-    if (hintEl) hintEl.textContent = "Pick a tool below or ask Webx anything";
-    if (stage) stage.dataset.restricted = "true";
-    return null;
-  }
-  const rawUrl = String(tab.url || "");
-  const restricted = !/^https?:\/\//i.test(rawUrl);
-  let host = "";
-  try {
-    host = new URL(rawUrl).hostname.replace(/^www\./, "");
-  } catch (_error) {
-    host = rawUrl;
-  }
-  if (titleEl) titleEl.textContent = tab.title || (restricted ? "Browser page" : host || "Untitled page");
-  if (domainEl) domainEl.textContent = restricted ? host || "Built-in browser page" : host || rawUrl;
-  if (hintEl) {
-    hintEl.textContent = restricted
-      ? "Switch to a normal webpage tab to use every tool."
-      : "Pick a tool below or ask Webx anything";
-  }
-  if (stage) stage.dataset.restricted = String(restricted);
-  if (img && letter) {
-    const icon = String(tab.favIconUrl || "");
-    if (/^(https?:|data:image\/)/i.test(icon) && !restricted) {
-      img.src = icon;
-      img.hidden = false;
-      letter.hidden = true;
-    } else {
-      img.removeAttribute("src");
-      img.hidden = true;
-      letter.hidden = false;
-      letter.textContent = (host || "W").slice(0, 1).toUpperCase();
-    }
-  }
-  const trackers = (ui.lastState && ui.lastState.metrics && ui.lastState.metrics.trackersBlocked) || 0;
-  const shield = $("hero-shield-pill");
-  if (shield) shield.textContent = trackers ? `Trap Shield · ${trackers} blocked` : "Trap Shield";
-  return tab;
-}
-
-function updateHeroWebMcpLabel(text) {
-  const pill = $("hero-webmcp-pill");
-  if (pill && text) pill.textContent = text.replace(/^WebMCP:\s*/i, "WebMCP · ");
 }
 
 
@@ -796,8 +697,10 @@ function syncControls() {
     button.disabled = lock;
   });
   const input = $("command-input");
+  const planBtn = $("plan-btn");
   const sendButton = $("command-form") && $("command-form").querySelector("button[type='submit']");
   if (input) input.disabled = lock;
+  if (planBtn) planBtn.disabled = lock;
   if (sendButton) sendButton.disabled = lock;
   const cloud = $("cloud-sync");
   const demo = $("open-demo");
@@ -806,6 +709,8 @@ function syncControls() {
 
   const mic = $("mic-button");
   if (mic) mic.disabled = ui.transcribing || (running && !ui.recording);
+  const orb = $("jarvis-orb-btn");
+  if (orb) orb.disabled = Boolean(ui.transcribing);
 }
 
 function setStatusError(message) {
@@ -1144,8 +1049,7 @@ function renderState(raw) {
 
   const emptyState = $("empty-state");
   if (emptyState) {
-    const hasActivity = state.status !== "idle" || Boolean(state.capture) || Boolean(state.lastRun) || (state.events && state.events.length > 0);
-    emptyState.hidden = hasActivity;
+    emptyState.hidden = true;
   }
 
   const approvalSheet = $("approval-sheet");
@@ -1896,6 +1800,8 @@ async function submitCommand(text, options = {}) {
       if (transcript) transcript.textContent = "Session reset. Ready for a new capture.";
     } else if (intent === "openDemo") {
       showToast("Opened the local storefront.");
+    } else if (intent === "openSite") {
+      showToast(`Opened ${response.host || "website"}.`);
     } else if (intent === "sync") {
       showToast("Run memory synced.");
     }
@@ -1944,11 +1850,21 @@ async function openDemo() {
 }
 
 function bindEvents() {
-  $("mic-button").addEventListener("click", toggleRecording);
-  $("command-form").addEventListener("submit", (event) => {
+  if ($("mic-button")) $("mic-button").addEventListener("click", toggleRecording);
+  $("command-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = $("command-input");
-    submitCommand(input ? input.value : "");
+    const text = input ? input.value : "";
+    const trimmed = String(text || "").trim();
+    const setTalk = typeof window.__webxSetTalkState === "function" ? window.__webxSetTalkState : null;
+    if (trimmed && setTalk) setTalk("thinking", `“${trimmed}”`);
+    try {
+      await submitCommand(text);
+    } finally {
+      if (trimmed && setTalk && $("jarvis-orb-btn") && $("jarvis-orb-btn").dataset.state === "thinking") {
+        setTalk("idle", "Tap to speak");
+      }
+    }
   });
 
   const exampleList = document.querySelector(".example-list");
@@ -2187,7 +2103,8 @@ function bindEvents() {
   window.addEventListener("keydown", (e) => {
     if (e.altKey && e.shiftKey && e.key.toLowerCase() === "v") {
       e.preventDefault();
-      if ($("mic-button")) $("mic-button").click();
+      if ($("jarvis-orb-btn")) $("jarvis-orb-btn").click();
+      else if ($("mic-button")) $("mic-button").click();
     }
   });
 
@@ -2315,6 +2232,8 @@ function bindEvents() {
     if (!card || !list) return;
     card.hidden = !plan;
     if (!plan) return;
+    const drawer = $("all-tools-drawer");
+    if (drawer) drawer.open = true;
     if (src) src.textContent = plan.planner_source || "template";
     if (exportBtn) exportBtn.hidden = !receipt;
     list.innerHTML = "";
@@ -2339,6 +2258,9 @@ function bindEvents() {
       li.appendChild(copy);
       list.appendChild(li);
     });
+    try {
+      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (_error) { }
   }
 
   function handleLoopResponse(res) {
@@ -2568,7 +2490,7 @@ function bindEvents() {
   // --- Step 4/6: Zero-Trust Encrypted Vault, Field Firewall & Data Ledger ---
   const PROFILE_FIELDS = [
     "full_name", "first_name", "last_name", "email", "phone",
-    "organization", "role", "city", "postal_code", "country",
+    "organization", "role", "education", "experience", "skills", "certifications", "city", "postal_code", "country",
     "website", "github", "linkedin", "projects", "highlights", "bio_notes",
   ];
   const DEMO_PROFILE = {
@@ -2579,6 +2501,10 @@ function bindEvents() {
     phone: "+91-9876543210",
     organization: "National Institute of Technology",
     role: "Research Intern",
+    education: "B.Tech in Computer Science",
+    experience: "Research Intern at National Institute of Technology",
+    skills: "JavaScript, Python, accessibility, browser automation",
+    certifications: "",
     city: "Bengaluru",
     postal_code: "560001",
     country: "India",
@@ -2596,6 +2522,8 @@ function bindEvents() {
     data: null,
   };
   let activeAutopilotReview = null;
+  let lastDropzoneDoc = null;
+  let resumeProfileFieldsAvailable = false;
 
   function readProfileFromInputs() {
     const profile = {};
@@ -2654,6 +2582,7 @@ function bindEvents() {
     const labels = {
       full_name: "Full name", first_name: "First name", last_name: "Last name", email: "Email",
       phone: "Phone", organization: "Organization", role: "Role", city: "City",
+      education: "Education", experience: "Experience", skills: "Skills", certifications: "Certifications",
       postal_code: "Postal code", country: "Country", website: "Website", github: "GitHub",
       linkedin: "LinkedIn", projects: "Projects", highlights: "Highlights", bio_notes: "Bio / notes",
     };
@@ -2668,7 +2597,10 @@ function bindEvents() {
       title.textContent = entry.form_label && entry.form_label !== entry.origin && !/^website form$/i.test(entry.form_label) ? entry.form_label : host;
       const status = document.createElement("span");
       status.className = "tag form-history-status";
-      status.textContent = entry.status === "submitted" ? "Submitted" : entry.status === "submission_unverified" ? "Check submission" : "Filled";
+      status.textContent = entry.status === "submitted" ? "Submitted"
+        : entry.status === "submission_unverified" ? "Check submission"
+        : entry.status === "fill_incomplete" ? "Fill incomplete"
+        : "Filled";
       head.append(title, status);
       row.appendChild(head);
 
@@ -2723,15 +2655,15 @@ function bindEvents() {
     const locked = !vaultState.unlocked;
     const count = PROFILE_FIELDS.filter((field) => String(($(`pv-${field}`) || {}).value || "").trim()).length;
     if (summary) summary.textContent = locked
-      ? "Your encrypted profile is locked. Unlock it in Privacy, personas, and demo settings to continue."
+      ? "Your profile is locked. Unlock it below with your passphrase to edit or use its details."
       : count
       ? `${count} detail${count === 1 ? "" : "s"} saved in this browser. Review each form before filling.`
       : "Add your details once. They stay in this browser and are reused when you review forms.";
     if (badge) badge.textContent = vaultState.unlocked && vaultState.passphrase && vaultState.data
       ? "Encrypted and unlocked"
       : vaultState.unlocked ? (count ? "Ready" : "Set up") : "Locked";
-    if (editButton) editButton.textContent = count ? "Edit profile" : "Add your details";
-    if (editButton) editButton.disabled = locked;
+    if (editButton) editButton.textContent = locked ? "Unlock to edit" : count ? "Edit profile" : "Add your details";
+    if (editButton) editButton.disabled = false;
     for (const field of PROFILE_FIELDS) {
       const input = $(`pv-${field}`);
       if (input) input.disabled = locked;
@@ -2740,6 +2672,10 @@ function bindEvents() {
     const demoProfileButton = $("load-demo-profile-btn");
     if (saveButton) saveButton.disabled = locked;
     if (demoProfileButton) demoProfileButton.disabled = locked;
+    const resumeSaveButton = $("dropzone-autofill-btn");
+    const resumeReviewButton = $("dropzone-review-form-btn");
+    if (resumeSaveButton) resumeSaveButton.disabled = locked || !lastDropzoneDoc || !resumeProfileFieldsAvailable;
+    if (resumeReviewButton) resumeReviewButton.disabled = locked || count === 0;
   }
 
   async function refreshFormHistory(legacyLedger = []) {
@@ -2864,7 +2800,7 @@ function bindEvents() {
     }[stage] || ["Review values before filling", "Review this form"];
     if (status) status.textContent = phaseCopy[0];
     if (title) title.textContent = phaseCopy[1];
-    const url = String(review.url || "");
+    const url = String(review.formFrameUrl || review.url || "");
     let host = url;
     try { host = new URL(url).host; } catch (_error) { }
     if (stage === "error" && context) {
@@ -2886,6 +2822,25 @@ function bindEvents() {
 
     if (errorText) addAutopilotWarning(warnings, errorText, true);
     if (review.humanGate) addAutopilotWarning(warnings, review.humanGate, true);
+    let siteTrustCheckbox = null;
+    if (stage === "review") {
+      const trustRow = document.createElement("label");
+      trustRow.className = "autopilot-trust-check";
+      siteTrustCheckbox = document.createElement("input");
+      siteTrustCheckbox.type = "checkbox";
+      siteTrustCheckbox.id = "autopilot-trust-site";
+      siteTrustCheckbox.disabled = review.siteSecure === false;
+      const trustCopy = document.createElement("span");
+      trustCopy.textContent = `I recognize and trust ${host || "this website"}.`;
+      trustRow.append(siteTrustCheckbox, trustCopy);
+      warnings.appendChild(trustRow);
+      const trustNote = document.createElement("p");
+      trustNote.className = `autopilot-trust-note${review.siteSecure === false ? " is-error" : ""}`;
+      trustNote.textContent = review.siteSecure === false
+        ? "Webx only fills HTTPS websites or the local demo. This page is not secure."
+        : "Check the website address yourself. HTTPS protects the connection but does not prove the site is legitimate.";
+      warnings.appendChild(trustNote);
+    }
     for (const item of review.skippedSensitive || []) addAutopilotWarning(warnings, `Sensitive field left untouched: ${item.label}.`);
     for (const item of review.manualFields || []) addAutopilotWarning(warnings, `${item.label}: ${item.reason}.`);
     const fillResultByRef = new Map((review.fillResults || []).map((result) => [result.ref, result]));
@@ -3000,11 +2955,16 @@ function bindEvents() {
       button.textContent = text;
       button.addEventListener("click", onClick);
       actions.appendChild(button);
+      return button;
     }
     if (stage === "review") {
       actionButton("Cancel", "btn-secondary", () => cancelFormAutopilot());
       if ((review.fields || []).length) {
-        actionButton("Fill reviewed fields", "btn-primary", () => applyFormReviewValues());
+        const fillButton = actionButton("Fill reviewed fields", "btn-primary", () => applyFormReviewValues());
+        fillButton.disabled = review.siteSecure === false || !siteTrustCheckbox || !siteTrustCheckbox.checked;
+        if (siteTrustCheckbox) siteTrustCheckbox.addEventListener("change", () => {
+          fillButton.disabled = review.siteSecure === false || !siteTrustCheckbox.checked;
+        });
       } else if ((review.manualFields || []).length) {
         actionButton("Complete these fields in browser", "btn-primary", () => focusFormTab(review.tabId));
       }
@@ -3017,11 +2977,7 @@ function bindEvents() {
       }
     } else if (stage === "error") {
       actionButton("Try again", "btn-primary", () => startFormAutopilot(review.goal || "Fill the form on this page"));
-      actionButton("Edit my profile", "btn-secondary", () => {
-        const details = $("profile-vault-details");
-        if (details) details.open = true;
-        if (details) details.scrollIntoView({ behavior: "smooth", block: "center" });
-      });
+      actionButton("Edit my profile", "btn-secondary", () => openProfileEditor());
     } else if (stage === "pending") {
       actionButton("Take over in browser", "btn-primary", () => focusFormTab(review.tabId));
       actionButton("Close review", "btn-secondary", () => cancelFormAutopilot());
@@ -3082,8 +3038,8 @@ function bindEvents() {
       return review;
     } catch (error) {
       const rawError = messageOf(error);
-      const friendlyError = /no visible form with fillable fields/i.test(rawError)
-        ? "Webx couldn't find visible form fields. Open the application form itself, wait for it to load, then try again."
+      const friendlyError = /no visible form with fillable fields|could not inspect form controls/i.test(rawError)
+        ? "Webx couldn't find visible form fields. Open the application form itself (or choose Open example form), wait for it to load, then choose Review this page's form."
         : rawError;
       renderAutopilotReview({ url: "", goal, fields: [], skippedSensitive: [], manualFields: [], unmapped: [] }, "error", friendlyError);
       showToast(friendlyError, true);
@@ -3096,6 +3052,11 @@ function bindEvents() {
 
   async function applyFormReviewValues() {
     if (!activeAutopilotReview) return;
+    const trustedSite = $("autopilot-trust-site");
+    if (!trustedSite || !trustedSite.checked) {
+      showToast("Confirm that you recognize and trust this website before filling.", true);
+      return;
+    }
     const box = $("autopilot-review-fields");
     const assignments = [];
     box.querySelectorAll("[data-include]").forEach((include) => {
@@ -3109,14 +3070,34 @@ function bindEvents() {
     ui.actionPending = true;
     syncControls();
     try {
-      const res = await send("autopilot:applyReview", { reviewToken: activeAutopilotReview.reviewToken, assignments });
+      const res = await send("autopilot:applyReview", { reviewToken: activeAutopilotReview.reviewToken, assignments, trustedSite: trustedSite.checked });
       if (!res.ok) {
-        renderAutopilotReview(activeAutopilotReview, "review", res.error || "Some values were not accepted.");
+        if (res.requiresNewReview) {
+          const goal = activeAutopilotReview.goal;
+          activeAutopilotReview = null;
+          renderAutopilotReview({ url: "", goal, fields: [], skippedSensitive: [], manualFields: [], unmapped: [] }, "error", res.error || "Start a new form review before filling.");
+        } else {
+          if (Array.isArray(res.fillResults) && res.fillResults.length) {
+            activeAutopilotReview = { ...activeAutopilotReview, ...res };
+            let origin = "Website";
+            try { origin = new URL(res.formFrameUrl || res.url).origin; } catch (_error) { }
+            await recordFormHistory({
+              id: activeAutopilotReview.reviewToken,
+              timestamp: new Date().toISOString(),
+              origin,
+              form_label: res.formLabel || activeAutopilotReview.formLabel || "Website form",
+              persona: res.persona || "Personal profile",
+              fields_shared: res.fillResults.map((item) => item.label || item.profileField).filter((field) => field && field !== "user_review"),
+              status: "fill_incomplete",
+            });
+          }
+          renderAutopilotReview(activeAutopilotReview, "review", res.error || "Some values were not accepted.");
+        }
         return;
       }
       activeAutopilotReview = { ...activeAutopilotReview, ...res };
       let origin = "Website";
-      try { origin = new URL(res.url).origin; } catch (_error) { }
+      try { origin = new URL(res.formFrameUrl || res.url).origin; } catch (_error) { }
       const historyFields = (res.fillResults || []).map((item) => item.label || item.profileField).filter((field) => field && field !== "user_review");
       await recordFormHistory({
         id: activeAutopilotReview.reviewToken,
@@ -3276,6 +3257,28 @@ function bindEvents() {
     }
   }
 
+  function openProfileEditor() {
+    const card = $("profile-card");
+    if (!vaultState.unlocked) {
+      const advanced = $("vault-advanced-details");
+      if (advanced) advanced.open = true;
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+      const passphrase = $("vault-passphrase-input");
+      if (passphrase) passphrase.focus();
+      showToast("Your profile is locked. Enter its passphrase below to edit it.", true);
+      return;
+    }
+    const details = $("profile-vault-details");
+    if (details) details.open = true;
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+    const name = $("pv-full_name");
+    if (name) name.focus({ preventScroll: true });
+  }
+
+  if ($("profile-manual-entry-btn")) {
+    $("profile-manual-entry-btn").addEventListener("click", openProfileEditor);
+  }
+
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", () => startFormAutopilot("Fill the form on this page"));
   }
@@ -3288,12 +3291,7 @@ function bindEvents() {
     });
   }
   if ($("profile-edit-btn")) {
-    $("profile-edit-btn").addEventListener("click", () => {
-      const details = $("profile-vault-details");
-      if (!details) return;
-      details.open = !details.open;
-      if (details.open) details.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
+    $("profile-edit-btn").addEventListener("click", openProfileEditor);
   }
 
   // --- Step 6: Teach-It-Once Self-Healing Skills ---
@@ -3627,6 +3625,8 @@ function bindEvents() {
           renderTrapResults(res);
           if (res.receipt) updateReceiptTicket(res.receipt);
           setStatusPill("done", "Done, verified", "✓");
+          const count = Array.isArray(res.disarmedCheckboxes) ? res.disarmedCheckboxes.length : 0;
+          showToast(res.consentRejected ? `Disarmed ${count} trap(s) & rejected banner ✓` : `Disarmed ${count} trap(s) ✓`);
           if (res.spokenSummary) await narrate(res.spokenSummary);
         } else {
           showToast((res && res.error) || "Trap disarm failed", true);
@@ -3661,9 +3661,14 @@ function bindEvents() {
 
   function handleBriefPillAction(pillId) {
     switch (pillId) {
-      case "compare_search":
+      case "compare_search": {
+        const drawer = $("all-tools-drawer");
+        if (drawer) drawer.open = true;
+        const card = $("search-compare-card");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
         if ($("compare-search-btn")) $("compare-search-btn").click();
         break;
+      }
       case "autofill_form":
         if ($("fill-form-autopilot-btn")) $("fill-form-autopilot-btn").click();
         break;
@@ -3672,18 +3677,21 @@ function bindEvents() {
         break;
       case "heal_a11y":
         send("a11y:heal").then((r) => {
-          if (r && r.ok) showToast(`Healed ${(r.healed || []).length} controls.`);
-        }).catch(() => { });
+          if (r && r.ok) showToast(`Healed ${(r.healed || []).length || r.fixedCount || 0} control(s).`);
+          else showToast((r && r.error) || "Could not heal accessibility on this page.", true);
+        }).catch((err) => showToast(messageOf(err), true));
         break;
       case "inspect_table":
         send("table:inspect").then((r) => {
           if (r && r.ok) showToast(`Inspecting table (${r.count || 1} found).`);
-        }).catch(() => { });
+          else showToast((r && r.error) || "No data table found on this page.", true);
+        }).catch((err) => showToast(messageOf(err), true));
         break;
       case "price_history":
         send("price:checkHistory").then((r) => {
           if (r && r.ok) showToast(`Opened price history lookup for ${r.store || "product"}.`);
-        }).catch(() => { });
+          else showToast((r && r.error) || "Could not check price history.", true);
+        }).catch((err) => showToast(messageOf(err), true));
         break;
       case "resume_site":
         toggleCurrentSitePause();
@@ -4496,7 +4504,7 @@ function bindEvents() {
   }
   window.__webxOpenVisualExplainer = runVisualExplainerUi;
 
-  async function runToolWithProgress(labelText, taskFn) {
+  async function runVideoWithProgress(labelText, taskFn) {
     const row = $("video-progress-row");
     const label = $("video-progress-label");
     const fill = $("video-progress-fill");
@@ -4526,7 +4534,7 @@ function bindEvents() {
   async function runVideoJumpUi(query) {
     setStatusPill("working", "Jumping in video…", "●");
     try {
-      const res = await runToolWithProgress("Seeking & analyzing paused video frame…", () =>
+      const res = await runVideoWithProgress("Seeking & analyzing paused video frame…", () =>
         send("video:jump", { query })
       );
       if (!res || !res.ok) {
@@ -4595,7 +4603,7 @@ function bindEvents() {
   async function runVideoChaptersUi() {
     setStatusPill("working", "Extracting chapters…", "●");
     try {
-      const res = await runToolWithProgress("Extracting clickable video chapters…", () =>
+      const res = await runVideoWithProgress("Extracting clickable video chapters…", () =>
         send("video:chapters", {})
       );
       if (!res || !res.ok) {
@@ -4618,7 +4626,7 @@ function bindEvents() {
   async function runVideoMindmapUi() {
     setStatusPill("working", "Building video mindmap…", "●");
     try {
-      const res = await runToolWithProgress("Generating interactive video mindmap…", () =>
+      const res = await runVideoWithProgress("Generating interactive video mindmap…", () =>
         send("video:mindmap", {})
       );
       if (!res || !res.ok || !res.tree) {
@@ -4647,7 +4655,7 @@ function bindEvents() {
   async function runVideoVoiceSummaryUi() {
     setStatusPill("working", "Summarizing video…", "●");
     try {
-      const res = await runToolWithProgress("Building Juno & Mira voice summary…", () =>
+      const res = await runVideoWithProgress("Building Juno & Mira voice summary…", () =>
         send("video:chapters", {})
       );
       if (!res || !res.ok) {
@@ -4839,6 +4847,7 @@ function bindEvents() {
   ], async (ctx) => {
     const res = await send("sp:toggleNumbers");
     if (!res || res.ok === false) throw new Error((res && res.error) || "Numbered Click could not toggle.");
+    if (res.active) ctx.renderResult(heroNumbersCard(res));
     showToast(res.active ? `Numbered Click armed · ${res.count || 0} targets` : "Numbered Click disarmed");
     return res;
   });
@@ -4904,6 +4913,8 @@ function bindEvents() {
     const res = await runMindmapUi();
     if (!res || !res.tree) throw new Error((res && res.error) || "Could not generate the mindmap.");
     ctx.renderResult(heroMindmapCard(res));
+    const card = $("mindmap-stage-card");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return res;
   });
   if ($("mindmap-expand-btn")) {
@@ -4914,21 +4925,114 @@ function bindEvents() {
     });
   }
 
-  let lastDropzoneDoc = null;
+  const RESUME_FIELD_MAP = {
+    name: "full_name", full_name: "full_name", first_name: "first_name", last_name: "last_name",
+    email: "email", phone: "phone", role: "role", organization: "organization", city: "city",
+    postal_code: "postal_code", country: "country", website: "website", github: "github", linkedin: "linkedin",
+    education: "education", experience: "experience", skills: "skills", certifications: "certifications",
+    projects: "projects", highlights: "highlights", bio_notes: "bio_notes", summary: "bio_notes",
+  };
+  const RESUME_FIELD_LABELS = {
+    full_name: "Full name", first_name: "First name", last_name: "Last name", email: "Email", phone: "Phone",
+    organization: "Organization", role: "Role / title", education: "Education", experience: "Experience",
+    skills: "Skills", certifications: "Certifications", city: "City", postal_code: "Postal code", country: "Country",
+    website: "Website", github: "GitHub", linkedin: "LinkedIn", projects: "Projects", highlights: "Highlights",
+    bio_notes: "Summary / profile",
+  };
+
+  function renderResumeProfilePreview(fields = {}, filename = "resume") {
+    const box = $("resume-profile-preview");
+    const saveButton = $("dropzone-autofill-btn");
+    if (!box) return;
+    box.replaceChildren();
+    resumeProfileFieldsAvailable = false;
+    const imported = new Map();
+    for (const [source, value] of Object.entries(fields || {})) {
+      const key = RESUME_FIELD_MAP[source.toLowerCase()];
+      const cleanValue = String(value || "").trim();
+      if (key && PROFILE_FIELDS.includes(key) && cleanValue && !imported.has(key)) imported.set(key, cleanValue);
+    }
+    const fullName = imported.get("full_name");
+    if (fullName) {
+      const parts = fullName.split(/\s+/);
+      if (!imported.has("first_name") && parts.length) imported.set("first_name", parts.shift());
+      if (!imported.has("last_name") && parts.length) imported.set("last_name", parts.join(" "));
+    }
+    if (!imported.size) {
+      const empty = document.createElement("p");
+      empty.className = "field-note";
+      empty.textContent = "No profile details were confidently found. You can still add or edit details below.";
+      box.appendChild(empty);
+      box.hidden = false;
+      if (saveButton) saveButton.disabled = true;
+      return;
+    }
+
+    const heading = document.createElement("h3");
+    heading.textContent = `Review details from ${filename}`;
+    box.appendChild(heading);
+    const note = document.createElement("p");
+    note.className = "field-note";
+    note.textContent = "Select what to save. Existing profile values start unchecked so they are not replaced by accident.";
+    box.appendChild(note);
+    const existing = readProfileFromInputs();
+    for (const [key, value] of imported) {
+      const row = document.createElement("div");
+      row.className = "resume-profile-field";
+      const include = document.createElement("input");
+      include.type = "checkbox";
+      include.dataset.resumeInclude = key;
+      include.setAttribute("aria-label", `Include ${RESUME_FIELD_LABELS[key] || key} in my saved profile`);
+      include.checked = !String(existing[key] || "").trim();
+      const copy = document.createElement("span");
+      copy.className = "resume-profile-field-copy";
+      const label = document.createElement("label");
+      label.htmlFor = `resume-profile-${key}`;
+      label.textContent = RESUME_FIELD_LABELS[key] || key;
+      const control = key === "experience" || key === "skills" || key === "certifications" || key === "projects" || key === "highlights" || key === "bio_notes"
+        ? document.createElement("textarea")
+        : document.createElement("input");
+      control.value = value;
+      control.id = `resume-profile-${key}`;
+      control.dataset.resumeValue = key;
+      control.rows = 2;
+      copy.append(label, control);
+      row.append(include, copy);
+      box.appendChild(row);
+    }
+    resumeProfileFieldsAvailable = imported.size > 0;
+    box.hidden = false;
+    if (saveButton) saveButton.disabled = !vaultState.unlocked || !resumeProfileFieldsAvailable;
+  }
+
   async function handleDropzoneFile(file) {
     if (!file) return null;
     const statusEl = $("dropzone-status");
     const actsEl = $("dropzone-actions");
+    lastDropzoneDoc = null;
+    resumeProfileFieldsAvailable = false;
+    const preview = $("resume-profile-preview");
+    if (preview) {
+      preview.replaceChildren();
+      preview.hidden = true;
+    }
+    updateProfileSummary();
     if (statusEl) {
       statusEl.hidden = false;
       statusEl.textContent = `Ingesting ${file.name} locally…`;
     }
-    const b64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("File read failed"));
-      reader.readAsDataURL(file);
-    });
+    let b64;
+    try {
+      b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("File read failed"));
+        reader.readAsDataURL(file);
+      });
+    } catch (error) {
+      if (statusEl) statusEl.textContent = messageOf(error);
+      return null;
+    }
     const res = await send("dropzone:ingest", { filename: file.name, content_b64: b64, mime_type: file.type || "" }).catch(() => null);
     if (!res || !res.ok) {
       if (statusEl) statusEl.textContent = (res && res.error) || "Ingestion failed.";
@@ -4936,8 +5040,10 @@ function bindEvents() {
     }
     lastDropzoneDoc = res;
     if (res.receipt) updateReceiptTicket(res.receipt);
-    if (statusEl) statusEl.textContent = `Ready: ${res.filename} (${res.file_kind})`;
+    renderResumeProfilePreview(res.fields || {}, res.filename || file.name);
+    if (statusEl) statusEl.textContent = `Ready on this device: ${res.filename} (${res.file_kind}). The document itself is not saved to your profile.`;
     if (actsEl) actsEl.hidden = false;
+    updateProfileSummary();
     return res;
   }
 
@@ -4958,9 +5064,32 @@ function bindEvents() {
   if ($("dropzone-autofill-btn")) {
     $("dropzone-autofill-btn").addEventListener("click", async () => {
       if (!lastDropzoneDoc) return;
-      const r = await send("dropzone:autofill", { fields: lastDropzoneDoc.fields || {} }).catch(() => null);
-      if (r && r.ok) showToast(`Autofilled ${r.filledCount || 0} field(s) from ${lastDropzoneDoc.filename}`);
-      else showToast((r && r.error) || "No matching form fields found.", true);
+      if (!vaultState.unlocked) {
+        showToast("Unlock your profile vault before saving resume details.", true);
+        return;
+      }
+      const preview = $("resume-profile-preview");
+      const selected = {};
+      if (preview) preview.querySelectorAll("[data-resume-include]:checked").forEach((include) => {
+        const key = include.dataset.resumeInclude;
+        const input = preview.querySelector(`[data-resume-value="${CSS.escape(key)}"]`);
+        const value = String(input && input.value || "").trim();
+        if (key && value) selected[key] = value;
+      });
+      if (!Object.keys(selected).length) {
+        showToast("Select at least one non-empty resume detail to save.", true);
+        return;
+      }
+      const profile = { ...readProfileFromInputs(), ...selected };
+      writeProfileToInputs(profile);
+      await saveProfileVault(true);
+      if ($("dropzone-status")) $("dropzone-status").textContent = `${Object.keys(selected).length} selected detail(s) saved to your local profile. Review them in Profile below.`;
+      showToast("Selected resume details saved locally.");
+    });
+  }
+  if ($("dropzone-review-form-btn")) {
+    $("dropzone-review-form-btn").addEventListener("click", () => {
+      startFormAutopilot("Use my saved profile details to fill this form on the website I trust");
     });
   }
   if ($("dropzone-mindmap-btn")) {
@@ -5025,6 +5154,8 @@ function bindEvents() {
       { label: "Steps passed", value: `${steps.filter((s) => s.ok).length}/${steps.length || 5}` },
       { label: "Receipt", value: res.receipt ? "Signed" : "Local only" },
     ]));
+    const card = $("mission-stepper-card");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return res;
   });
 
@@ -5069,6 +5200,8 @@ function bindEvents() {
     const res = await openDevStudioUi();
     if (!res) throw new Error("Open a normal webpage tab to inspect WebMCP & site readiness.");
     ctx.renderResult(heroDevStudioCard(res));
+    const card = $("dev-studio-card");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     showToast("Dev Studio report ready");
     return res;
   });
@@ -5110,6 +5243,14 @@ function bindEvents() {
     return res;
   }
   if ($("memory-search-btn")) $("memory-search-btn").addEventListener("click", () => runMemorySearchUi());
+  if ($("memory-query-input")) {
+    $("memory-query-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        runMemorySearchUi();
+      }
+    });
+  }
   if ($("memory-clear-btn")) {
     $("memory-clear-btn").addEventListener("click", async () => {
       await send("memory:clear").catch(() => null);
@@ -5349,7 +5490,16 @@ function bindEvents() {
       sub.textContent = `Compare true unit prices or search across open tabs on ${ctx.domain || "this store"}.`;
       pri.textContent = "True-Cost X-Ray";
       sec.textContent = "Compare Tabs";
-      pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", () => send("sp:unitPriceScan"));
+      pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", async () => {
+        const res = await send("sp:unitPriceScan");
+        if (!res || res.ok === false) {
+          showToast((res && res.error) || "Unit-Price X-Ray could not scan this page.", true);
+          return res;
+        }
+        showHeroResult(heroUnitPriceCard(res));
+        showToast(`Unit-Price X-Ray: ${res.count || 0} item(s) tagged`);
+        return res;
+      });
       sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () => handleBriefPillAction("compare_search"));
     } else if (ctx.kind === "article" || ctx.kind === "dense_article" || Number(ctx.word_count || 0) > 350) {
       const mins = Math.max(1, Math.round(Number(ctx.word_count || 400) / 220));
@@ -5360,7 +5510,16 @@ function bindEvents() {
       pri.onclick = () => runProactiveWithProgress("Building Juno & Mira walkthrough…", () =>
         runVisualExplainerUi(ctx.title || "Article summary")
       );
-      sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", () => send("sp:toggleComfort"));
+      sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", async () => {
+        const res = await send("sp:toggleComfort");
+        if (!res || res.ok === false) {
+          showToast((res && res.error) || "Comfort Lens could not toggle.", true);
+          return res;
+        }
+        showHeroResult(heroComfortCard(res));
+        showToast(res.open ? "Comfort Lens active" : "Comfort Lens off");
+        return res;
+      });
     } else {
       badge.textContent = ctx.webmcp_mode === "native" ? "WebMCP Native" : "Page ready";
       sub.textContent = `Ask by voice or run an instant action on ${ctx.domain || "this page"}.`;
@@ -5369,7 +5528,16 @@ function bindEvents() {
       pri.onclick = () => runProactiveWithProgress("Building Juno & Mira walkthrough…", () =>
         runVisualExplainerUi(ctx.title || "Current page")
       );
-      sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", () => send("sp:toggleComfort"));
+      sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", async () => {
+        const res = await send("sp:toggleComfort");
+        if (!res || res.ok === false) {
+          showToast((res && res.error) || "Comfort Lens could not toggle.", true);
+          return res;
+        }
+        showHeroResult(heroComfortCard(res));
+        showToast(res.open ? "Comfort Lens active" : "Comfort Lens off");
+        return res;
+      });
     }
   }
 
@@ -5388,9 +5556,38 @@ function bindEvents() {
     });
   }
 
+  if ($("hero-retry-btn")) {
+    $("hero-retry-btn").addEventListener("click", () => {
+      if (typeof ui.heroRetry === "function") ui.heroRetry();
+    });
+  }
+  if ($("hero-error-dismiss-btn")) {
+    $("hero-error-dismiss-btn").addEventListener("click", () => hideHeroError());
+  }
   if ($("explain-mode-toggle")) {
     $("explain-mode-toggle").addEventListener("click", () => toggleExplainModeUi());
   }
+  if ($("compose-canvas-btn")) {
+    $("compose-canvas-btn").addEventListener("click", () => runCanvasComposeUi(""));
+  }
+  if ($("brief-tabs-btn")) {
+    $("brief-tabs-btn").addEventListener("click", () => runTwoVoiceBriefingUi());
+  }
+  if ($("organize-tabs-btn")) {
+    $("organize-tabs-btn").addEventListener("click", () => runTabOrganizerUi());
+  }
+  document.querySelectorAll(".tools-quick-grid [data-action]").forEach((btn) => {
+    const action = btn.dataset.action;
+    if (action === "compare") {
+      btn.addEventListener("click", () => {
+        const card = $("search-compare-card");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if ($("compare-search-btn")) $("compare-search-btn").click();
+      });
+    } else if (action === "healA11y") {
+      btn.addEventListener("click", () => handleBriefPillAction("heal_a11y"));
+    }
+  });
   if ($("refresh-brief-btn")) {
     $("refresh-brief-btn").addEventListener("click", () => {
       refreshPageBrief();
@@ -5544,19 +5741,25 @@ async function init() {
 
   function setJarvisState(state, caption) {
     jarvis.state = state;
+    const stage = $("jarvis-stage-card");
     const orb = $("jarvis-orb-btn");
     const badge = $("jarvis-state-badge");
     const cap = $("jarvis-live-caption");
     const stopBtn = $("jarvis-stop-btn");
-    const labels = { idle: "Idle", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…" };
+    const labels = { idle: "Idle", listening: "Listening", thinking: "Processing", speaking: "Speaking" };
+    if (stage) stage.dataset.state = state;
     if (orb) {
       orb.dataset.state = state;
       orb.setAttribute("aria-pressed", String(jarvis.active));
     }
-    if (badge) badge.textContent = labels[state] || "Idle";
+    if (badge) {
+      badge.dataset.state = state;
+      badge.textContent = labels[state] || "Idle";
+    }
     if (cap && caption !== undefined) cap.textContent = caption;
     if (stopBtn) stopBtn.hidden = !jarvis.active;
   }
+  window.__webxSetTalkState = setJarvisState;
 
   function stopJarvisAudio() {
     if (jarvis.currentTurnAbortController) {
@@ -5619,13 +5822,11 @@ async function init() {
     jarvis.active = false;
     stopJarvisListening();
     stopJarvisAudio();
-    setJarvisState("idle", "Tap once and speak — hands-free continuous co-pilot.");
+    setJarvisState("idle", "Tap to speak");
   }
 
   function appendJarvisTurn(utterance, actionPill, reply) {
     const feed = $("jarvis-feed");
-    const hints = $("jarvis-hints");
-    if (hints) hints.hidden = true;
     if (!feed) return;
     feed.hidden = false;
 
@@ -5807,7 +6008,7 @@ async function init() {
       startJarvisListening();
     } else {
       jarvis.active = false;
-      setJarvisState("idle", "Tap Speak to reply or interrupt");
+      setJarvisState("idle", "Tap to speak");
     }
   }
 
@@ -5824,12 +6025,32 @@ async function init() {
       rec.onstop = async () => {
         stopJarvisListening();
         if (!jarvis.active || !chunks.length) return;
-        setJarvisState("thinking", "Transcribing locally…");
+        setJarvisState("thinking", "Transcribing…");
         try {
           const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-          const resp = await fetch("http://127.0.0.1:8766/stt", { method: "POST", body: blob });
-          const data = await resp.json().catch(() => null);
-          const text = (data && data.ok && data.text) ? String(data.text).trim() : "";
+          let text = "";
+          try {
+            const resp = await fetch("http://127.0.0.1:8766/stt", { method: "POST", body: blob });
+            const data = await resp.json().catch(() => null);
+            text = (data && data.ok && data.text) ? String(data.text).trim() : "";
+          } catch (_e) { }
+          const settings = ui.settings || {};
+          const key = String(settings.elevenLabsApiKey || "").trim();
+          if (!text && key) {
+            const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+            const form = new FormData();
+            form.append("file", blob, `webx-command.${ext}`);
+            form.append("model_id", settings.elevenLabsSttModel || "scribe_v1");
+            const elResp = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+              method: "POST",
+              headers: { "xi-api-key": key },
+              body: form,
+            });
+            if (elResp.ok) {
+              const elData = await elResp.json().catch(() => null);
+              text = String((elData && elData.text) || "").trim();
+            }
+          }
           await handleJarvisUtterance(text);
         } catch (_e) {
           if (jarvis.active) startJarvisListening();
@@ -5885,10 +6106,17 @@ async function init() {
         jarvis.vadRaf = requestAnimationFrame(tick);
       };
       jarvis.vadRaf = requestAnimationFrame(tick);
-    } catch (_err) {
+    } catch (err) {
       jarvis.active = false;
-      setJarvisState("idle", "Microphone unavailable — tap a hint or type below.");
-      showToast("Microphone access denied or unavailable.", true);
+      const errName = String((err && err.name) || "");
+      if (/NotAllowedError|PermissionDeniedError/i.test(errName) && chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: chrome.runtime.getURL("mic_permission.html"), active: true }).catch(() => { });
+        setJarvisState("idle", "Approve microphone access, then tap to speak.");
+        showToast("Approve microphone access in the opened tab, then tap the mic again.", true);
+      } else {
+        setJarvisState("idle", "Microphone unavailable — tap a suggestion or type below.");
+        showToast("Microphone access denied or unavailable.", true);
+      }
     }
   }
 

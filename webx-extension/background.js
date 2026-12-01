@@ -1631,12 +1631,58 @@ async function readPageSummary() {
   return { ok: true, summary, capture, trackers: trackerReport };
 }
 
+function websiteUrlFromCommand(raw) {
+  let target = String(raw || "").trim()
+    .replace(/^(?:hey\s+)?(?:please\s+)?(?:open|visit|launch|go\s+to|navigate\s+to)\s+/i, "")
+    .replace(/\s+(?:website|site|page)$/i, "")
+    .replace(/^(?:the\s+)?/i, "")
+    .replace(/[.!?]+$/, "")
+    .trim();
+  if (!target) return "";
+
+  const aliases = {
+    github: "https://github.com/",
+    google: "https://www.google.com/",
+    youtube: "https://www.youtube.com/",
+    gmail: "https://mail.google.com/",
+    linkedin: "https://www.linkedin.com/",
+    facebook: "https://www.facebook.com/",
+    instagram: "https://www.instagram.com/",
+    reddit: "https://www.reddit.com/",
+    amazon: "https://www.amazon.com/",
+    wikipedia: "https://www.wikipedia.org/",
+    x: "https://x.com/",
+    twitter: "https://x.com/",
+    gitlab: "https://gitlab.com/",
+    chatgpt: "https://chatgpt.com/",
+    "google drive": "https://drive.google.com/",
+    "google docs": "https://docs.google.com/",
+    "google forms": "https://forms.google.com/",
+  };
+  const alias = aliases[target.toLowerCase().replace(/\s+/g, " ")];
+  if (alias) return alias;
+
+  if (/\s/.test(target)) return "";
+  const candidate = /^https?:\/\//i.test(target) ? target : `https://${target}`;
+  try {
+    const parsed = new URL(candidate);
+    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) return "";
+    if (!/^(?:[a-z0-9-]+\.)*[a-z0-9-]+(?:\.[a-z]{2,}|\.localhost)$/i.test(parsed.hostname)
+      && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(parsed.hostname)
+      && parsed.hostname !== "localhost") return "";
+    return parsed.href;
+  } catch (_error) {
+    return "";
+  }
+}
+
 function parseIntent(raw) {
   const text = String(raw || "").toLowerCase().trim();
   if (!text) return "unknown";
   if (/\b(reset|clear|start over|new session)\b/.test(text)) return "reset";
   if (/\b(sync|aws|cloud|run memory)\b/.test(text)) return "sync";
   if (/\b(open|show|launch|go to)\b/.test(text) && /\b(demo|storefront|shop|nimbus)\b/.test(text)) return "openDemo";
+  if (/^(?:hey\s+)?(?:please\s+)?(?:open|visit|launch|go\s+to|navigate\s+to)\b/i.test(text) && websiteUrlFromCommand(raw)) return "openSite";
   if (
     /\b(reject|decline|dismiss|refuse)\b/.test(text) &&
     /\b(cookies?|consent|banners?|privacy|trackers?|tracking)\b/.test(text)
@@ -1693,6 +1739,15 @@ async function runCommand(text) {
         result = { ok: true, tabId: tab.id, url: settings.demoUrl };
         break;
       }
+      case "openSite": {
+        const url = websiteUrlFromCommand(raw);
+        if (!url) throw new Error("I couldn't identify that website. Say something like “open GitHub” or provide a site URL.");
+        const tab = await openOrFocus(url);
+        const host = new URL(url).hostname.replace(/^www\./, "");
+        await emit("Navigation", `Opened ${host}`, { data: { url } });
+        result = { ok: true, tabId: tab.id, url, host };
+        break;
+      }
       case "privacy":
         result = await rejectConsentOnActiveTab();
         break;
@@ -1722,7 +1777,7 @@ async function runCommand(text) {
         result = {
           ok: false,
           error:
-            "I did not catch a known intent. Try “get price and apply to target form”, “reject cookies”, “capture price”, or “fill form”.",
+            "I did not catch a known intent. Try “open GitHub”, “get price and apply to target form”, “reject cookies”, “capture price”, or “fill form”.",
         };
         await emit("Command", "No actionable intent found", { level: "warn" });
     }
@@ -1956,8 +2011,6 @@ async function handleMessage(message, sender) {
       return generateMindmap(payload || {});
     case "dropzone:ingest":
       return ingestDropzoneFile(payload || {});
-    case "dropzone:autofill":
-      return autofillFromDropzoneFields(payload || {});
     case "mission:unified":
       return runUnifiedMission(payload || {});
     case "webmcp:inspect":
@@ -3205,11 +3258,17 @@ function matchControlToProfile(control, profile) {
     ["email", /\b(e-?mail|email\s*address)\b/i, 0.95],
     ["phone", /\b(mobile(?:\s*no\.?)?|phone(?:\s*number)?|contact\s*number|telephone|\btel\b|whatsapp)\b/i, 0.93],
     ["postal_code", /\b(pin\s*code|pincode|zip\s*code|\bzip\b|postal\s*code|postcode|postal-code)\b/i, 0.93],
+    ["education", /\b(education|degree|major|course|qualification|academic\s+background|university|school)\b/i, 0.92],
+    ["experience", /\b(experience|employment\s+history|work\s+history|professional\s+background)\b/i, 0.90],
+    ["skills", /\b(skills?|technologies|tech\s*stack|competencies|expertise)\b/i, 0.91],
+    ["certifications", /\b(certifications?|licenses?|credentials?)\b/i, 0.90],
     ["organization", /\b(college|company|institution|organi[sz]ation|university|school|employer|\borg\b)\b/i, 0.91],
     ["role", /\b(role|job\s*title|position|designation)\b/i, 0.90],
     ["city", /\b(city|town|hometown|address-level2)\b/i, 0.90],
     ["country", /\b(country|nation|country-name)\b/i, 0.90],
     ["website", /\b(website|portfolio|homepage|personal\s*site|\burl\b)\b/i, 0.88],
+    ["projects", /\b(projects?|portfolio\s+projects?)\b/i, 0.88],
+    ["highlights", /\b(achievements?|awards?|highlights?|accomplishments?)\b/i, 0.88],
     ["bio_notes", /\b(bio|notes?|about|summary|comments?|cover\s*letter|message|why\s+do\s+you)\b/i, 0.86],
     ["full_name", /\bname\b/i, 0.72],
   ];
@@ -3323,6 +3382,16 @@ async function findFormAutopilotFrame(tabId) {
   }
 }
 
+function isSecureFormPage(url) {
+  try {
+    const parsed = new URL(String(url || ""));
+    if (parsed.protocol === "https:") return true;
+    return parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname.toLowerCase());
+  } catch (_error) {
+    return false;
+  }
+}
+
 async function inspectFormAutopilot(payload = {}) {
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
@@ -3423,6 +3492,7 @@ async function inspectFormAutopilot(payload = {}) {
     frameId,
     url: tab.url,
     formFrameUrl: inspected.url || tab.url,
+    siteSecure: isSecureFormPage(tab.url) && isSecureFormPage(inspected.url || tab.url),
     formLabel: inspected.formLabel || "Website form",
     mappings: filteredMappings,
     allMappings: mappings,
@@ -3461,6 +3531,8 @@ function toFormReviewResponse(review, status) {
     tabId: review.tabId,
     frameId: review.frameId,
     url: review.url,
+    formFrameUrl: review.formFrameUrl || review.url,
+    siteSecure: Boolean(review.siteSecure),
     formLabel: review.formLabel,
     goal: review.goal,
     persona: review.persona,
@@ -3514,7 +3586,53 @@ async function applyFormAutopilotReview(payload = {}) {
   const checked = await validateFormReviewToken(payload, "review");
   if (!checked.ok) return checked;
   const { review } = checked;
+  if (!review.siteSecure) return { ok: false, error: "Webx fills profile details only on HTTPS websites or the local demo." };
+  if (payload.trustedSite !== true) return { ok: false, error: "Confirm that you recognize and trust this website before filling." };
   if (review.humanGate) return { ok: false, needsHuman: true, error: review.humanGate };
+
+  const refreshed = await inspectFormAutopilot({
+    tabId: review.tabId,
+    frameId: review.frameId,
+    profile: review.profile,
+    allowedFields: review.allowedFields,
+  });
+  if (!refreshed.ok) {
+    formAutopilotReviewState = null;
+    return { ok: false, requiresNewReview: true, error: "The form is no longer visible. Open it again and review it before filling." };
+  }
+  const documentKey = (url) => {
+    try {
+      const parsed = new URL(String(url || ""));
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch (_error) {
+      return "";
+    }
+  };
+  const fieldSignature = (field) => `${field.type}:${field.label}:${field.required}:${(field.options || []).map((option) => `${option.value}=${option.label}`).join("|")}`;
+  const reviewSignature = (item) => JSON.stringify({
+    fields: (item.fields || []).map(fieldSignature),
+    manual: item.manualFields || [],
+    sensitive: item.skippedSensitive || [],
+    humanGate: item.humanGate || "",
+    submitAction: (item.submitButton && item.submitButton.text) || "",
+  });
+  if (!refreshed.siteSecure || documentKey(refreshed.formFrameUrl) !== documentKey(review.formFrameUrl) || reviewSignature(refreshed) !== reviewSignature(review)) {
+    Object.assign(review, refreshed, {
+      token: createFormReviewToken(),
+      stage: "review",
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      fillResults: [],
+      dynamicReviewRequired: true,
+    });
+    formAutopilotReviewState = review;
+    return {
+      ...toFormReviewResponse(review, "review_required"),
+      ok: true,
+      dynamicReviewRequired: true,
+      error: "The website or form changed. Review the updated details and trust this website again before filling.",
+    };
+  }
+
   const byRef = new Map((review.fields || []).map((field) => [field.ref, field]));
   const assignments = [];
   for (const input of Array.isArray(payload.assignments) ? payload.assignments : []) {
@@ -6360,9 +6478,53 @@ async function ingestDropzoneFile(payload = {}) {
   } catch (_e) { }
 
   if (!result || !result.ok) {
+    const extension = filename.split(".").pop().toLowerCase();
+    if (!new Set(["txt", "csv"]).has(extension)) {
+      return {
+        ok: false,
+        error: "The local document reader is unavailable. Run python scripts/start_bridge.py from the Webx project folder, then retry. Your file was not uploaded.",
+      };
+    }
     let text = "";
-    try { text = atob(contentB64.includes(",") ? contentB64.split(",")[1] : contentB64); } catch (_e) { }
-    result = { ok: true, filename, file_kind: filename.split(".").pop() || "txt", text: text.slice(0, 4000), fields: { notes: text.slice(0, 240) }, local: true };
+    try {
+      const encoded = contentB64.includes(",") ? contentB64.split(",")[1] : contentB64;
+      const binary = atob(encoded);
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+      text = new TextDecoder("utf-8").decode(bytes);
+    } catch (_e) { }
+    const fields = {};
+    const capture = (key, pattern) => {
+      const match = text.match(pattern);
+      if (match && match[1]) fields[key] = match[1].trim();
+    };
+    capture("name", /(?:^|\n)\s*(?:full\s+name|name)\s*[:,-]\s*([^\n,]+)/i);
+    capture("email", /(?:^|[\s,;])([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})(?=$|[\s,;])/i);
+    capture("phone", /(?:^|\n)\s*(?:phone|mobile|telephone)\s*[:,-]\s*([^\n,]+)/i);
+    capture("role", /(?:^|\n)\s*(?:title|role|position)\s*[:,-]\s*([^\n,]+)/i);
+    capture("organization", /(?:^|\n)\s*(?:company|employer|organization|organisation)\s*[:,-]\s*([^\n,]+)/i);
+    capture("city", /(?:^|\n)\s*city\s*[:,-]\s*([^\n,]+)/i);
+    for (const [key, pattern] of [
+      ["website", /https?:\/\/(?![^\s]*linkedin\.com|[^\s]*github\.com)[^\s,;]+/i],
+      ["github", /https?:\/\/github\.com\/[^\s,;]+/i],
+      ["linkedin", /https?:\/\/[^\s,;]*linkedin\.com\/[^\s,;]+/i],
+    ]) {
+      const match = text.match(pattern);
+      if (match) fields[key] = match[0].replace(/[.)]+$/, "");
+    }
+    const sectionPatterns = [
+      ["bio_notes", /(?:professional\s+)?(?:summary|profile|objective|about(?:\s+me)?)\s*[:\n]+([\s\S]*?)(?=\n\s*(?:experience|education|skills|certifications?|projects?|achievements?|highlights?)\b|$)/i],
+      ["experience", /(?:work\s+|professional\s+|employment\s+)?experience\s*[:\n]+([\s\S]*?)(?=\n\s*(?:education|skills|certifications?|projects?|achievements?|highlights?)\b|$)/i],
+      ["education", /education\s*[:\n]+([\s\S]*?)(?=\n\s*(?:experience|skills|certifications?|projects?|achievements?|highlights?)\b|$)/i],
+      ["skills", /(?:technical\s+|core\s+|key\s+)?skills\s*[:\n]+([\s\S]*?)(?=\n\s*(?:experience|education|certifications?|projects?|achievements?|highlights?)\b|$)/i],
+      ["certifications", /certifications?\s*[:\n]+([\s\S]*?)(?=\n\s*(?:experience|education|skills|projects?|achievements?|highlights?)\b|$)/i],
+      ["projects", /projects?\s*[:\n]+([\s\S]*?)(?=\n\s*(?:experience|education|skills|certifications?|achievements?|highlights?)\b|$)/i],
+      ["highlights", /(?:achievements?|highlights?)\s*[:\n]+([\s\S]*?)(?=\n\s*(?:experience|education|skills|certifications?|projects?)\b|$)/i],
+    ];
+    for (const [key, pattern] of sectionPatterns) {
+      const match = text.match(pattern);
+      if (match && match[1]) fields[key] = match[1].replace(/\s+/g, " ").trim().slice(0, 1600);
+    }
+    result = { ok: true, filename, file_kind: extension, text: text.slice(0, 12000), fields, local: true };
   }
 
   const rb = loopState.receiptBuilder || new WebxReceipt.ReceiptBuilder("Webx Dropzone");
@@ -6381,31 +6543,6 @@ async function ingestDropzoneFile(payload = {}) {
   loopState.receiptBuilder = rb;
   loopState.lastReceipt = receipt;
   return { ...result, receipt };
-}
-
-async function autofillFromDropzoneFields(payload = {}) {
-  const fields = payload.fields || {};
-  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
-  if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
-  await ensureContentScript(tab.id);
-  const inspected = await sendToTab(tab.id, "autopilot:inspect");
-  const domFields = (inspected && inspected.fields) || [];
-  const bindings = [];
-  for (const df of domFields) {
-    if (df.isSensitive || df.type === "password") continue;
-    const hint = `${df.name || ""} ${df.id || ""} ${df.label || ""} ${df.placeholder || ""}`.toLowerCase();
-    let val = "";
-    if (/email/.test(hint) && fields.email) val = fields.email;
-    else if (/(phone|mobile|tel)/.test(hint) && fields.phone) val = fields.phone;
-    else if (/(name|full)/.test(hint) && fields.name) val = fields.name;
-    else if (/(address|city)/.test(hint) && fields.address) val = fields.address;
-    else if (/(id|roll|gst|pan|order)/.test(hint) && fields.id_number) val = fields.id_number;
-    else if (/(note|comment|product)/.test(hint) && fields.notes) val = fields.notes;
-    if (val) bindings.push({ selector: df.selector, fieldKey: df.fieldKey || df.name || "dropzone", value: val });
-  }
-  if (!bindings.length) return { ok: false, error: "No matching non-sensitive form fields found." };
-  const fillRes = await sendToTab(tab.id, "autopilot:fill", { bindings });
-  return { ok: true, filledCount: bindings.length, fillRes };
 }
 
 async function runUnifiedMission(payload = {}) {
@@ -6868,10 +7005,8 @@ async function executeVoiceCommand(payload = {}) {
           const n = (r && r.disarmedCheckboxes ? r.disarmedCheckboxes.length : 0);
           actionPill = `✓ Disarmed ${n} trap${n === 1 ? "" : "s"}`;
         } else if (cmd === "fill_form") {
-          // Enforce Policy Gate: autofill requires local vault/dropzone & never auto-submits
-          const r = await autofillFromDropzoneFields({ tabId: activeTab.id }).catch(() => null);
-          actionPill = (r && r.ok) ? `✓ Filled ${r.filledCount || 0} fields (not submitted)` : "! No saved form fields";
-          if (!r || !r.ok) spokenReply = (r && r.error) || "Drop a file or save vault details first to fill this form.";
+          actionPill = "! Review required";
+          spokenReply = "Open the Webx Vault and choose Review this page's form. Review and approve the suggested values before filling.";
         } else if (cmd === "comfort_lens") {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleComfort", payload: {} });
           actionPill = "✓ Toggled Comfort Lens";

@@ -22,20 +22,89 @@ _AMOUNT_RE = re.compile(r"(?:₹|Rs\.?|INR|\$|€)\s*[\d,]+(?:\.\d{1,2})?", re.I
 _ID_RE = re.compile(r"\b(?:ORD|INV|ID|PAN|GST|REG|ROLL)[-_#:\s]?([A-Z0-9]{4,18})\b", re.I)
 _NAME_RE = re.compile(r"(?:^|\n)\s*(?:Name|Full\s+Name|Applicant|Customer)\s*[:\-]\s*([A-Za-z][A-Za-z\s.]{1,50})", re.I)
 _ADDR_RE = re.compile(r"(?:^|\n)\s*(?:Address|Location|City)\s*[:\-]\s*([^\n]{4,120})", re.I)
+_LABELED_ROLE_RE = re.compile(r"(?:^|\n)\s*(?:Title|Role|Position|Professional\s+Title)\s*[:\-]\s*([^\n]{2,100})", re.I)
+_LABELED_ORG_RE = re.compile(r"(?:^|\n)\s*(?:Company|Employer|Organization|Organisation)\s*[:\-]\s*([^\n]{2,120})", re.I)
+
+_RESUME_SECTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("bio_notes", re.compile(r"^(?:professional\s+)?(?:summary|profile|objective|about(?:\s+me)?)\b", re.I)),
+    ("experience", re.compile(r"^(?:(?:work|professional|employment)\s+)?experience\b|^employment\s+history\b", re.I)),
+    ("education", re.compile(r"^(?:education|academic\s+background|qualifications?)\b", re.I)),
+    ("skills", re.compile(r"^(?:(?:technical|core|key)\s+)?skills\b|^technologies\b|^competencies\b", re.I)),
+    ("certifications", re.compile(r"^(?:certifications?|licenses?|credentials?)\b", re.I)),
+    ("projects", re.compile(r"^(?:selected\s+)?projects?\b|^portfolio\s+projects?\b", re.I)),
+    ("highlights", re.compile(r"^(?:key\s+)?(?:achievements?|highlights?|accomplishments?|awards?)\b", re.I)),
+)
+
+
+def _resume_section_values(text: str) -> dict[str, str]:
+    lines = [line.strip() for line in str(text or "").splitlines()]
+    found: dict[str, str] = {}
+    for index, line in enumerate(lines):
+        heading = re.sub(r"^[\W_]+|[\W_]+$", "", line).strip()
+        match = next((field for field, pattern in _RESUME_SECTIONS if pattern.match(heading)), None)
+        if not match:
+            continue
+        body: list[str] = []
+        for candidate in lines[index + 1 :]:
+            candidate_heading = re.sub(r"^[\W_]+|[\W_]+$", "", candidate).strip()
+            if any(pattern.match(candidate_heading) for _, pattern in _RESUME_SECTIONS):
+                break
+            if candidate:
+                body.append(candidate)
+        value = re.sub(r"\s+", " ", " ".join(body)).strip()
+        if value:
+            limit = 1600 if match == "experience" else 1000 if match in ("education", "projects", "certifications") else 700
+            found.setdefault(match, value[:limit])
+    return found
+
+
+def _resume_name(text: str) -> str:
+    if match := _NAME_RE.search(text):
+        return match.group(1).strip()
+    ignored = {
+        "resume", "curriculum vitae", "professional summary", "work experience",
+        "professional experience", "education", "skills", "projects", "contact",
+    }
+    for raw_line in str(text or "").splitlines()[:12]:
+        line = re.sub(r"\s+", " ", raw_line).strip(" \t|,;:-")
+        if not line or line.lower() in ignored or len(line) > 64:
+            continue
+        if _EMAIL_RE.search(line) or _PHONE_RE.search(line) or re.search(r"https?://|www\.", line, re.I):
+            continue
+        words = line.split()
+        if 2 <= len(words) <= 5 and re.fullmatch(r"[A-Za-zÀ-ÖØ-öø-ÿ.'’-]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ.'’-]+){1,4}", line):
+            return line
+    return ""
 
 
 def extract_form_fields_from_text(text: str) -> dict[str, str]:
     """Deterministically extract structured form fields from ingested text."""
     s = str(text or "")
     fields: dict[str, str] = {}
-    if m := _NAME_RE.search(s):
-        fields["name"] = m.group(1).strip()
+    if name := _resume_name(s):
+        fields["name"] = name
     if m := _EMAIL_RE.search(s):
         fields["email"] = m.group(0).strip()
     if m := _PHONE_RE.search(s):
         fields["phone"] = m.group(0).strip()
     if m := _ADDR_RE.search(s):
         fields["address"] = m.group(1).strip()
+    if m := _LABELED_ROLE_RE.search(s):
+        fields["role"] = m.group(1).strip()
+    if m := _LABELED_ORG_RE.search(s):
+        fields["organization"] = m.group(1).strip()
+    urls = re.findall(r"(?:https?://|www\.)[^\s<>\])},;]+", s, re.I)
+    for raw_url in urls:
+        url = raw_url.rstrip(".,)")
+        normalized = url if url.lower().startswith(("http://", "https://")) else f"https://{url}"
+        lowered = normalized.lower()
+        if "linkedin.com/" in lowered and "linkedin" not in fields:
+            fields["linkedin"] = normalized
+        elif "github.com/" in lowered and "github" not in fields:
+            fields["github"] = normalized
+        elif "linkedin.com" not in lowered and "github.com" not in lowered and "website" not in fields:
+            fields["website"] = normalized
+    fields.update(_resume_section_values(s))
     if m := _ID_RE.search(s):
         fields["id_number"] = m.group(0).strip()
     if m := _AMOUNT_RE.search(s):
@@ -142,8 +211,10 @@ class DocDropzoneEngine:
             fields: dict[str, str] = {"notes": f"Uploaded image: {fname}"}
             text = ""
             prompt = (
-                "Extract any visible form fields or receipt details from this photo as JSON: "
-                '{"name": string, "email": string, "phone": string, "address": string, "id_number": string, "amount": string, "notes": string}.'
+                "Extract visible resume profile details or receipt fields from this photo as JSON. "
+                "Use only fields that are clearly present: name, email, phone, address, role, organization, "
+                "linkedin, github, website, education, experience, skills, certifications, projects, "
+                "highlights, summary, id_number, amount, notes. Values must be strings."
             )
             req = {
                 "model": self.model,
@@ -158,9 +229,10 @@ class DocDropzoneEngine:
                 raw_txt = str(((data or {}).get("message") or {}).get("content") or "")
                 parsed = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt.strip(), flags=re.I))
                 if isinstance(parsed, dict):
-                    for k in ("name", "email", "phone", "address", "id_number", "amount", "notes"):
+                    for k in ("name", "email", "phone", "address", "role", "organization", "linkedin", "github", "website", "education", "experience", "skills", "certifications", "projects", "highlights", "summary", "id_number", "amount", "notes"):
                         if parsed.get(k):
-                            fields[k] = str(parsed[k]).strip()
+                            target_key = "bio_notes" if k == "summary" else k
+                            fields[target_key] = str(parsed[k]).strip()
                     text = fields.get("notes") or ", ".join(f"{k}: {v}" for k, v in fields.items() if v)
             except Exception:
                 pass
