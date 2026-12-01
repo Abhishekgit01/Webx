@@ -91,11 +91,45 @@
     }, 60);
   }
 
-  function onClick(ev) { recordEvent("click", ev.target); }
+  function resolveClickTarget(ev) {
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+    const raw = (path.length && path[0] && path[0].nodeType === 1 ? path[0] : ev.target);
+    if (raw && raw.closest) {
+      const hit = raw.closest('a, button, input, select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="option"]');
+      if (hit) return hit;
+    }
+    for (const node of path) {
+      if (node && node.nodeType === 1 && node.matches && node.matches('a, button, input, select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="option"]')) {
+        return node;
+      }
+    }
+    return raw;
+  }
+
+  function flushPendingInput(el) {
+    if (!el || el.nodeType !== 1) return;
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") {
+      recordEvent("input", el, { value: String(el.value || "") });
+    }
+  }
+
+  function onClick(ev) { recordEvent("click", resolveClickTarget(ev)); }
   function onInput(ev) { recordEvent("input", ev.target, { value: ev.target && ev.target.value !== undefined ? String(ev.target.value) : "" }); }
   function onChange(ev) { recordEvent("change", ev.target, { value: ev.target && ev.target.value !== undefined ? String(ev.target.value) : "" }); }
-  function onSubmit(ev) { recordEvent("submit", ev.target); }
-  function onKeydown(ev) { if (ev.key === "Enter") recordEvent("key", ev.target, { key: "Enter" }); }
+  function onSubmit(ev) {
+    const form = ev.target && ev.target.closest ? ev.target.closest("form") : ev.target;
+    if (form && form.querySelectorAll) {
+      form.querySelectorAll("input, textarea").forEach((inp) => { if (inp.value) flushPendingInput(inp); });
+    }
+    recordEvent("submit", ev.target);
+  }
+  function onKeydown(ev) {
+    if (ev.key === "Enter") {
+      flushPendingInput(ev.target);
+      recordEvent("key", ev.target, { key: "Enter" });
+    }
+  }
 
   function start(initialNarration = "", opts = {}) {
     if (typeof opts.onEvent === "function") onEventCb = opts.onEvent;

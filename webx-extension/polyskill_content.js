@@ -134,7 +134,12 @@
       return false;
     }
 
-    if (msg.type === "polyskill:demoStart") {
+    if (msg.type === "polyskill:ping") {
+      sendResponse({ ok: true, top: true });
+      return false;
+    }
+
+    if (msg.type === "polyskill:demoStart" || msg.type === "polyskill:recorderStart") {
       const rec = root.__polySkillRecorder;
       sendResponse(rec ? rec.start(p.narration || "", {
         onEvent: (entry) => { sendWorker("polyskill:demoAppendEvent", { event: entry }); },
@@ -152,7 +157,7 @@
       return false;
     }
 
-    if (msg.type === "polyskill:demoStopLocal") {
+    if (msg.type === "polyskill:demoStopLocal" || msg.type === "polyskill:flushRecorder") {
       const rec = root.__polySkillRecorder;
       sendResponse(rec ? rec.stop() : { ok: false, events: [] });
       return false;
