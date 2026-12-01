@@ -4041,6 +4041,19 @@
     }, delayMs);
   }
 
+  if (window.top === window) {
+    document.addEventListener("keydown", (e) => {
+      const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
+      if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
+          window.__webxOverlay.toggleAmbientVoice();
+        }
+      }
+    }, true);
+  }
+
   if (window.top === window && !isAmbientSkippedPage()) {
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", () => scheduleAmbientDetect(400), { once: true });
@@ -4048,14 +4061,6 @@
       scheduleAmbientDetect(400);
     }
     window.addEventListener("popstate", () => scheduleAmbientDetect(400), { passive: true });
-    window.addEventListener("keydown", (e) => {
-      if (e.shiftKey && e.key === "PageUp" && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        e.preventDefault();
-        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
-          window.__webxOverlay.toggleAmbientVoice();
-        }
-      }
-    }, true);
     let lastAmbientUrl = location.href;
     setInterval(() => {
       if (location.href !== lastAmbientUrl) {

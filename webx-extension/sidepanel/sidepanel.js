@@ -5044,6 +5044,12 @@ async function init() {
   }
 
   window.addEventListener("keydown", (e) => {
+    const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
+    if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      if ($("jarvis-orb-btn")) $("jarvis-orb-btn").click();
+      return;
+    }
     if (e.key === "Escape" && $("approval-sheet") && !$("approval-sheet").hidden) {
       e.preventDefault();
       if ($("approval-cancel")) $("approval-cancel").click();
