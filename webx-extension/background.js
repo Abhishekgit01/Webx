@@ -526,32 +526,36 @@ async function resolveSourceTab(preferredId) {
   return tab;
 }
 
-async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
+async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT, frameId = null) {
   const message = { __webx: true, type, payload: payload || {} };
-  return withTimeout(chrome.tabs.sendMessage(tabId, message), timeout, `The page did not answer "${type}" in time.`);
+  const pending = frameId === null
+    ? chrome.tabs.sendMessage(tabId, message)
+    : chrome.tabs.sendMessage(tabId, message, { frameId });
+  return withTimeout(pending, timeout, `The page did not answer "${type}" in time.`);
 }
 
-async function injectContentScript(tabId) {
+async function injectContentScript(tabId, frameId = null) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["superpowers_ui.js", "overlay.js", "content.js"] });
+    const target = frameId === null ? { tabId } : { tabId, frameIds: [frameId] };
+    await chrome.scripting.executeScript({ target, files: ["superpowers_ui.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
 }
 
-async function ensureContentScript(tabId) {
+async function ensureContentScript(tabId, frameId = null) {
   try {
-    const response = await tabMessage(tabId, "ping", null, 3500);
+    const response = await tabMessage(tabId, "ping", null, 3500, frameId);
     if (response && response.ok) return response;
   } catch (_error) {
     // Inject below, then retry the ping.
   }
 
-  await injectContentScript(tabId);
+  await injectContentScript(tabId, frameId);
   for (let attempt = 0; attempt < 8; attempt += 1) {
     await sleep(attempt === 0 ? 120 : 240);
     try {
-      const response = await tabMessage(tabId, "ping", null, 3000);
+      const response = await tabMessage(tabId, "ping", null, 3000, frameId);
       if (response && response.ok) return response;
     } catch (_error) {
       // Keep retrying for partly rendered tabs.
@@ -560,13 +564,13 @@ async function ensureContentScript(tabId) {
   throw new Error("The page did not accept the Webx content script. Reload the tab and try again.");
 }
 
-async function sendToTab(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
+async function sendToTab(tabId, type, payload, timeout = MESSAGE_TIMEOUT, frameId = null) {
   try {
-    return await tabMessage(tabId, type, payload, timeout);
+    return await tabMessage(tabId, type, payload, timeout, frameId);
   } catch (error) {
     log("warn", `Message ${type} failed; injecting the content script and retrying`, messageOf(error, 120));
-    await ensureContentScript(tabId);
-    return tabMessage(tabId, type, payload, timeout);
+    await ensureContentScript(tabId, frameId);
+    return tabMessage(tabId, type, payload, timeout, frameId);
   }
 }
 
@@ -3275,10 +3279,55 @@ function matchControlToTask(control, goal) {
   return null;
 }
 
+async function findFormAutopilotFrame(tabId) {
+  try {
+    const frames = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: () => {
+        const visible = (el) => {
+          if (!el || el.hidden) return false;
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 1 && rect.height > 1;
+        };
+        const fillable = (root) => Array.from(root.querySelectorAll("input, textarea, select"))
+          .filter((el) => visible(el) && !["hidden", "submit", "button", "reset", "image"].includes(String(el.type || "").toLowerCase()));
+        const roots = Array.from(document.querySelectorAll("form, [role='form']")).filter(visible);
+        let score = 0;
+        for (const root of roots) {
+          const fields = fillable(root);
+          score = Math.max(score, fields.length + fields.filter((el) => el.required || el.getAttribute("aria-required") === "true").length);
+        }
+        if (!score) {
+          const scopes = Array.from(document.querySelectorAll("main, [role='main'], article, [role='dialog'], section"));
+          if (document.body) scopes.push(document.body);
+          for (const root of scopes.filter(visible)) {
+            const fields = fillable(root).filter((el) => !el.closest("form, [role='form']"));
+            const required = fields.some((el) => el.required || el.getAttribute("aria-required") === "true");
+            const hasAction = Array.from(root.querySelectorAll("button, input[type='submit'], [role='button']"))
+              .some((el) => visible(el) && /(submit|apply|register|send|save|continue|sign\s*up|book|request)/i.test(el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || ""));
+            if (fields.length >= 2 || (required && hasAction)) score = Math.max(score, fields.length + (required ? 1 : 0) + (hasAction ? 1 : 0));
+          }
+        }
+        return score;
+      },
+    });
+    const candidate = (frames || [])
+      .filter((frame) => Number.isInteger(frame.frameId) && Number(frame.result) > 0)
+      .sort((a, b) => Number(b.result) - Number(a.result))[0];
+    return candidate ? candidate.frameId : 0;
+  } catch (error) {
+    log("warn", "Could not scan form frames; checking the main page frame", messageOf(error, 160));
+    return 0;
+  }
+}
+
 async function inspectFormAutopilot(payload = {}) {
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
-  await ensureContentScript(tab.id);
+  const frameId = Number.isInteger(payload.frameId) ? payload.frameId : await findFormAutopilotFrame(tab.id);
+  await ensureContentScript(tab.id, frameId);
 
   let profile = payload.profile;
   if (!profile) {
@@ -3286,8 +3335,14 @@ async function inspectFormAutopilot(payload = {}) {
     profile = stored.webxProfileVault || {};
   }
 
-  const inspected = await sendToTab(tab.id, "form:inspectControls", { heal: true }, 5000);
-  if (!inspected || !inspected.ok) return { ok: false, error: "Could not inspect form controls." };
+  const inspected = await sendToTab(tab.id, "form:inspectControls", { heal: true }, 5000, frameId);
+  if (!inspected || !inspected.ok) {
+    const reason = inspected && typeof inspected.error === "string" ? inspected.error.trim() : "";
+    return {
+      ok: false,
+      error: reason || "The page did not return form controls. Reload the page and try again.",
+    };
+  }
 
   const mappings = [];
   const skippedSensitive = [];
@@ -3365,7 +3420,9 @@ async function inspectFormAutopilot(payload = {}) {
   return {
     ok: true,
     tabId: tab.id,
-    url: inspected.url || tab.url,
+    frameId,
+    url: tab.url,
+    formFrameUrl: inspected.url || tab.url,
     formLabel: inspected.formLabel || "Website form",
     mappings: filteredMappings,
     allMappings: mappings,
@@ -3402,6 +3459,7 @@ function toFormReviewResponse(review, status) {
     status,
     reviewToken: review.token,
     tabId: review.tabId,
+    frameId: review.frameId,
     url: review.url,
     formLabel: review.formLabel,
     goal: review.goal,
@@ -3424,6 +3482,7 @@ async function prepareFormAutopilot(payload = {}) {
   const review = {
     ...inspected,
     token: createFormReviewToken(),
+    frameId: inspected.frameId,
     goal: String(payload.goal || "Fill the form on this page").trim().slice(0, 240),
     persona: String(payload.persona || "Active profile").slice(0, 80),
     allowedFields: Array.isArray(payload.allowedFields) ? payload.allowedFields.slice() : null,
@@ -3471,8 +3530,8 @@ async function applyFormAutopilotReview(payload = {}) {
   }
   if (!assignments.length) return { ok: false, error: "No fields were selected to fill. Edit a value or choose a form option first." };
 
-  await ensureContentScript(review.tabId);
-  const filled = await sendToTab(review.tabId, "form:fillAutopilot", { assignments }, 7000);
+  await ensureContentScript(review.tabId, review.frameId);
+  const filled = await sendToTab(review.tabId, "form:fillAutopilot", { assignments }, 7000, review.frameId);
   if (!filled || !filled.ok) return { ok: false, error: (filled && filled.error) || "The page did not accept the reviewed values." };
   review.fillResults = filled.results || [];
   review.fieldsShared = Array.from(new Set(assignments.map((item) => item.profileField).filter((field) => field !== "user_review")));
@@ -3481,6 +3540,7 @@ async function applyFormAutopilotReview(payload = {}) {
     await new Promise((resolve) => setTimeout(resolve, 250));
     const updated = await inspectFormAutopilot({
       tabId: review.tabId,
+      frameId: review.frameId,
       profile: review.profile,
       allowedFields: review.allowedFields,
     });
@@ -3533,8 +3593,8 @@ async function submitFormAutopilotReview(payload = {}) {
     return { ok: false, needsHuman: true, error: review.humanGate || "This form contains a sensitive field. Complete and submit it manually in the browser." };
   }
   if (!review.submitButton) return { ok: false, error: "No submit button was detected. Review the completed fields and submit in the browser." };
-  await ensureContentScript(review.tabId);
-  const validation = await sendToTab(review.tabId, "form:validateAutopilot", null, 5000);
+  await ensureContentScript(review.tabId, review.frameId);
+  const validation = await sendToTab(review.tabId, "form:validateAutopilot", null, 5000, review.frameId);
   if (!validation || !validation.ok) return { ok: false, error: (validation && validation.error) || "Could not validate the current form." };
   if (!validation.valid) {
     return {
@@ -3546,7 +3606,7 @@ async function submitFormAutopilotReview(payload = {}) {
     };
   }
   review.stage = "submitting";
-  const result = await tabMessage(review.tabId, "form:submitAutopilot", { submitRef: review.submitButton.ref }, 8000);
+  const result = await tabMessage(review.tabId, "form:submitAutopilot", { submitRef: review.submitButton.ref }, 8000, review.frameId);
   review.submitResult = result || { ok: false, pending: true, error: "The page did not return a submission result." };
   review.stage = result && result.verified ? "verified" : "submit_pending";
   if (result && result.verified) formAutopilotReviewState = null;

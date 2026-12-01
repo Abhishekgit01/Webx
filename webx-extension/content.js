@@ -2216,7 +2216,27 @@
       })
       .filter((item) => item.fields.length > 0)
       .sort((a, b) => b.score - a.score);
-    return candidates[0] || null;
+    if (candidates.length) return candidates[0];
+
+    // Some single-page sites render a form-like group without a <form> or
+    // [role="form"] wrapper. Fall back to the main visible content only when
+    // it has multiple fields, or a required field and a submit-like action.
+    const roots = Array.from(document.querySelectorAll("main, [role='main'], article, [role='dialog'], section"))
+      .filter(isVisible);
+    if (isVisible(document.body)) roots.push(document.body);
+    const fallbackCandidates = roots.map((root) => {
+      const fields = Array.from(root.querySelectorAll("input, textarea, select"))
+        .filter((el) => isVisible(el) && !el.closest("form, [role='form']") &&
+          !["hidden", "submit", "button", "reset", "image"].includes(String(el.type || "").toLowerCase()));
+      const actions = Array.from(root.querySelectorAll("button, input[type='submit'], [role='button']"))
+        .filter((el) => isVisible(el) && /(submit|apply|register|send|save|continue|sign\s*up|book|request)/i.test(buttonText(el)));
+      const score = fields.length + fields.filter((el) => el.required || el.getAttribute("aria-required") === "true").length;
+      if (!fields.length || (fields.length < 2 && !(actions.length && fields.some((el) => el.required || el.getAttribute("aria-required") === "true")))) {
+        return null;
+      }
+      return { form: root, fields, score: score + (actions.length ? 1 : 0), synthetic: true };
+    }).filter(Boolean).sort((a, b) => b.score - a.score);
+    return fallbackCandidates[0] || null;
   }
 
   function controlOptionLabel(el) {
@@ -3712,6 +3732,29 @@
       });
     } catch (error) {
       log("error", "Message listener could not start", error);
+    }
+  } else {
+    const frameFormMessages = new Set([
+      "ping",
+      "form:inspectControls",
+      "form:fillAutopilot",
+      "form:validateAutopilot",
+      "form:submitAutopilot",
+    ]);
+    try {
+      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (!message || message.__webx !== true || !frameFormMessages.has(message.type)) return false;
+        Promise.resolve()
+          .then(() => handleMessage(message.type, message.payload || {}))
+          .then((result) => sendResponse(result || { ok: true }))
+          .catch((error) => {
+            log("error", `Command ${message.type} failed`, error);
+            sendResponse({ ok: false, error: messageOf(error) });
+          });
+        return true;
+      });
+    } catch (error) {
+      log("error", "Form message listener could not start", error);
     }
   }
 
