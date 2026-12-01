@@ -136,3 +136,77 @@ def test_grounding_strictly_blocked_on_pii_zero_egress():
     assert res_phone["grounded"] is False
     assert res_phone["grounding_skipped_reason"] == "pii_detected"
     assert outbound_calls == []
+
+
+def test_clean_search_query_preserves_meaningful_words_and_strips_boilerplate():
+    from webx.circle_grounding import clean_search_query
+
+    raw = "You Know I'm Something Of A _ Myself Meme Template - Brave Search"
+    cleaned = clean_search_query(raw)
+    assert cleaned == "You Know I'm Something Of A Myself"
+    assert not cleaned.lower().startswith("meme ")
+
+
+def test_relevance_gate_rejects_doge_mismatch_and_accepts_spiderman():
+    from webx.circle_grounding import ground_entity
+
+    def fake_http_get(url, _headers=None, _timeout=4.0):
+        if "wikipedia.org/w/api.php" in url:
+            return {
+                "query": {
+                    "search": [
+                        {"title": "Doge (meme)", "snippet": "Doge is an Internet meme starring a Shiba Inu dog."},
+                        {"title": "You Know, I'm Something of a Scientist Myself", "snippet": "Spoken by Willem Dafoe as Norman Osborn in Spider-Man."},
+                    ]
+                }
+            }
+        if "wikipedia.org/api/rest_v1/page/summary/You_Know" in url:
+            return {
+                "title": "You Know, I'm Something of a Scientist Myself",
+                "description": "Catchphrase spoken by Norman Osborn",
+                "extract": "Spoken by Willem Dafoe as Norman Osborn in the 2002 film Spider-Man.",
+                "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Norman_Osborn"}},
+            }
+        return {}
+
+    def fake_http_get_text(url, _headers=None, _timeout=4.0):
+        return ""
+
+    res = ground_entity(
+        "You Know I'm Something Of A Myself",
+        http_get=fake_http_get,
+        http_get_text=fake_http_get_text,
+    )
+    assert res["grounded"] is True
+    assert all("Doge" not in s.get("title", "") for s in res["sources"])
+    assert any("Willem Dafoe" in snip or "Norman Osborn" in snip for snip in res["snippets"])
+
+
+def test_ddg_html_parser_extracts_clean_results_and_blocks_pii():
+    from webx.circle_grounding import ground_entity, parse_ddg_html_results
+
+    sample_html = """
+    <html><body>
+      <div class="result results_links">
+        <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fknowyourmeme.com%2Fmemes%2Fyou-know-im-something-of-a-scientist-myself">You Know, I'm Something of a Scientist Myself | Know Your Meme</a>
+        <a class="result__snippet">Line spoken by Willem Dafoe as Norman Osborn in Spider-Man (2002).</a>
+      </div>
+    </body></html>
+    """
+    parsed = parse_ddg_html_results(sample_html, limit=3)
+    assert len(parsed) == 1
+    assert parsed[0]["title"] == "You Know, I'm Something of a Scientist Myself | Know Your Meme"
+    assert "Willem Dafoe" in parsed[0]["snippet"]
+    assert parsed[0]["url"] == "https://knowyourmeme.com/memes/you-know-im-something-of-a-scientist-myself"
+
+    text_calls = []
+
+    def fail_text(url, _headers=None, _timeout=4.0):
+        text_calls.append(url)
+        return sample_html
+
+    pii_res = ground_entity("email bob@example.com about this", http_get_text=fail_text)
+    assert pii_res["grounded"] is False
+    assert pii_res["grounding_skipped_reason"] == "pii_detected"
+    assert text_calls == []
+

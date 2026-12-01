@@ -460,7 +460,7 @@ class VisionExplainEngine:
             ],
             "options": {
                 "num_ctx": 2048,
-                "num_predict": 160,
+                "num_predict": 100,
                 "temperature": 0.1,
             },
         }
@@ -484,8 +484,9 @@ class VisionExplainEngine:
         q_block = f"\nUser question: {question.strip()}" if question.strip() else ""
 
         sys_rule = (
-            "Answer directly in 2-3 sentences naming who/what is shown and its origin ONLY if supported by "
-            "the verified snippets or visible text. Never invent actor/YouTuber names. "
+            "Use ONLY the verified snippets that actually match the image/caption. "
+            "Name the exact actor, character, movie/show, or origin if present in the snippets. "
+            "Never invent unrelated memes or names. "
             "If no verified match exists, describe only what is visibly shown."
             f"{lang_hint}"
         )
@@ -508,7 +509,7 @@ class VisionExplainEngine:
             ],
             "options": {
                 "num_ctx": 2048,
-                "num_predict": 160,
+                "num_predict": 110,
                 "temperature": 0.1,
             },
         }
