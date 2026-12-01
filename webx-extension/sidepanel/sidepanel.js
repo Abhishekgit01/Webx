@@ -5022,6 +5022,10 @@ function bindEvents() {
     return ctx;
   }
   window.__webxRefreshProactiveContext = refreshProactiveContext;
+  window.__webxRefreshPageBrief = refreshPageBrief;
+  window.__webxRenderProactiveCtx = () => {
+    if (activeProactiveCtx) renderProactiveContext(activeProactiveCtx);
+  };
 
   if (chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg) => {
@@ -5179,7 +5183,10 @@ async function init() {
     if ($("tab-live")) $("tab-live").textContent = t("tab_live");
     if ($("tab-vault")) $("tab-vault").textContent = t("tab_vault");
     if ($("tab-skills")) $("tab-skills").textContent = t("tab_skills");
-    if ($("voice-toggle-btn")) $("voice-toggle-btn").textContent = t(voiceEnabled ? "voice_on" : "voice_off");
+    if ($("voice-toggle-btn")) {
+      const vOn = $("voice-toggle-btn").getAttribute("aria-pressed") !== "false";
+      $("voice-toggle-btn").textContent = t(vOn ? "voice_on" : "voice_off");
+    }
     if ($("site-pause-toggle-btn")) {
       const paused = $("site-pause-toggle-btn").getAttribute("aria-pressed") === "true";
       $("site-pause-toggle-btn").textContent = t(paused ? "paused_site" : "pause_site");
@@ -5202,7 +5209,7 @@ async function init() {
     if ($("proactive-progress-label") && $("proactive-progress-row") && $("proactive-progress-row").hidden) {
       $("proactive-progress-label").textContent = t("working");
     }
-    if (activeProactiveCtx) renderProactiveContext(activeProactiveCtx);
+    if (typeof window.__webxRenderProactiveCtx === "function") window.__webxRenderProactiveCtx();
     if ($("page-brief-title")) $("page-brief-title").textContent = t("page_brief");
     if ($("refresh-brief-btn")) $("refresh-brief-btn").textContent = t("refresh_brief");
     if ($("state-label") && $("state-pill") && $("state-pill").dataset.state === "idle") {
@@ -5266,8 +5273,8 @@ async function init() {
         langBtn.title = `Language: ${meta.name}`;
         if (ui.settings) ui.settings.webx_lang = code;
         applySidepanelI18n();
-        if (shouldRefreshBrief) {
-          refreshPageBrief().catch(() => { });
+        if (shouldRefreshBrief && typeof window.__webxRefreshPageBrief === "function") {
+          window.__webxRefreshPageBrief().catch(() => { });
         }
       } finally {
         syncingLang = false;
