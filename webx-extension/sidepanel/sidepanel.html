@@ -573,38 +573,44 @@
       <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault" hidden>
         <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
           <div class="card-head">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <h2 id="form-autopilot-title">Form Autopilot</h2>
-              <span class="tag" id="vault-lock-badge">Unlocked</span>
+            <h2 id="form-autopilot-title">Apply to a form</h2>
+          </div>
+          <p class="field-note form-autopilot-intro">Save your details once. Webx will match them to forms on the pages you open, show you what it plans to fill, and wait for your approval before submitting.</p>
+          <button class="btn-primary form-start-button" id="fill-form-autopilot-btn" type="button">Find form on this page</button>
+          <section id="autopilot-mapping" class="autopilot-review" hidden aria-live="polite" aria-labelledby="autopilot-review-title">
+            <div class="autopilot-review-head">
+              <div>
+                <p class="field-note" id="autopilot-review-status">Looking for a form</p>
+                <h3 id="autopilot-review-title">Review this form</h3>
+              </div>
+              <button class="text-button" id="autopilot-takeover-btn" type="button">Show page</button>
             </div>
-            <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Review Form</button>
-          </div>
-          <div class="action-row" style="margin-bottom:8px;">
-            <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase (e.g. demo1234)"
-              aria-label="Vault passphrase" />
-            <button class="btn-secondary" id="vault-unlock-btn" type="button">Lock</button>
-            <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load Demo Vault</button>
-          </div>
-          <div class="action-row" style="margin-bottom:8px;">
-            <label for="vault-persona-select" class="field-note">Persona:</label>
-            <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
-              <option value="Student / Hackathon">Student / Hackathon</option>
-              <option value="Job Seeker">Job Seeker</option>
-              <option value="Shopping">Shopping</option>
-            </select>
-            <button class="text-button" id="firewall-inspect-btn" type="button">Check Fields</button>
-          </div>
-          <div id="field-firewall-box" class="firewall-box" hidden>
-            <div class="field-note" style="margin-bottom:4px;">Per-Site Field Firewall (uncheck to block):</div>
-            <div id="firewall-fields-list" class="firewall-list"></div>
+            <ol class="autopilot-progress" aria-label="Form filling steps">
+              <li data-form-step="review">Review your information</li>
+              <li data-form-step="fill">Fill the form</li>
+              <li data-form-step="submit">Approve submission</li>
+            </ol>
+            <p class="field-note" id="autopilot-review-context"></p>
+            <div id="autopilot-review-warnings"></div>
+            <div id="autopilot-review-fields" class="autopilot-review-fields"></div>
+            <div class="autopilot-review-actions" id="autopilot-review-actions"></div>
+          </section>
+        </section>
+
+        <section class="card profile-card" id="profile-card" aria-labelledby="profile-title">
+          <div class="card-head">
+            <div>
+              <h2 id="profile-title">Your saved profile</h2>
+              <p class="field-note" id="profile-summary">Add your details once; Webx keeps them in this browser.</p>
+            </div>
+            <button class="btn-secondary" id="profile-edit-btn" type="button">Add your details</button>
+            <span class="tag" id="vault-lock-badge">Profile</span>
           </div>
           <details id="profile-vault-details">
-            <summary
-              style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-              Local Profile Vault (AES-256-GCM)</summary>
+            <summary>Edit saved information</summary>
             <div class="action-row" style="margin:8px 0;">
-              <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
-              <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
+              <button class="btn-secondary" id="load-demo-profile-btn" type="button">Use sample profile</button>
+              <button class="btn-primary" id="save-profile-vault-btn" type="button">Save my profile</button>
             </div>
             <div class="vault-grid">
               <label class="vault-field"><span>Full name</span><input id="pv-full_name" type="text" /></label>
@@ -628,32 +634,39 @@
                   rows="2"></textarea></label>
             </div>
           </details>
-          <details id="data-ledger-details" style="margin-top:6px;">
-            <summary
-              style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-              Where My Data Went (Ledger)</summary>
-            <div id="data-ledger-list"></div>
-          </details>
-          <section id="autopilot-mapping" class="autopilot-review" hidden aria-live="polite" aria-labelledby="autopilot-review-title">
-            <div class="autopilot-review-head">
-              <div>
-                <p class="field-note" id="autopilot-review-status">Understanding your request</p>
-                <h3 id="autopilot-review-title">Form review</h3>
-              </div>
-              <button class="text-button" id="autopilot-takeover-btn" type="button">Take over in browser</button>
+
+          <details id="vault-advanced-details" class="profile-advanced">
+            <summary>Privacy, personas, and demo settings</summary>
+            <p class="field-note">Optional: encrypt this profile with a passphrase or switch between saved personas.</p>
+            <div class="action-row">
+              <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" />
+              <button class="btn-secondary" id="vault-unlock-btn" type="button">Unlock vault</button>
+              <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load encrypted demo</button>
             </div>
-            <ol class="autopilot-progress" aria-label="Form task progress">
-              <li data-form-step="inspect">Finding the form</li>
-              <li data-form-step="review">Reviewing information</li>
-              <li data-form-step="fill">Filling fields</li>
-              <li data-form-step="submit">Waiting for your approval</li>
-              <li data-form-step="verify">Verifying completion</li>
-            </ol>
-            <p class="field-note" id="autopilot-review-context"></p>
-            <div id="autopilot-review-warnings"></div>
-            <div id="autopilot-review-fields" class="autopilot-review-fields"></div>
-            <div class="autopilot-review-actions" id="autopilot-review-actions"></div>
-          </section>
+            <div class="action-row">
+              <label for="vault-persona-select" class="field-note">Profile type</label>
+              <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
+                <option value="Student / Hackathon">Student / Hackathon</option>
+                <option value="Job Seeker">Job Seeker</option>
+                <option value="Shopping">Shopping</option>
+              </select>
+              <button class="text-button" id="firewall-inspect-btn" type="button">Choose fields for this site</button>
+            </div>
+            <div id="field-firewall-box" class="firewall-box" hidden>
+              <div class="field-note" style="margin-bottom:4px;">Uncheck any details you do not want Webx to use on this site.</div>
+              <div id="firewall-fields-list" class="firewall-list"></div>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" id="form-history-card" aria-labelledby="form-history-title">
+          <div class="card-head">
+            <div>
+              <h2 id="form-history-title">Forms filled <span class="tag" id="form-history-count">0</span></h2>
+              <p class="field-note">Your history shows websites and field names, never the values you entered.</p>
+            </div>
+          </div>
+          <div id="data-ledger-list" aria-live="polite"></div>
         </section>
       </div>
 

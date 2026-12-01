@@ -3291,8 +3291,8 @@ async function findFormAutopilotFrame(tabId) {
           const rect = el.getBoundingClientRect();
           return rect.width > 1 && rect.height > 1;
         };
-        const fillable = (root) => Array.from(root.querySelectorAll("input, textarea, select"))
-          .filter((el) => visible(el) && !["hidden", "submit", "button", "reset", "image"].includes(String(el.type || "").toLowerCase()));
+        const fillable = (root) => Array.from(root.querySelectorAll("input, textarea, select, [role='textbox'], [role='combobox'], [role='checkbox'], [role='radio'], [contenteditable]:not([contenteditable='false'])"))
+          .filter((el) => visible(el) && !["hidden", "submit", "button", "reset", "image"].includes(String(el.getAttribute("type") || "").toLowerCase()));
         const roots = Array.from(document.querySelectorAll("form, [role='form']")).filter(visible);
         let score = 0;
         for (const root of roots) {
@@ -3307,7 +3307,7 @@ async function findFormAutopilotFrame(tabId) {
             const required = fields.some((el) => el.required || el.getAttribute("aria-required") === "true");
             const hasAction = Array.from(root.querySelectorAll("button, input[type='submit'], [role='button']"))
               .some((el) => visible(el) && /(submit|apply|register|send|save|continue|sign\s*up|book|request)/i.test(el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || ""));
-            if (fields.length >= 2 || (required && hasAction)) score = Math.max(score, fields.length + (required ? 1 : 0) + (hasAction ? 1 : 0));
+            if (fields.length >= 2 || (fields.length && hasAction)) score = Math.max(score, fields.length + (required ? 1 : 0) + (hasAction ? 1 : 0));
           }
         }
         return score;
@@ -3361,7 +3361,7 @@ async function inspectFormAutopilot(payload = {}) {
       manualFields.push({
         ref: ctrl.ref,
         label: ctrl.labelText || ctrl.ariaLabel || ctrl.placeholder || ctrl.name || ctrl.type,
-        reason: ctrl.manualOnly ? "File upload must be handled in the browser" : ctrl.disabled ? "Disabled by the website" : "Read-only field",
+        reason: ctrl.manualReason || (ctrl.manualOnly ? "This control must be completed in the browser" : ctrl.disabled ? "Disabled by the website" : "Read-only field"),
       });
       continue;
     }

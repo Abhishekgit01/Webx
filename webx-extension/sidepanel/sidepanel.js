@@ -2611,9 +2611,10 @@ function bindEvents() {
       const el = $(`pv-${f}`);
       if (el) el.value = String(profile[f] || "");
     }
+    updateProfileSummary();
   }
 
-  function renderLedger(ledger = []) {
+  function renderLegacyLedger(ledger = []) {
     const box = $("data-ledger-list");
     if (!box) return;
     box.innerHTML = "";
@@ -2633,11 +2634,126 @@ function bindEvents() {
     }
   }
 
-  function updateVaultLockUi() {
+  function renderLedger(ledger = []) {
+    const box = $("data-ledger-list");
+    if (!box) return;
+    box.replaceChildren();
+    const entries = Array.isArray(ledger)
+      ? ledger.slice().sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")))
+      : [];
+    const count = $("form-history-count");
+    if (count) count.textContent = String(entries.length);
+    if (!entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "field-note";
+      empty.textContent = "No forms filled yet. Forms you fill with Webx will appear here.";
+      box.appendChild(empty);
+      return;
+    }
+
+    const labels = {
+      full_name: "Full name", first_name: "First name", last_name: "Last name", email: "Email",
+      phone: "Phone", organization: "Organization", role: "Role", city: "City",
+      postal_code: "Postal code", country: "Country", website: "Website", github: "GitHub",
+      linkedin: "LinkedIn", projects: "Projects", highlights: "Highlights", bio_notes: "Bio / notes",
+    };
+    for (const entry of entries) {
+      const row = document.createElement("article");
+      row.className = "form-history-item";
+      const head = document.createElement("div");
+      head.className = "form-history-item-head";
+      const title = document.createElement("strong");
+      let host = String(entry.origin || "Website");
+      try { host = new URL(entry.origin).host; } catch (_error) { }
+      title.textContent = entry.form_label && entry.form_label !== entry.origin && !/^website form$/i.test(entry.form_label) ? entry.form_label : host;
+      const status = document.createElement("span");
+      status.className = "tag form-history-status";
+      status.textContent = entry.status === "submitted" ? "Submitted" : entry.status === "submission_unverified" ? "Check submission" : "Filled";
+      head.append(title, status);
+      row.appendChild(head);
+
+      const meta = document.createElement("p");
+      meta.className = "field-note";
+      const date = new Date(entry.timestamp || "");
+      meta.textContent = `${host} Â· ${Number.isNaN(date.valueOf()) ? "Date not recorded" : date.toLocaleString()}`;
+      row.appendChild(meta);
+
+      const fieldNames = (entry.fields_shared || []).map((field) => labels[field] || String(field)).filter(Boolean);
+      const fields = document.createElement("p");
+      fields.className = "form-history-fields";
+      fields.textContent = fieldNames.length ? `Fields filled: ${fieldNames.join(", ")}` : "Fields filled: values reviewed on the page";
+      row.appendChild(fields);
+      box.appendChild(row);
+    }
+  }
+
+  async function readFormHistory(legacyLedger = []) {
+    const stored = await chrome.storage.local.get("webxFormHistory");
+    const history = Array.isArray(stored && stored.webxFormHistory) ? stored.webxFormHistory : [];
+    if (!Array.isArray(legacyLedger) || !legacyLedger.length) return history;
+    const migrated = legacyLedger.map((entry, index) => ({
+      ...entry,
+      id: entry.id || `legacy-${entry.timestamp || index}`,
+      form_label: entry.form_label || entry.origin || "Website form",
+      status: entry.status || "filled",
+    }));
+    const seen = new Set(history.map((entry) => `${entry.origin}|${entry.timestamp}|${(entry.fields_shared || []).join(",")}`));
+    for (const entry of migrated) {
+      const key = `${entry.origin}|${entry.timestamp}|${(entry.fields_shared || []).join(",")}`;
+      if (!seen.has(key)) history.push(entry);
+    }
+    return history;
+  }
+
+  async function recordFormHistory(entry) {
+    const history = await readFormHistory();
+    const normalized = { ...entry, id: String(entry.id || `${entry.origin || "site"}-${entry.timestamp || Date.now()}`) };
+    const existing = history.findIndex((item) => item.id === normalized.id);
+    if (existing >= 0) history[existing] = { ...history[existing], ...normalized };
+    else history.push(normalized);
+    await chrome.storage.local.set({ webxFormHistory: history });
+    renderLedger(history);
+    return history;
+  }
+
+  function updateProfileSummary() {
+    const summary = $("profile-summary");
     const badge = $("vault-lock-badge");
+    const editButton = $("profile-edit-btn");
+    const locked = !vaultState.unlocked;
+    const count = PROFILE_FIELDS.filter((field) => String(($(`pv-${field}`) || {}).value || "").trim()).length;
+    if (summary) summary.textContent = locked
+      ? "Your encrypted profile is locked. Unlock it in Privacy, personas, and demo settings to continue."
+      : count
+      ? `${count} detail${count === 1 ? "" : "s"} saved in this browser. Review each form before filling.`
+      : "Add your details once. They stay in this browser and are reused when you review forms.";
+    if (badge) badge.textContent = vaultState.unlocked && vaultState.passphrase && vaultState.data
+      ? "Encrypted and unlocked"
+      : vaultState.unlocked ? (count ? "Ready" : "Set up") : "Locked";
+    if (editButton) editButton.textContent = count ? "Edit profile" : "Add your details";
+    if (editButton) editButton.disabled = locked;
+    for (const field of PROFILE_FIELDS) {
+      const input = $(`pv-${field}`);
+      if (input) input.disabled = locked;
+    }
+    const saveButton = $("save-profile-vault-btn");
+    const demoProfileButton = $("load-demo-profile-btn");
+    if (saveButton) saveButton.disabled = locked;
+    if (demoProfileButton) demoProfileButton.disabled = locked;
+  }
+
+  async function refreshFormHistory(legacyLedger = []) {
+    const history = await readFormHistory(legacyLedger);
+    if (Array.isArray(legacyLedger) && legacyLedger.length) {
+      await chrome.storage.local.set({ webxFormHistory: history });
+    }
+    renderLedger(history);
+  }
+
+  function updateVaultLockUi() {
     const btn = $("vault-unlock-btn");
-    if (badge) badge.textContent = vaultState.unlocked ? "Unlocked" : "Locked";
-    if (btn) btn.textContent = vaultState.unlocked ? "Lock" : "Unlock";
+    if (btn) btn.textContent = vaultState.unlocked && vaultState.passphrase ? "Lock vault" : "Unlock vault";
+    updateProfileSummary();
   }
 
   async function persistEncryptedVaultIfActive() {
@@ -2661,6 +2777,7 @@ function bindEvents() {
     } else {
       await chrome.storage.local.set({ webxProfileVault: profile });
     }
+    updateProfileSummary();
     if (!silent) showToast("Profile saved locally on this device.");
     return profile;
   }
@@ -2734,32 +2851,38 @@ function bindEvents() {
     const title = $("autopilot-review-title");
     const context = $("autopilot-review-context");
     const takeover = $("autopilot-takeover-btn");
+    const progressList = box.querySelector(".autopilot-progress");
     if (takeover) takeover.hidden = !review.tabId;
+    if (progressList) progressList.hidden = stage === "error";
     const phaseCopy = {
-      review: ["Review values before filling", "Review this form"],
+      review: ["Step 1 of 3: Review", "Check the suggested information"],
       filled: ["Fields filled · awaiting your approval", "Review before submitting"],
       submitting: ["Submitting after your approval", "Submitting form"],
       verified: ["Completion verified", "Form submitted"],
       pending: ["Submission not verified", "Check the website"],
-      error: ["Form task paused", "Review needed"],
+      error: ["Open a form page to continue", "No form found on this page"],
     }[stage] || ["Review values before filling", "Review this form"];
     if (status) status.textContent = phaseCopy[0];
     if (title) title.textContent = phaseCopy[1];
     const url = String(review.url || "");
     let host = url;
     try { host = new URL(url).host; } catch (_error) { }
-    if (context) {
+    if (stage === "error" && context) {
+      context.textContent = "Open the website page with the form fields in this tab, then try again. Webx only fills fields it can see.";
+    } else if (context && stage === "review") {
+      context.textContent = "These suggestions use your saved profile. Webx fills the page only after you choose Fill reviewed fields; submitting needs a separate approval.";
+    } else if (context) {
       context.textContent = stage === "filled"
         ? `${review.goal || "Fill the form"} · ${host}. Review the values below. Clicking ${String((review.submitButton && review.submitButton.text) || "Submit")} on ${host} sends them to this website.`
         : `${review.goal || "Fill the form"} · ${host} · ${review.formLabel || "Website form"}. Values are sent only after you choose Fill reviewed fields.`;
     }
 
-    if (stage === "review") setAutopilotProgress("review", ["inspect"]);
-    else if (stage === "filled") setAutopilotProgress("submit", ["inspect", "review", "fill"]);
-    else if (stage === "submitting") setAutopilotProgress("verify", ["inspect", "review", "fill", "submit"]);
-    else if (stage === "verified") setAutopilotProgress("verify", ["inspect", "review", "fill", "submit", "verify"]);
-    else if (stage === "pending") setAutopilotProgress("verify", ["inspect", "review", "fill", "submit"]);
-    else setAutopilotProgress("review", ["inspect"]);
+    if (stage === "review") setAutopilotProgress("review", []);
+    else if (stage === "filled") setAutopilotProgress("submit", ["review", "fill"]);
+    else if (stage === "submitting") setAutopilotProgress("submit", ["review", "fill"]);
+    else if (stage === "verified") setAutopilotProgress("submit", ["review", "fill", "submit"]);
+    else if (stage === "pending") setAutopilotProgress("submit", ["review", "fill"]);
+    else setAutopilotProgress("review", []);
 
     if (errorText) addAutopilotWarning(warnings, errorText, true);
     if (review.humanGate) addAutopilotWarning(warnings, review.humanGate, true);
@@ -2880,7 +3003,11 @@ function bindEvents() {
     }
     if (stage === "review") {
       actionButton("Cancel", "btn-secondary", () => cancelFormAutopilot());
-      actionButton("Fill reviewed fields", "btn-primary", () => applyFormReviewValues());
+      if ((review.fields || []).length) {
+        actionButton("Fill reviewed fields", "btn-primary", () => applyFormReviewValues());
+      } else if ((review.manualFields || []).length) {
+        actionButton("Complete these fields in browser", "btn-primary", () => focusFormTab(review.tabId));
+      }
     } else if (stage === "filled") {
       actionButton("Cancel", "btn-secondary", () => cancelFormAutopilot());
       if (review.submitButton && !review.humanGate && !(review.skippedSensitive || []).length) {
@@ -2888,6 +3015,13 @@ function bindEvents() {
       } else {
         addAutopilotWarning(warnings, "Review the completed fields and finish this form in the browser.");
       }
+    } else if (stage === "error") {
+      actionButton("Try again", "btn-primary", () => startFormAutopilot(review.goal || "Fill the form on this page"));
+      actionButton("Edit my profile", "btn-secondary", () => {
+        const details = $("profile-vault-details");
+        if (details) details.open = true;
+        if (details) details.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
     } else if (stage === "pending") {
       actionButton("Take over in browser", "btn-primary", () => focusFormTab(review.tabId));
       actionButton("Close review", "btn-secondary", () => cancelFormAutopilot());
@@ -2917,7 +3051,9 @@ function bindEvents() {
   async function startFormAutopilot(goal = "Fill the form on this page") {
     if (!vaultState.unlocked) {
       if (typeof window.__webxSetTab === "function") window.__webxSetTab("vault");
-      showToast("Unlock your local profile vault before using saved details.", true);
+      const advanced = $("vault-advanced-details");
+      if (advanced) advanced.open = true;
+      showToast("Unlock your saved profile to use its details.", true);
       return null;
     }
     const box = $("autopilot-mapping");
@@ -2925,13 +3061,13 @@ function bindEvents() {
     const progress = $("autopilot-review-status");
     const title = $("autopilot-review-title");
     const context = $("autopilot-review-context");
-    if (progress) progress.textContent = "Finding the form on your current page";
-    if (title) title.textContent = "Inspecting website form";
+    if (progress) progress.textContent = "Looking for visible form fields";
+    if (title) title.textContent = "Finding the form";
     if (context) context.textContent = String(goal || "Fill the form on this page");
     if ($("autopilot-review-fields")) $("autopilot-review-fields").replaceChildren();
     if ($("autopilot-review-warnings")) $("autopilot-review-warnings").replaceChildren();
     if ($("autopilot-review-actions")) $("autopilot-review-actions").replaceChildren();
-    setAutopilotProgress("inspect", []);
+    setAutopilotProgress("review", []);
     if (typeof window.__webxSetTab === "function") window.__webxSetTab("vault");
     ui.actionPending = true;
     syncControls();
@@ -2945,8 +3081,12 @@ function bindEvents() {
       if (review.humanGate) showToast("Webx paused for a human verification step.", true);
       return review;
     } catch (error) {
-      renderAutopilotReview({ url: "", goal, fields: [], skippedSensitive: [], manualFields: [], unmapped: [] }, "error", messageOf(error));
-      showToast(messageOf(error), true);
+      const rawError = messageOf(error);
+      const friendlyError = /no visible form with fillable fields/i.test(rawError)
+        ? "Webx couldn't find visible form fields. Open the application form itself, wait for it to load, then try again."
+        : rawError;
+      renderAutopilotReview({ url: "", goal, fields: [], skippedSensitive: [], manualFields: [], unmapped: [] }, "error", friendlyError);
+      showToast(friendlyError, true);
       return null;
     } finally {
       ui.actionPending = false;
@@ -2975,18 +3115,18 @@ function bindEvents() {
         return;
       }
       activeAutopilotReview = { ...activeAutopilotReview, ...res };
-      if (vaultState.data) {
-        vaultState.data.ledger = vaultState.data.ledger || [];
-        vaultState.data.ledger.push({
-          timestamp: new Date().toISOString(),
-          origin: new URL(res.url).origin,
-          persona: res.persona || "Active profile",
-          fields_shared: (res.fillResults || []).map((item) => item.profileField).filter((field) => field && field !== "user_review"),
-          receipt_hash: "",
-        });
-        renderLedger(vaultState.data.ledger);
-        await persistEncryptedVaultIfActive();
-      }
+      let origin = "Website";
+      try { origin = new URL(res.url).origin; } catch (_error) { }
+      const historyFields = (res.fillResults || []).map((item) => item.label || item.profileField).filter((field) => field && field !== "user_review");
+      await recordFormHistory({
+        id: activeAutopilotReview.reviewToken,
+        timestamp: new Date().toISOString(),
+        origin,
+        form_label: res.formLabel || activeAutopilotReview.formLabel || "Website form",
+        persona: res.persona || "Personal profile",
+        fields_shared: historyFields,
+        status: "filled",
+      });
       if (res.dynamicReviewRequired) {
         renderAutopilotReview(activeAutopilotReview, "review", res.error || "The form changed; review its new fields.");
         showToast("The form added or changed fields. Review them before continuing.");
@@ -3012,16 +3152,22 @@ function bindEvents() {
       const res = await send("autopilot:submitReview", { reviewToken: activeAutopilotReview.reviewToken, approved: true });
       if (res.status === "verified") {
         activeAutopilotReview = { ...activeAutopilotReview, submitResult: res.submitResult };
+        await recordFormHistory({ id: activeAutopilotReview.reviewToken, status: "submitted", submitted_at: new Date().toISOString() });
         renderAutopilotReview(activeAutopilotReview, "verified");
         showToast("The website displayed a submission confirmation.");
       } else {
+        await recordFormHistory({ id: activeAutopilotReview.reviewToken, status: "submission_unverified" });
         const error = res.error || "The website did not confirm the submission.";
         renderAutopilotReview(activeAutopilotReview, "pending", error);
         showToast(error, true);
       }
     } catch (error) {
-      renderAutopilotReview(activeAutopilotReview, "pending", messageOf(error));
-      showToast(messageOf(error), true);
+      const errorText = messageOf(error);
+      if (/submit button was activated|did not find a success confirmation|did not return a submission result/i.test(errorText)) {
+        await recordFormHistory({ id: activeAutopilotReview.reviewToken, status: "submission_unverified" });
+      }
+      renderAutopilotReview(activeAutopilotReview, "pending", errorText);
+      showToast(errorText, true);
     } finally {
       ui.actionPending = false;
       syncControls();
@@ -3045,7 +3191,7 @@ function bindEvents() {
       const sel = $("vault-persona-select");
       if (sel) sel.value = vaultState.data.active_persona;
       writeProfileToInputs(vaultState.data.personas[vaultState.data.active_persona]);
-      renderLedger(vaultState.data.ledger);
+      await refreshFormHistory(vaultState.data.ledger);
       await persistEncryptedVaultIfActive();
       updateVaultLockUi();
       await refreshFieldFirewall();
@@ -3057,10 +3203,11 @@ function bindEvents() {
     $("vault-unlock-btn").addEventListener("click", async () => {
       if (vaultState.unlocked && vaultState.passphrase) {
         // Lock: clear plaintext from memory and UI
+        const legacyLedger = vaultState.data && vaultState.data.ledger || [];
         vaultState.unlocked = false;
         vaultState.data = null;
         writeProfileToInputs({});
-        renderLedger([]);
+        await refreshFormHistory(legacyLedger);
         updateVaultLockUi();
         showToast("Vault locked. Plaintext cleared from memory.");
         return;
@@ -3073,7 +3220,7 @@ function bindEvents() {
       try {
         const stored = await chrome.storage.local.get("webxEncryptedVault");
         if (!stored || !stored.webxEncryptedVault) {
-          showToast("No encrypted vault found. Click Load Demo Vault first.", true);
+          showToast("No encrypted vault found yet. Save a profile or load the encrypted demo first.", true);
           return;
         }
         const decrypted = await WebxVault.decryptVault(stored.webxEncryptedVault, pass);
@@ -3083,7 +3230,7 @@ function bindEvents() {
         const pName = decrypted.active_persona || "Student / Hackathon";
         if ($("vault-persona-select")) $("vault-persona-select").value = pName;
         writeProfileToInputs((decrypted.personas && decrypted.personas[pName]) || {});
-        renderLedger(decrypted.ledger || []);
+        await refreshFormHistory(decrypted.ledger || []);
         updateVaultLockUi();
         await refreshFieldFirewall();
         showToast("Vault unlocked.");
@@ -3114,6 +3261,7 @@ function bindEvents() {
     $("load-demo-profile-btn").addEventListener("click", async () => {
       writeProfileToInputs(DEMO_PROFILE);
       await chrome.storage.local.set({ webxProfileVault: DEMO_PROFILE });
+      updateProfileSummary();
       showToast("Demo profile loaded into local vault.");
     });
   }
@@ -3122,11 +3270,30 @@ function bindEvents() {
   }
   for (const f of PROFILE_FIELDS) {
     const el = $(`pv-${f}`);
-    if (el) el.addEventListener("change", () => saveProfileVault(true));
+    if (el) {
+      el.addEventListener("input", updateProfileSummary);
+      el.addEventListener("change", () => saveProfileVault(true));
+    }
   }
 
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", () => startFormAutopilot("Fill the form on this page"));
+  }
+
+  if ($("profile-vault-details")) {
+    $("profile-vault-details").addEventListener("toggle", (event) => {
+      const card = $("profile-card");
+      if (event.target.open && card) card.classList.add("profile-editing");
+      else if (card) card.classList.remove("profile-editing");
+    });
+  }
+  if ($("profile-edit-btn")) {
+    $("profile-edit-btn").addEventListener("click", () => {
+      const details = $("profile-vault-details");
+      if (!details) return;
+      details.open = !details.open;
+      if (details.open) details.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   }
 
   // --- Step 6: Teach-It-Once Self-Healing Skills ---
@@ -5245,10 +5412,14 @@ function bindEvents() {
     });
   }
 
-  chrome.storage.local.get("webxProfileVault").then((stored) => {
+  chrome.storage.local.get(["webxProfileVault", "webxEncryptedVault", "webxFormHistory"]).then(async (stored) => {
     if (stored && stored.webxProfileVault) {
       writeProfileToInputs(stored.webxProfileVault);
+    } else if (stored && stored.webxEncryptedVault) {
+      vaultState.unlocked = false;
     }
+    updateVaultLockUi();
+    await refreshFormHistory();
   }).catch(() => { });
 
   chrome.storage.session.onChanged.addListener((changes, area) => {

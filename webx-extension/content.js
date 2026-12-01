@@ -2206,13 +2206,35 @@
     return false;
   }
 
+  const AUTOPILOT_FIELD_SELECTOR = "input, textarea, select, [role='textbox'], [role='combobox'], [role='checkbox'], [role='radio'], [contenteditable]:not([contenteditable='false'])";
+
+  function isAutopilotField(el) {
+    if (!el || !isVisible(el)) return false;
+    const type = String(el.getAttribute("type") || "").toLowerCase();
+    return !["hidden", "submit", "button", "reset", "image"].includes(type);
+  }
+
+  function autopilotFieldRequired(el) {
+    return Boolean(el && (el.required || el.getAttribute("aria-required") === "true"));
+  }
+
+  function autopilotFieldDisabled(el) {
+    return Boolean(el && (el.disabled || el.getAttribute("aria-disabled") === "true"));
+  }
+
+  function autopilotFieldValue(el) {
+    if (!el) return "";
+    if (el instanceof HTMLInputElement && el.type === "checkbox") return el.checked ? "check" : "uncheck";
+    if ("value" in el) return String(el.value || "");
+    return String(el.innerText || el.textContent || "");
+  }
+
   function findAutopilotForm() {
     const candidates = Array.from(document.querySelectorAll("form, [role='form']"))
       .filter((form) => isVisible(form))
       .map((form) => {
-        const fields = Array.from(form.querySelectorAll("input, textarea, select"))
-          .filter((el) => isVisible(el) && !["hidden", "submit", "button", "reset", "image"].includes(String(el.type || "").toLowerCase()));
-        return { form, fields, score: fields.length + fields.filter((el) => el.required).length };
+        const fields = Array.from(form.querySelectorAll(AUTOPILOT_FIELD_SELECTOR)).filter(isAutopilotField);
+        return { form, fields, score: fields.length + fields.filter(autopilotFieldRequired).length };
       })
       .filter((item) => item.fields.length > 0)
       .sort((a, b) => b.score - a.score);
@@ -2225,13 +2247,12 @@
       .filter(isVisible);
     if (isVisible(document.body)) roots.push(document.body);
     const fallbackCandidates = roots.map((root) => {
-      const fields = Array.from(root.querySelectorAll("input, textarea, select"))
-        .filter((el) => isVisible(el) && !el.closest("form, [role='form']") &&
-          !["hidden", "submit", "button", "reset", "image"].includes(String(el.type || "").toLowerCase()));
+      const fields = Array.from(root.querySelectorAll(AUTOPILOT_FIELD_SELECTOR))
+        .filter((el) => isAutopilotField(el) && !el.closest("form, [role='form']"));
       const actions = Array.from(root.querySelectorAll("button, input[type='submit'], [role='button']"))
         .filter((el) => isVisible(el) && /(submit|apply|register|send|save|continue|sign\s*up|book|request)/i.test(buttonText(el)));
-      const score = fields.length + fields.filter((el) => el.required || el.getAttribute("aria-required") === "true").length;
-      if (!fields.length || (fields.length < 2 && !(actions.length && fields.some((el) => el.required || el.getAttribute("aria-required") === "true")))) {
+      const score = fields.length + fields.filter(autopilotFieldRequired).length;
+      if (!fields.length || (!actions.length && fields.length < 2)) {
         return null;
       }
       return { form: root, fields, score: score + (actions.length ? 1 : 0), synthetic: true };
@@ -2291,7 +2312,8 @@
     for (const el of candidate.fields) {
       if (!isVisible(el)) continue;
       const tag = el.tagName.toLowerCase();
-      const type = String(el.getAttribute("type") || (tag === "textarea" ? "textarea" : tag === "select" ? "select-one" : "text")).toLowerCase();
+      const role = String(el.getAttribute("role") || "").toLowerCase();
+      const type = String(el.getAttribute("type") || (role === "combobox" ? "custom-select" : role === "checkbox" ? "custom-checkbox" : role === "radio" ? "custom-radio" : tag === "textarea" ? "textarea" : tag === "select" ? "select-one" : "text")).toLowerCase();
       if (["submit", "button", "image", "reset"].includes(type)) continue;
       if (type === "radio") {
         const groupKey = el.name ? `name:${el.name}` : `id:${el.id || candidate.fields.indexOf(el)}`;
@@ -2328,14 +2350,15 @@
         ariaLabel: el.getAttribute("aria-label") || "",
         labelText: lText,
         autocomplete: el.getAttribute("autocomplete") || "",
-        value: sensitive ? "" : String(el.value || ""),
-        checked: type === "checkbox" ? Boolean(el.checked) : undefined,
-        required: Boolean(el.required || el.getAttribute("aria-required") === "true"),
-        disabled: Boolean(el.disabled),
-        readOnly: Boolean(el.readOnly),
+        value: sensitive ? "" : autopilotFieldValue(el),
+        checked: type === "checkbox" ? Boolean(el.checked) : role === "checkbox" ? el.getAttribute("aria-checked") === "true" : undefined,
+        required: autopilotFieldRequired(el),
+        disabled: autopilotFieldDisabled(el),
+        readOnly: Boolean(el.readOnly || el.getAttribute("aria-readonly") === "true"),
         options: tag === "select" ? Array.from(el.options).map((option) => ({ value: String(option.value || ""), label: clampText(option.text || option.label || option.value, 160), disabled: Boolean(option.disabled) })) : undefined,
         isSensitive: sensitive,
-        manualOnly: type === "file",
+        manualOnly: type === "file" || ["combobox", "checkbox", "radio"].includes(role),
+        manualReason: ["combobox", "checkbox", "radio"].includes(role) ? "Custom website control must be completed in the browser" : type === "file" ? "File upload must be handled in the browser" : "",
       });
     }
 
@@ -2414,7 +2437,7 @@
         ? String((el.options.find((o) => document.querySelector(`[data-webx-ref="${CSS.escape(o.ref)}"]`)?.checked) || {}).value || "")
         : el instanceof HTMLInputElement && el.type === "checkbox"
           ? (el.checked ? "check" : "uncheck")
-          : String(el.value || "");
+          : autopilotFieldValue(el);
       results.push({
         ref: a.ref,
         profileField: a.profileField,
@@ -2443,12 +2466,16 @@
   function validateAutopilotForm() {
     const candidate = findAutopilotForm();
     if (!candidate) return { ok: false, valid: false, error: "The form is no longer available." };
-    const invalid = candidate.fields.filter((el) => !isSensitiveControl(el) && !el.disabled && !el.validity.valid).map((el) => ({
+    const invalid = candidate.fields.filter((el) => {
+      if (isSensitiveControl(el) || autopilotFieldDisabled(el)) return false;
+      if (el.validity && typeof el.validity.valid === "boolean") return !el.validity.valid;
+      return autopilotFieldRequired(el) && !autopilotFieldValue(el).trim();
+    }).map((el) => ({
       label: labelText(el) || inferAccessibleName(el) || el.name || el.type || "Required field",
-      required: Boolean(el.required || el.getAttribute("aria-required") === "true"),
-      reason: el.validity.valueMissing ? "Required" : "Value does not match the expected format",
+      required: autopilotFieldRequired(el),
+      reason: el.validity && el.validity.valueMissing ? "Required" : "Value does not match the expected format",
     }));
-    const sensitiveRequired = candidate.fields.filter((el) => isSensitiveControl(el) && !el.disabled && (el.required || el.getAttribute("aria-required") === "true"))
+    const sensitiveRequired = candidate.fields.filter((el) => isSensitiveControl(el) && !autopilotFieldDisabled(el) && autopilotFieldRequired(el))
       .map((el) => labelText(el) || inferAccessibleName(el) || el.name || "Sensitive field");
     const humanGate = autopilotHumanGate();
     return { ok: true, valid: invalid.length === 0 && sensitiveRequired.length === 0 && !humanGate, invalid, sensitiveRequired, humanGate };

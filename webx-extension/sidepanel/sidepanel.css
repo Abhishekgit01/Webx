@@ -484,6 +484,80 @@ textarea {
   margin-top: 6px;
 }
 
+.form-autopilot-intro {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+
+.form-start-button {
+  width: 100%;
+  min-height: 44px;
+}
+
+.profile-card .card-head {
+  align-items: center;
+}
+
+.profile-card details,
+.profile-advanced {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 7px;
+}
+
+.profile-card summary,
+.profile-advanced summary {
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 12px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+}
+
+.profile-advanced {
+  margin-top: 4px;
+}
+
+.form-history-item {
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  background: var(--bg);
+  margin-top: 8px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+
+.form-history-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.form-history-item-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.form-history-status {
+  flex: 0 0 auto;
+}
+
+.form-history-item .field-note {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.form-history-fields {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .vault-field {
   display: flex;
   flex-direction: column;
@@ -535,7 +609,7 @@ textarea {
 
 .autopilot-progress {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px 12px;
   padding: 0;
   margin: 10px 0;
