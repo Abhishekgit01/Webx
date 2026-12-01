@@ -4406,12 +4406,42 @@ async function getSmartPageBrief(payload = {}) {
   pills.push({ id: "circle_search", label: "Circle to Search (Alt+Shift+S)", count: 0 });
   pills.push({ id: "toggle_explain", label: "Toggle Cursor Explain", count: 0 });
 
+  let finalTldr = tldr.slice(0, 3);
+  const activeLang = await getActiveLang().catch(() => "en");
+  if (activeLang && activeLang !== "en" && finalTldr.length) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4500);
+      const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          page_text: finalTldr.join(" "),
+          title: info.title || "",
+          url: info.url || "",
+          lang: activeLang,
+        }),
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer));
+      if (resp && resp.ok) {
+        const lData = await resp.json().catch(() => null);
+        if (lData && Array.isArray(lData.beats) && lData.beats.length) {
+          const localized = lData.beats.map((b) => String((b && b.spoken) || "").trim()).filter(Boolean);
+          if (localized.length) finalTldr = localized.slice(0, 3);
+        } else if (lData && lData.spoken_text) {
+          finalTldr = [String(lData.spoken_text).trim()];
+        }
+      }
+    } catch (_e) { }
+  }
+
   return {
     ok: true,
     tabId: tab.id,
     url: info.url,
+    lang: activeLang,
     page_type: pageType,
-    tldr_lines: tldr.slice(0, 3),
+    tldr_lines: finalTldr,
     counts,
     pills,
     tableCount: info.tableCount || 0,

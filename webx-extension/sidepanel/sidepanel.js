@@ -2218,7 +2218,8 @@ function bindEvents() {
       voiceEnabled = !voiceEnabled;
       const btn = $("voice-toggle-btn");
       btn.setAttribute("aria-pressed", String(voiceEnabled));
-      btn.textContent = voiceEnabled ? "Voice on" : "Voice muted";
+      const i18nV = window.__webxI18n;
+      btn.textContent = i18nV ? i18nV.t(voiceEnabled ? "voice_on" : "voice_off") : (voiceEnabled ? "Voice on" : "Voice muted");
     });
   }
 
@@ -3410,8 +3411,9 @@ function bindEvents() {
       const isPaused = Boolean(currentHost && storedPauses.webxPausedSites && storedPauses.webxPausedSites[currentHost]);
       const pauseBtn = $("site-pause-toggle-btn");
       if (pauseBtn) {
+        const i18nP = window.__webxI18n;
         pauseBtn.setAttribute("aria-pressed", isPaused ? "true" : "false");
-        pauseBtn.textContent = isPaused ? "Paused" : "Pause site";
+        pauseBtn.textContent = i18nP ? i18nP.t(isPaused ? "paused_site" : "pause_site") : (isPaused ? "Paused" : "Pause site");
         pauseBtn.title = isPaused ? `Webx is paused on ${currentHost}. Tap to resume.` : `Pause Webx on ${currentHost}`;
       }
 
@@ -4940,6 +4942,8 @@ function bindEvents() {
     const tabsChip = $("proactive-tabs-chip");
     if (!card || !badge || !sub || !pri || !sec) return;
 
+    const i18nP = window.__webxI18n;
+    const t = i18nP ? i18nP.t : (k) => k;
     const normalizedKind = ctx.kind === "checkout_traps"
       ? "checkout_form"
       : (ctx.kind === "shopping_prices" ? "shopping" : (ctx.kind === "dense_article" ? "article" : (ctx.kind || "general")));
@@ -4947,7 +4951,7 @@ function bindEvents() {
     if (tabsChip) {
       if (Number(ctx.open_tab_count || 0) >= 6) {
         tabsChip.hidden = false;
-        tabsChip.textContent = `${ctx.open_tab_count} tabs · Organize & Hibernate?`;
+        tabsChip.textContent = i18nP ? t("tabs_organize", { n: ctx.open_tab_count }) : `${ctx.open_tab_count} tabs · Organize & Hibernate?`;
         tabsChip.style.cursor = "pointer";
         tabsChip.onclick = () => runProactiveWithProgress("Organizing tabs…", () => runTabOrganizerUi());
       } else {
@@ -4984,27 +4988,27 @@ function bindEvents() {
       const vc = $("video-copilot-card");
       if (vc) vc.hidden = false;
     } else if (ctx.kind === "shopping" || ctx.kind === "shopping_prices" || Number(ctx.price_count || 0) >= 2) {
-      badge.textContent = `${ctx.price_count || 2} prices found`;
-      sub.textContent = `Compare true unit prices or search across open tabs on ${ctx.domain || "this store"}.`;
-      pri.textContent = "True-Cost X-Ray";
-      sec.textContent = "Compare Tabs";
+      badge.textContent = i18nP ? t("prices_found", { n: ctx.price_count || 2 }) : `${ctx.price_count || 2} prices found`;
+      sub.textContent = i18nP ? t("ask_voice_hint", { domain: ctx.domain || "this store" }) : `Compare true unit prices or search across open tabs on ${ctx.domain || "this store"}.`;
+      pri.textContent = i18nP ? t("true_cost_xray") : "True-Cost X-Ray";
+      sec.textContent = i18nP ? t("compare_tabs") : "Compare Tabs";
       pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", () => send("sp:unitPriceScan"));
       sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () => handleBriefPillAction("compare_search"));
     } else if (ctx.kind === "article" || ctx.kind === "dense_article" || Number(ctx.word_count || 0) > 350) {
       const mins = Math.max(1, Math.round(Number(ctx.word_count || 400) / 220));
-      badge.textContent = `~${mins} min read`;
-      sub.textContent = `${ctx.title || "Article"} — summarize with Juno & Mira or switch to Comfort Lens.`;
-      pri.textContent = "Explain with Juno & Mira";
-      sec.textContent = "Comfort Lens";
+      badge.textContent = i18nP ? t("min_read", { n: mins }) : `~${mins} min read`;
+      sub.textContent = `${ctx.title || "Article"} — ${i18nP ? t("explain_juno_mira") : "summarize with Juno & Mira"}`;
+      pri.textContent = i18nP ? t("explain_juno_mira") : "Explain with Juno & Mira";
+      sec.textContent = i18nP ? t("comfort_lens") : "Comfort Lens";
       pri.onclick = () => runProactiveWithProgress("Building Juno & Mira walkthrough…", () =>
         runVisualExplainerUi(ctx.title || "Article summary")
       );
       sec.onclick = () => runProactiveWithProgress("Toggling Comfort Lens…", () => send("sp:toggleComfort"));
     } else {
-      badge.textContent = ctx.webmcp_mode === "native" ? "WebMCP Native" : "Page ready";
-      sub.textContent = `Ask by voice or run an instant action on ${ctx.domain || "this page"}.`;
-      pri.textContent = "Explain with Juno & Mira";
-      sec.textContent = "Comfort Lens";
+      badge.textContent = ctx.webmcp_mode === "native" ? "WebMCP Native" : (i18nP ? t("page_ready") : "Page ready");
+      sub.textContent = i18nP ? t("ask_voice_hint", { domain: ctx.domain || "this page" }) : `Ask by voice or run an instant action on ${ctx.domain || "this page"}.`;
+      pri.textContent = i18nP ? t("explain_juno_mira") : "Explain with Juno & Mira";
+      sec.textContent = i18nP ? t("comfort_lens") : "Comfort Lens";
       pri.onclick = () => runProactiveWithProgress("Building Juno & Mira walkthrough…", () =>
         runVisualExplainerUi(ctx.title || "Current page")
       );
@@ -5175,6 +5179,31 @@ async function init() {
     if ($("tab-live")) $("tab-live").textContent = t("tab_live");
     if ($("tab-vault")) $("tab-vault").textContent = t("tab_vault");
     if ($("tab-skills")) $("tab-skills").textContent = t("tab_skills");
+    if ($("voice-toggle-btn")) $("voice-toggle-btn").textContent = t(voiceEnabled ? "voice_on" : "voice_off");
+    if ($("site-pause-toggle-btn")) {
+      const paused = $("site-pause-toggle-btn").getAttribute("aria-pressed") === "true";
+      $("site-pause-toggle-btn").textContent = t(paused ? "paused_site" : "pause_site");
+    }
+    if ($("jarvis-title")) $("jarvis-title").textContent = t("talk_to_webx");
+    if ($("jarvis-state-badge") && (!jarvis || jarvis.state === "idle")) $("jarvis-state-badge").textContent = t("idle");
+    if ($("jarvis-live-caption") && (!jarvis || jarvis.state === "idle")) $("jarvis-live-caption").textContent = t("jarvis_subtitle");
+    if ($("jarvis-autolisten-toggle") && $("jarvis-autolisten-toggle").parentElement) {
+      const sp = $("jarvis-autolisten-toggle").parentElement.querySelector("span");
+      if (sp) sp.textContent = t("auto_listen");
+    }
+    if ($("jarvis-stop-btn")) $("jarvis-stop-btn").textContent = t("stop_btn");
+    const hints = document.querySelectorAll("#jarvis-hints .jarvis-hint-chip");
+    const hintKeys = ["hint_yt", "hint_explain3", "hint_org"];
+    hints.forEach((btn, idx) => {
+      if (hintKeys[idx]) btn.textContent = t(hintKeys[idx]);
+    });
+    if ($("proactive-title")) $("proactive-title").textContent = t("webx_noticed");
+    if ($("proactive-progress-label") && $("proactive-progress-row") && $("proactive-progress-row").hidden) {
+      $("proactive-progress-label").textContent = t("working");
+    }
+    if (activeProactiveCtx) renderProactiveContext(activeProactiveCtx);
+    if ($("page-brief-title")) $("page-brief-title").textContent = t("page_brief");
+    if ($("refresh-brief-btn")) $("refresh-brief-btn").textContent = t("refresh_brief");
     if ($("state-label") && $("state-pill") && $("state-pill").dataset.state === "idle") {
       $("state-label").textContent = t("status_ready");
     }
@@ -5208,7 +5237,7 @@ async function init() {
       border: "1px solid rgba(148, 163, 184, 0.28)",
       borderRadius: "10px",
       padding: "4px",
-      display: "flex",
+      display: "none",
       flexDirection: "column",
       gap: "2px",
       zIndex: "999",
@@ -5216,13 +5245,22 @@ async function init() {
     });
     wrap.appendChild(menu);
 
-    const syncLangBtn = (l) => {
+    const setMenuOpen = (open) => {
+      menu.hidden = !open;
+      menu.style.display = open ? "flex" : "none";
+      langBtn.setAttribute("aria-expanded", String(open));
+    };
+
+    const syncLangBtn = (l, shouldRefreshBrief = false) => {
       const code = i18n ? i18n.normalizeLang(l) : "en";
       const meta = langList.find((x) => x.code === code) || langList[0];
       langBtn.textContent = `${meta.badge} ▾`;
       langBtn.title = `Language: ${meta.name}`;
       if (ui.settings) ui.settings.webx_lang = code;
       applySidepanelI18n();
+      if (shouldRefreshBrief) {
+        refreshPageBrief().catch(() => { });
+      }
     };
 
     for (const item of langList) {
@@ -5241,36 +5279,34 @@ async function init() {
         fontWeight: "600",
         cursor: "pointer",
       });
-      opt.addEventListener("click", () => {
-        menu.hidden = true;
-        langBtn.setAttribute("aria-expanded", "false");
+      opt.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        setMenuOpen(false);
         if (typeof window.__webxStopSidepanelAudio === "function") window.__webxStopSidepanelAudio();
         send("voice:stopAll").catch(() => { });
         if (i18n && typeof i18n.setLang === "function") i18n.setLang(item.code);
         else if (chrome.storage && chrome.storage.local) chrome.storage.local.set({ webx_lang: item.code }).catch(() => { });
-        syncLangBtn(item.code);
+        syncLangBtn(item.code, true);
       });
       menu.appendChild(opt);
     }
 
     langBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const open = menu.hidden;
-      menu.hidden = !open;
-      langBtn.setAttribute("aria-expanded", String(open));
+      setMenuOpen(menu.hidden);
     });
     document.addEventListener("click", () => {
-      if (!menu.hidden) {
-        menu.hidden = true;
-        langBtn.setAttribute("aria-expanded", "false");
-      }
+      if (!menu.hidden) setMenuOpen(false);
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !menu.hidden) setMenuOpen(false);
     });
 
     if (i18n && typeof i18n.onChange === "function") {
-      i18n.onChange((nextCode) => syncLangBtn(nextCode));
+      i18n.onChange((nextCode) => syncLangBtn(nextCode, true));
     }
     if (chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get("webx_lang", (st) => syncLangBtn((st && st.webx_lang) || "en"));
+      chrome.storage.local.get("webx_lang", (st) => syncLangBtn((st && st.webx_lang) || "en", false));
     }
   }
 

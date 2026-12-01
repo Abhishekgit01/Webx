@@ -2813,7 +2813,7 @@
         border: "1px solid rgba(148, 163, 184, 0.28)",
         borderRadius: "10px",
         padding: "4px",
-        display: "flex",
+        display: "none",
         flexDirection: "column",
         gap: "2px",
         zIndex: "2147483647",
@@ -2856,9 +2856,11 @@
           fontWeight: item.code === ambientState.lang ? "700" : "500",
           cursor: "pointer",
         });
-        opt.addEventListener("click", () => {
+        opt.addEventListener("click", (ev) => {
+          ev.stopPropagation();
           ambientState.lang = item.code;
           langMenu.hidden = true;
+          langMenu.style.display = "none";
           langBtn.setAttribute("aria-expanded", "false");
           syncLangBtn();
           stopAllOverlayAudio();
@@ -2877,6 +2879,7 @@
         ev.stopPropagation();
         const open = langMenu.hidden;
         langMenu.hidden = !open;
+        langMenu.style.display = open ? "flex" : "none";
         langBtn.setAttribute("aria-expanded", String(open));
       });
       langWrap.appendChild(langBtn);
