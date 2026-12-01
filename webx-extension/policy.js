@@ -182,8 +182,27 @@
         };
       }
 
+      const isYouTubeOrigin = /^https:\/\/(?:www\.|m\.)?youtube\.com(?:$|\/)/i.test(tOrigin);
+      const rawName = String(targetName || "").trim();
+      const isPaidOrCurrency = /[$₹€£]|\/mo\b|\/yr\b|\b(?:join|membership|buy|super\s*thanks|premium|pay|upgrade|pro)\b/i.test(rawName);
+      const isYtFreeSubscribeOrLike = isYouTubeOrigin && !isPaidOrCurrency && (
+        /^subscribe(?:\s+to\b|$)/i.test(rawName) || /^like(?:\s+this\s+video|\b|$)/i.test(rawName)
+      );
+      if (isYtFreeSubscribeOrLike && (act === "click" || act === "yt_action")) {
+        return {
+          decision: "allow",
+          reason: "Free YouTube Subscribe/Like engagement allowed by Policy Gate.",
+          action: act,
+          target_origin: tOrigin,
+          fields: fieldList,
+          tainted_origins: taintedOrigins,
+          matched_rule: "youtube_free_engagement"
+        };
+      }
+
+      const paidOrSubscriptionRe = /\b(?:join|membership|super\s*thanks|premium|subscribe)\b|\bbuy\b/i;
       if (act === "submit" || act === "click" || ["button", "submit"].includes(String(targetRole || "").toLowerCase())) {
-        if (act === "submit" || this.irreversible.some((kw) => targetLabel.includes(kw))) {
+        if (act === "submit" || this.irreversible.some((kw) => targetLabel.includes(kw)) || paidOrSubscriptionRe.test(targetLabel)) {
           return {
             decision: "needs_approval",
             reason: `Needs your approval (!): irreversible action '${targetName || act}' on ${tOrigin || "current page"}.`,

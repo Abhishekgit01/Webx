@@ -2775,6 +2775,73 @@
         }
         return { ok: false, error: "Prerequisite graph UI not ready." };
       }
+      case "yt:action": {
+        const act = String((payload && payload.action) || "subscribe").toLowerCase();
+        const isVisibleEl = (el) => Boolean(el && el.isConnected && el.getClientRects().length > 0);
+        const hasSignInPrompt = () => {
+          const links = document.querySelectorAll(
+            "#buttons a[href*='ServiceLogin'], tp-yt-paper-dialog a[href*='ServiceLogin'], ytd-modal-with-title-and-button-renderer a[href*='ServiceLogin']"
+          );
+          return Array.from(links).some((a) => isVisibleEl(a));
+        };
+
+        if (act === "like") {
+          const likeBtn = Array.from(document.querySelectorAll(
+            "like-button-view-model button, #segmented-like-button button, button[aria-label*='like this video' i]"
+          )).find((b) => isVisibleEl(b));
+          if (!likeBtn) {
+            return { ok: false, spoken_reply: "Could not find the YouTube Like button on this page." };
+          }
+          if (likeBtn.getAttribute("aria-pressed") === "true") {
+            return { ok: true, already: true, spoken_reply: "You already liked this video." };
+          }
+          if (hasSignInPrompt() && !document.querySelector("#avatar-btn")) {
+            return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to like videos." };
+          }
+          likeBtn.click();
+          await sleep(350);
+          if (hasSignInPrompt() && likeBtn.getAttribute("aria-pressed") !== "true") {
+            return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to like videos." };
+          }
+          if (likeBtn.getAttribute("aria-pressed") === "true") {
+            return { ok: true, liked: true, spoken_reply: "Liked this video." };
+          }
+          return { ok: false, spoken_reply: "Could not confirm the Like button changed state." };
+        }
+
+        // Default: subscribe
+        const subBtn = Array.from(document.querySelectorAll(
+          "#owner #subscribe-button button, ytd-subscribe-button-renderer button, yt-subscribe-button-view-model button, button[aria-label^='Subscribe to']"
+        )).find((b) => isVisibleEl(b));
+        if (!subBtn) {
+          return { ok: false, spoken_reply: "Could not find the YouTube Subscribe button on this page." };
+        }
+        const readBtnLabel = (b) => `${b.textContent || ""} ${b.getAttribute("aria-label") || ""}`.trim();
+        const beforeLbl = readBtnLabel(subBtn);
+        if (/\b(?:subscribed|unsubscribe)\b|current setting is/i.test(beforeLbl)) {
+          return { ok: true, already: true, spoken_reply: "You're already subscribed to this channel." };
+        }
+        if (hasSignInPrompt() && !document.querySelector("#avatar-btn")) {
+          return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to subscribe." };
+        }
+        subBtn.click();
+        await sleep(400);
+        const afterLbl = readBtnLabel(subBtn);
+        if (hasSignInPrompt() && !/\b(?:subscribed|unsubscribe)\b|current setting is/i.test(afterLbl)) {
+          return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to subscribe." };
+        }
+        const chEl = document.querySelector("#owner #channel-name a, ytd-channel-name #text, #channel-name a");
+        const channelName = (chEl && chEl.textContent ? chEl.textContent.trim() : "");
+        if (/\b(?:subscribed|unsubscribe)\b|current setting is/i.test(afterLbl)) {
+          return {
+            ok: true,
+            subscribed: true,
+            channel: channelName,
+            spoken_reply: channelName ? `Subscribed to ${channelName}.` : "Subscribed to this channel.",
+          };
+        }
+        return { ok: false, spoken_reply: "Could not confirm subscription. Sign in to YouTube if prompted." };
+      }
       case "skill:startRecord":
         skillRecordingActive = true;
         return { ok: true, recording: true };
@@ -3046,6 +3113,73 @@
           return { ok: true };
         }
         return { ok: false, error: "Prerequisite graph UI not ready." };
+      }
+      case "yt:action": {
+        const act = String((payload && payload.action) || "subscribe").toLowerCase();
+        const isVisibleEl = (el) => Boolean(el && el.isConnected && el.getClientRects().length > 0);
+        const hasSignInPrompt = () => {
+          const links = document.querySelectorAll(
+            "#buttons a[href*='ServiceLogin'], tp-yt-paper-dialog a[href*='ServiceLogin'], ytd-modal-with-title-and-button-renderer a[href*='ServiceLogin']"
+          );
+          return Array.from(links).some((a) => isVisibleEl(a));
+        };
+
+        if (act === "like") {
+          const likeBtn = Array.from(document.querySelectorAll(
+            "like-button-view-model button, #segmented-like-button button, button[aria-label*='like this video' i]"
+          )).find((b) => isVisibleEl(b));
+          if (!likeBtn) {
+            return { ok: false, spoken_reply: "Could not find the YouTube Like button on this page." };
+          }
+          if (likeBtn.getAttribute("aria-pressed") === "true") {
+            return { ok: true, already: true, spoken_reply: "You already liked this video." };
+          }
+          if (hasSignInPrompt() && !document.querySelector("#avatar-btn")) {
+            return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to like videos." };
+          }
+          likeBtn.click();
+          await sleep(350);
+          if (hasSignInPrompt() && likeBtn.getAttribute("aria-pressed") !== "true") {
+            return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to like videos." };
+          }
+          if (likeBtn.getAttribute("aria-pressed") === "true") {
+            return { ok: true, liked: true, spoken_reply: "Liked this video." };
+          }
+          return { ok: false, spoken_reply: "Could not confirm the Like button changed state." };
+        }
+
+        // Default: subscribe
+        const subBtn = Array.from(document.querySelectorAll(
+          "#owner #subscribe-button button, ytd-subscribe-button-renderer button, yt-subscribe-button-view-model button, button[aria-label^='Subscribe to']"
+        )).find((b) => isVisibleEl(b));
+        if (!subBtn) {
+          return { ok: false, spoken_reply: "Could not find the YouTube Subscribe button on this page." };
+        }
+        const readBtnLabel = (b) => `${b.textContent || ""} ${b.getAttribute("aria-label") || ""}`.trim();
+        const beforeLbl = readBtnLabel(subBtn);
+        if (/\b(?:subscribed|unsubscribe)\b|current setting is/i.test(beforeLbl)) {
+          return { ok: true, already: true, spoken_reply: "You're already subscribed to this channel." };
+        }
+        if (hasSignInPrompt() && !document.querySelector("#avatar-btn")) {
+          return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to subscribe." };
+        }
+        subBtn.click();
+        await sleep(400);
+        const afterLbl = readBtnLabel(subBtn);
+        if (hasSignInPrompt() && !/\b(?:subscribed|unsubscribe)\b|current setting is/i.test(afterLbl)) {
+          return { ok: false, needsSignIn: true, spoken_reply: "Sign in to YouTube first to subscribe." };
+        }
+        const chEl = document.querySelector("#owner #channel-name a, ytd-channel-name #text, #channel-name a");
+        const channelName = (chEl && chEl.textContent ? chEl.textContent.trim() : "");
+        if (/\b(?:subscribed|unsubscribe)\b|current setting is/i.test(afterLbl)) {
+          return {
+            ok: true,
+            subscribed: true,
+            channel: channelName,
+            spoken_reply: channelName ? `Subscribed to ${channelName}.` : "Subscribed to this channel.",
+          };
+        }
+        return { ok: false, spoken_reply: "Could not confirm subscription. Sign in to YouTube if prompted." };
       }
       case "webmcp:inspect":
         return inspectWebMcpAndReadiness();

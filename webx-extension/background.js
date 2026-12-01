@@ -533,7 +533,8 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1812,10 +1813,6 @@ async function handleMessage(message, sender) {
     "prereq:explain",
     "prereq:graph",
     "prereq:mark_known",
-    "dryrun:audit",
-    "dryrun:mint_receipt",
-    "dryrun:verify_receipt",
-    "guardian:verify",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -2074,20 +2071,6 @@ async function handleMessage(message, sender) {
       return getGuardianConfig();
     case "guardian:save":
       return saveGuardianConfig(payload || {});
-    case "guardian:verify":
-      return verifyGuardianBeforeResume(payload || {});
-    case "dryrun:audit":
-      return bridgePostJson("/dryrun/audit", payload || {}, 4000);
-    case "dryrun:mint_receipt":
-      return bridgePostJson("/dryrun/receipt/mint", payload || {}, 4000);
-    case "dryrun:verify_receipt":
-      return bridgePostJson("/dryrun/receipt/verify", payload || {}, 4000);
-    case "dryrun:trigger": {
-      const tab = (payload && payload.tabId) ? await getTab(payload.tabId) : await resolveActiveHttpTab();
-      if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
-      await ensureContentScript(tab.id);
-      return sendToTab(tab.id, "dryrun:simulate", payload || {}, 8000);
-    }
     case "community:import":
       return importCommunityTrapRules(payload || {});
     case "community:list":
@@ -6661,6 +6644,10 @@ async function executeVoiceCommand(payload = {}) {
       routed = { ok: true, action: "organize_tabs", params: { hibernate: /hibernate/i.test(low) }, spoken_reply: `Organizing your ${openTabCount} open tabs.`, route_source: "local_fallback" };
     } else if (/\b(disarm|traps?)\b/.test(low)) {
       routed = { ok: true, action: "page_action", params: { command: "disarm_traps" }, spoken_reply: "Disarming traps on this page.", route_source: "local_fallback" };
+    } else if (/(?:www\.|m\.)?youtube\.com/i.test(activeUrl) && /^(?:please\s+)?(?:hit\s+)?subscribe(?:\s+to\s+(?:this|the)\s+(?:channel|video))?$/i.test(low)) {
+      routed = { ok: true, action: "yt_action", params: { command: "subscribe" }, spoken_reply: "Subscribing to this channel.", route_source: "local_fallback" };
+    } else if (/(?:www\.|m\.)?youtube\.com/i.test(activeUrl) && /^(?:please\s+)?(?:hit\s+)?(?:like|thumbs\s+up)(?:\s+(?:this|the)\s+video)?$/i.test(low)) {
+      routed = { ok: true, action: "yt_action", params: { command: "like" }, spoken_reply: "Liking this video.", route_source: "local_fallback" };
     } else {
       routed = {
         ok: true,
@@ -6794,6 +6781,40 @@ async function executeVoiceCommand(payload = {}) {
       const res = await runVisualExplainer({ topic });
       actionPill = `✓ Visual Explainer · ${topic.slice(0, 28)}`;
       extra = { spec: (res && res.spec) || null };
+    } else if (action === "yt_action") {
+      const cmd = String(params.command || "subscribe").toLowerCase();
+      let ytHost = "";
+      try { ytHost = activeUrl ? new URL(activeUrl).hostname.toLowerCase() : ""; } catch (_e) { }
+      if (!activeTab || !activeTab.id || !["youtube.com", "www.youtube.com", "m.youtube.com"].includes(ytHost)) {
+        spokenReply = "Open a YouTube video or channel first.";
+        actionPill = "! Not on YouTube";
+      } else {
+        const gate = new WebxPolicy.PolicyGate();
+        const decision = gate.evaluate({
+          action: "click",
+          targetOrigin: activeUrl,
+          initialGoalOrigins: [activeUrl],
+          targetRole: "button",
+          targetName: cmd === "like" ? "Like" : "Subscribe",
+        });
+        if (decision.decision !== "allow") {
+          spokenReply = decision.reason || "Policy Gate blocked this action.";
+          actionPill = "! Policy Gate paused";
+        } else {
+          await ensureContentScript(activeTab.id).catch(() => { });
+          const r = await sendToTab(activeTab.id, "yt:action", { action: cmd }, 4500).catch((err) => ({
+            ok: false,
+            spoken_reply: messageOf(err),
+          }));
+          if (r && r.spoken_reply) spokenReply = r.spoken_reply;
+          if (r && r.ok) {
+            actionPill = cmd === "like" ? "✓ Liked" : "✓ Subscribed";
+          } else {
+            actionPill = "! Action failed";
+          }
+          extra = { ytAction: r };
+        }
+      }
     } else if (action === "page_action") {
       const cmd = String(params.command || "");
       if (!activeTab || !activeTab.id) {
@@ -6816,9 +6837,6 @@ async function executeVoiceCommand(payload = {}) {
         } else if (cmd === "xray_page") {
           await sendToActiveTabSafe(activeTab.id, { type: "xray:run", payload: {} });
           actionPill = "✓ Live X-Ray active";
-        } else if (cmd === "dry_run") {
-          await sendToTab(activeTab.id, "dryrun:simulate", {}, 8000).catch(() => null);
-          actionPill = "✓ Pre-Flight Dry-Run active";
         } else if (cmd === "unit_price") {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:unitPriceScan", payload: {} });
           actionPill = "✓ True-Cost X-Ray";

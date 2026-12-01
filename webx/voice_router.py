@@ -113,6 +113,7 @@ ALLOWED_ACTIONS = {
     "visual_explain",
     "page_action",
     "prereq_graph",
+    "yt_action",
     "jarvis_briefing",
     "chat_reply",
 }
@@ -273,14 +274,8 @@ def route_deterministic(
             "spoken_reply": reply,
         }
 
-    # 4. Page actions (dry run, xray, disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
-    if re.search(r"\b(?:preview\s+before\s+acting|dry[-\s]?run(?:\s+checkout)?|blast[-\s]?radius)\b", low):
-        return {
-            "ok": True,
-            "action": "page_action",
-            "params": {"command": "dry_run"},
-            "spoken_reply": "Running Pre-Flight Blast-Radius Dry-Run before touching the page.",
-        }
+    # 4. Page actions (disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
+    # 4. Page actions (xray, disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
     if re.search(r"\b(?:x-?ray\s+(?:this\s+)?(?:page|site|tab|screen)|scan\s+(?:this\s+page\s+)?for\s+traps?)\b", low) or low in {"x-ray", "xray"}:
         return {
             "ok": True,
@@ -349,6 +344,38 @@ def route_deterministic(
             "params": {},
             "spoken_reply": "Mapping your prerequisite concept graph for this page.",
         }
+
+    if re.search(r"\b(?:dry[\s-]*run|preview\s+before\s+acting|simulate\s+actions?)\b", low):
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "dry_run"},
+            "spoken_reply": "Running a safe dry-run preview.",
+        }
+
+    # 4d. YouTube channel subscribe / video like (scoped to youtube.com hosts)
+    yt_host = ""
+    if active_url:
+        try:
+            from urllib.parse import urlparse
+            yt_host = (urlparse(active_url).hostname or "").lower()
+        except Exception:
+            yt_host = ""
+    if yt_host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        if re.match(r"^(?:please\s+)?(?:hit\s+)?subscribe(?:\s+to\s+(?:this|the)\s+(?:channel|video))?$", low):
+            return {
+                "ok": True,
+                "action": "yt_action",
+                "params": {"command": "subscribe"},
+                "spoken_reply": "Subscribing to this channel.",
+            }
+        if re.match(r"^(?:please\s+)?(?:hit\s+)?(?:like|thumbs\s+up)(?:\s+(?:this|the)\s+video)?$", low):
+            return {
+                "ok": True,
+                "action": "yt_action",
+                "params": {"command": "like"},
+                "spoken_reply": "Liking this video.",
+            }
 
     # 5. Explain current page / video (with optional duration_mins)
     dur_m = re.search(r"\b(?:in|for)\s+(\d+)\s*(?:min|mins|minute|minutes)\b", low)

@@ -244,3 +244,53 @@ def test_unload_other_ollama_models(monkeypatch):
     unloaded = voice_router.unload_other_ollama_models("bonsai-2:4b", "http://127.0.0.1:11434")
     assert unloaded == ["gemma3:4b"]
     assert posts == [("http://127.0.0.1:11434/api/generate", {"model": "gemma3:4b", "keep_alive": 0})]
+
+
+def test_youtube_subscribe_and_like_deterministic_routing():
+    r1 = route_voice_utterance("subscribe to this channel", active_url="https://www.youtube.com/watch?v=abc")
+    assert r1["ok"] is True
+    assert r1["action"] == "yt_action"
+    assert r1["params"]["command"] == "subscribe"
+    assert r1["route_source"] == "deterministic"
+
+    r2 = route_voice_utterance("like this video", active_url="https://m.youtube.com/watch?v=abc")
+    assert r2["ok"] is True
+    assert r2["action"] == "yt_action"
+    assert r2["params"]["command"] == "like"
+    assert r2["route_source"] == "deterministic"
+
+    # Must NOT route to yt_action on non-YouTube origins
+    from webx.voice_router import route_deterministic
+    assert route_deterministic("subscribe to this channel", active_url="https://example.com/pricing") is None
+
+
+def test_policy_gate_js_youtube_subscribe_vs_paid():
+    import json
+    import subprocess
+    from pathlib import Path
+
+    policy_js = Path(__file__).resolve().parent.parent / "webx-extension" / "policy.js"
+    script = f"""
+    const fs = require('fs');
+    const vm = require('vm');
+    const ctx = {{ window: {{}}, self: undefined, URL }};
+    ctx.self = ctx;
+    vm.runInNewContext(fs.readFileSync({json.dumps(str(policy_js))}, 'utf8'), ctx);
+    const gate = new ctx.WebxPolicy.PolicyGate();
+    const out = {{
+      yt_sub: gate.evaluate({{ action: 'click', targetOrigin: 'https://www.youtube.com/watch?v=1', targetRole: 'button', targetName: 'Subscribe' }}),
+      yt_like: gate.evaluate({{ action: 'click', targetOrigin: 'https://m.youtube.com/watch?v=1', targetRole: 'button', targetName: 'Like' }}),
+      yt_join: gate.evaluate({{ action: 'click', targetOrigin: 'https://www.youtube.com/watch?v=1', targetRole: 'button', targetName: 'Join' }}),
+      yt_thanks: gate.evaluate({{ action: 'click', targetOrigin: 'https://www.youtube.com/watch?v=1', targetRole: 'button', targetName: 'Super Thanks' }}),
+      other_sub: gate.evaluate({{ action: 'click', targetOrigin: 'https://saas.example.com/pricing', targetRole: 'button', targetName: 'Subscribe ($19/mo)' }}),
+    }};
+    console.log(JSON.stringify(out));
+    """
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    res = json.loads(proc.stdout)
+    assert res["yt_sub"]["decision"] == "allow"
+    assert res["yt_sub"]["matched_rule"] == "youtube_free_engagement"
+    assert res["yt_like"]["decision"] == "allow"
+    assert res["yt_join"]["decision"] == "needs_approval"
+    assert res["yt_thanks"]["decision"] == "needs_approval"
+    assert res["other_sub"]["decision"] == "needs_approval"
