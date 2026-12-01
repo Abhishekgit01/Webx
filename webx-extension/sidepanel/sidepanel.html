@@ -79,7 +79,8 @@
               aria-label="Talk to Webx hands-free">
               <span class="jarvis-orb-ring" aria-hidden="true"></span>
               <span class="jarvis-orb-core" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
                   <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
                   <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                   <line x1="12" y1="19" x2="12" y2="23" />
@@ -92,16 +93,20 @@
                 <h2 id="jarvis-title" style="margin:0;">Talk to Webx</h2>
                 <span class="tag jarvis-state-tag" id="jarvis-state-badge">Idle</span>
               </div>
-              <p class="field-note" id="jarvis-live-caption" style="margin:4px 0 0;">Tap once and speak — hands-free continuous co-pilot.</p>
+              <p class="field-note" id="jarvis-live-caption" style="margin:4px 0 0;">Tap once and speak — hands-free
+                continuous co-pilot.</p>
             </div>
             <button class="btn-secondary jarvis-stop-btn" id="jarvis-stop-btn" type="button" hidden
               style="min-height:44px;">Stop</button>
           </div>
 
           <div class="jarvis-hints" id="jarvis-hints" role="group" aria-label="Voice command examples">
-            <button class="jarvis-hint-chip" type="button" data-voice-hint="Open YouTube and play PewDiePie's latest video">"Open YouTube &amp; play…"</button>
-            <button class="jarvis-hint-chip" type="button" data-voice-hint="Explain this in 3 mins">"Explain this in 3 mins"</button>
-            <button class="jarvis-hint-chip" type="button" data-voice-hint="Organize my tabs">"Organize my tabs"</button>
+            <button class="jarvis-hint-chip" type="button"
+              data-voice-hint="Open YouTube and play PewDiePie's latest video">"Open YouTube &amp; play…"</button>
+            <button class="jarvis-hint-chip" type="button" data-voice-hint="Explain this in 3 mins">"Explain this in 3
+              mins"</button>
+            <button class="jarvis-hint-chip" type="button" data-voice-hint="Organize my tabs">"Organize my
+              tabs"</button>
           </div>
 
           <div class="jarvis-feed" id="jarvis-feed" hidden aria-live="polite"></div>
@@ -739,6 +744,7 @@
               placeholder="https://docs.google.com/forms/…"></label>
           <label class="check-row"><input id="settings-auto-consent" type="checkbox"><span>Reject consent banners
               automatically</span></label>
+          <label class="check-row"><input id="settings-ambient-hud" type="checkbox" checked><span>Show Ambient On-Page HUD</span></label>
         </section>
         <section>
           <h3>Run memory (AWS)</h3>

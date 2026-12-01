@@ -2680,57 +2680,13 @@
       case "brief:inspect":
         return inspectPageForBrief();
       case "context:detect": {
-        const hasVideo = Boolean(
-          document.querySelector("video") ||
-          /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href)
-        );
-        const formFieldCount = document.querySelectorAll(
-          "input:not([type='hidden']):not([type='submit']):not([type='button']), select, textarea"
-        ).length;
-        let trapCount = 0;
-        try {
-          const boxes = document.querySelectorAll("input[type='checkbox']");
-          for (const cb of boxes) {
-            const lbl = (cb.closest("label")?.textContent || cb.parentElement?.textContent || cb.id || cb.name || "").toLowerCase();
-            if (cb.checked && /(warranty|protection|club|subscribe|newsletter|add-?on|insurance|auto-?renew|consent|marketing)/.test(lbl)) {
-              trapCount += 1;
-            }
-          }
-          if (!trapCount) {
-            const trapEls = document.querySelectorAll("[data-trap], .dark-pattern, .prechecked-trap");
-            trapCount = trapEls.length;
-          }
-        } catch (_e) { }
-        const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
-        const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
-        const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
-        const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
-        const urlTitle = `${location.href} ${document.title || ""}`.toLowerCase();
-        let kind = "general";
-        if (trapCount > 0 || (formFieldCount >= 3 && /(checkout|cart|billing|payment|order|apply|form|register|gauntlet)/.test(urlTitle))) {
-          kind = "checkout_form";
-        } else if (hasVideo) {
-          kind = "video_lecture";
-        } else if (priceCount >= 2) {
-          kind = "shopping";
-        } else if (wordCount > 350) {
-          kind = "article";
+        return detectAmbientContext(Number((payload && payload.open_tab_count) || 1));
+      }
+      case "ambient:toggleVoice": {
+        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
+          return { ok: true, active: window.__webxOverlay.toggleAmbientVoice() };
         }
-        const webmcpMode = (typeof navigator !== "undefined" && navigator.modelContext) || document.querySelector("[toolname]")
-          ? "native"
-          : "polyfilled";
-        return {
-          ok: true,
-          kind,
-          title: clampText(document.title || "", 120),
-          domain: location.hostname || "",
-          trap_count: trapCount,
-          form_field_count: formFieldCount,
-          has_video: hasVideo,
-          price_count: priceCount,
-          word_count: wordCount,
-          webmcp_mode: webmcpMode,
-        };
+        return { ok: false, error: "Overlay not ready" };
       }
       case "context:showChapters": {
         if (!window.__webxOverlay || typeof window.__webxOverlay.renderChapterOverlay !== "function") {
@@ -3922,5 +3878,151 @@
         });
       }
     }, true);
+  }
+
+  // ── Ambient On-Page Intelligence (Zero LLM, Zero Host DOM Mutation) ────────
+  function isAmbientSkippedPage() {
+    const href = String(location.href || "");
+    if (!/^https?:\/\//i.test(href)) return true;
+    if (/\/verify\.html(?:$|[?#])/i.test(href)) return true;
+    return false;
+  }
+
+  function detectAmbientContext(openTabCount = 1) {
+    const videoEl = document.querySelector("video");
+    const isYt = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href);
+    const hasVideo = Boolean(videoEl || isYt);
+    const hasCaptions = Boolean(
+      document.querySelector("track[kind='captions'], track[kind='subtitles'], .ytp-subtitles-button[aria-pressed='true']") || isYt
+    );
+    const titleEl = document.querySelector("h1.ytd-watch-metadata, h1 yt-formatted-string, h1");
+    const videoTitle = hasVideo ? clampText((titleEl && titleEl.textContent) || document.title || "", 120) : "";
+
+    const formFieldCount = document.querySelectorAll(
+      "input:not([type='hidden']):not([type='submit']):not([type='button']), select, textarea"
+    ).length;
+    let trapCount = 0;
+    try {
+      const boxes = document.querySelectorAll("input[type='checkbox']");
+      for (const cb of boxes) {
+        const lbl = (cb.closest("label")?.textContent || cb.parentElement?.textContent || cb.id || cb.name || "").toLowerCase();
+        if (cb.checked && /(warranty|protection|club|subscribe|newsletter|add-?on|insurance|auto-?renew|consent|marketing)/.test(lbl)) {
+          trapCount += 1;
+        }
+      }
+      if (!trapCount) {
+        trapCount = document.querySelectorAll("[data-trap], .dark-pattern, .prechecked-trap").length;
+      }
+    } catch (_e) { }
+
+    const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
+    const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
+    const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
+    const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
+    const readMins = Math.max(1, Math.round(wordCount / 220));
+    const urlTitle = `${location.href} ${document.title || ""}`.toLowerCase();
+
+    let kind = "idle";
+    if (trapCount > 0 || (formFieldCount >= 3 && /(checkout|cart|billing|payment|order|apply|form|register|gauntlet)/.test(urlTitle))) {
+      kind = "checkout_traps";
+    } else if (hasVideo) {
+      kind = "video_lecture";
+    } else if (priceCount >= 2) {
+      kind = "shopping_prices";
+    } else if (wordCount >= 350) {
+      kind = "dense_article";
+    } else if (openTabCount >= 6) {
+      kind = "tab_chaos";
+    }
+
+    const webmcpMode = (typeof navigator !== "undefined" && navigator.modelContext) || document.querySelector("[toolname]")
+      ? "native"
+      : "polyfilled";
+
+    return {
+      ok: true,
+      kind,
+      title: clampText(document.title || "", 120),
+      domain: location.hostname || "",
+      trap_count: trapCount,
+      form_field_count: formFieldCount,
+      has_video: hasVideo,
+      has_captions: hasCaptions,
+      video_title: videoTitle,
+      price_count: priceCount,
+      word_count: wordCount,
+      read_mins: readMins,
+      open_tab_count: openTabCount,
+      webmcp_mode: webmcpMode,
+    };
+  }
+
+  let ambientTimer = null;
+  function scheduleAmbientDetect(delayMs = 400) {
+    if (window.top !== window || isAmbientSkippedPage()) return;
+    if (ambientTimer) clearTimeout(ambientTimer);
+    ambientTimer = setTimeout(() => {
+      ambientTimer = null;
+      if (isAmbientSkippedPage()) return;
+      const runWithSetting = (enabled) => {
+        if (!enabled) return;
+        const ctx = detectAmbientContext(1);
+        if (window.__webxOverlay && typeof window.__webxOverlay.renderAmbientHud === "function") {
+          window.__webxOverlay.renderAmbientHud(ctx);
+        }
+      };
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get("webx_ambient_hud", (res) => {
+          const enabled = res && res.webx_ambient_hud !== undefined ? Boolean(res.webx_ambient_hud) : true;
+          runWithSetting(enabled);
+        });
+      } else {
+        runWithSetting(true);
+      }
+    }, delayMs);
+  }
+
+  if (window.top === window && !isAmbientSkippedPage()) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => scheduleAmbientDetect(400), { once: true });
+    } else {
+      scheduleAmbientDetect(400);
+    }
+    window.addEventListener("popstate", () => scheduleAmbientDetect(400), { passive: true });
+    let lastAmbientUrl = location.href;
+    setInterval(() => {
+      if (location.href !== lastAmbientUrl) {
+        lastAmbientUrl = location.href;
+        scheduleAmbientDetect(450);
+      }
+    }, 1200);
+
+    // Smart Text-Selection Micro-Pill
+    const handleSelectionCheck = () => {
+      if (!window.__webxOverlay || typeof window.__webxOverlay.renderSelectionMicroPill !== "function") return;
+      const active = document.activeElement;
+      if (isEditableElement(active)) {
+        window.__webxOverlay.hideSelectionMicroPill();
+        return;
+      }
+      const sel = window.getSelection();
+      const text = sel ? sel.toString().trim() : "";
+      if (!sel || sel.rangeCount === 0 || text.length < 3 || text.length > 300) {
+        window.__webxOverlay.hideSelectionMicroPill();
+        return;
+      }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) return;
+      window.__webxOverlay.renderSelectionMicroPill(rect, text);
+    };
+    document.addEventListener("mouseup", () => setTimeout(handleSelectionCheck, 20), { passive: true });
+    document.addEventListener("selectionchange", () => {
+      const sel = window.getSelection();
+      if (!sel || !sel.toString().trim()) {
+        if (window.__webxOverlay && typeof window.__webxOverlay.hideSelectionMicroPill === "function") {
+          window.__webxOverlay.hideSelectionMicroPill();
+        }
+      }
+    }, { passive: true });
   }
 })();

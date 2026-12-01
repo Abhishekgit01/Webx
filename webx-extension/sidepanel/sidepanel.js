@@ -1234,6 +1234,12 @@ function populateSettingsForm() {
   if (speak) speak.checked = settings.speak !== false;
   if (consent) consent.checked = settings.autoConsent !== false;
   if (sync) sync.checked = Boolean(settings.syncCloud);
+  const ambientEl = $("settings-ambient-hud");
+  if (ambientEl && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get("webx_ambient_hud", (res) => {
+      ambientEl.checked = res && res.webx_ambient_hud !== undefined ? Boolean(res.webx_ambient_hud) : true;
+    });
+  }
 }
 
 function openSettings() {
@@ -1263,6 +1269,9 @@ async function saveSettings(event) {
     autoConsent: Boolean($("settings-auto-consent") && $("settings-auto-consent").checked),
     syncCloud: Boolean($("settings-sync") && $("settings-sync").checked),
   };
+  if ($("settings-ambient-hud") && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.set({ webx_ambient_hud: Boolean($("settings-ambient-hud").checked) }).catch(() => { });
+  }
 
   if (submit) {
     submit.disabled = true;
@@ -4832,7 +4841,10 @@ function bindEvents() {
     const tabsChip = $("proactive-tabs-chip");
     if (!card || !badge || !sub || !pri || !sec) return;
 
-    card.dataset.contextKind = ctx.kind || "general";
+    const normalizedKind = ctx.kind === "checkout_traps"
+      ? "checkout_form"
+      : (ctx.kind === "shopping_prices" ? "shopping" : (ctx.kind === "dense_article" ? "article" : (ctx.kind || "general")));
+    card.dataset.contextKind = normalizedKind;
     if (tabsChip) {
       if (Number(ctx.open_tab_count || 0) >= 6) {
         tabsChip.hidden = false;
@@ -4845,7 +4857,7 @@ function bindEvents() {
     }
 
     const trapCount = Number(ctx.trap_count || 0);
-    if (ctx.kind === "checkout_form" || trapCount > 0) {
+    if (ctx.kind === "checkout_form" || ctx.kind === "checkout_traps" || trapCount > 0) {
       badge.textContent = trapCount > 0
         ? `${trapCount} trap${trapCount === 1 ? "" : "s"} · Form ready`
         : `Form ready · ${ctx.form_field_count || 0} fields`;
@@ -4872,14 +4884,14 @@ function bindEvents() {
       // Also ensure video co-pilot card is visible
       const vc = $("video-copilot-card");
       if (vc) vc.hidden = false;
-    } else if (ctx.kind === "shopping" || Number(ctx.price_count || 0) >= 2) {
+    } else if (ctx.kind === "shopping" || ctx.kind === "shopping_prices" || Number(ctx.price_count || 0) >= 2) {
       badge.textContent = `${ctx.price_count || 2} prices found`;
       sub.textContent = `Compare true unit prices or search across open tabs on ${ctx.domain || "this store"}.`;
       pri.textContent = "True-Cost X-Ray";
       sec.textContent = "Compare Tabs";
       pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", () => send("sp:unitPriceScan"));
       sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () => handleBriefPillAction("compare_search"));
-    } else if (ctx.kind === "article" || Number(ctx.word_count || 0) > 350) {
+    } else if (ctx.kind === "article" || ctx.kind === "dense_article" || Number(ctx.word_count || 0) > 350) {
       const mins = Math.max(1, Math.round(Number(ctx.word_count || 400) / 220));
       badge.textContent = `~${mins} min read`;
       sub.textContent = `${ctx.title || "Article"} — summarize with Juno & Mira or switch to Comfort Lens.`;

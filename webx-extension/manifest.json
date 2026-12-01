@@ -102,12 +102,12 @@
       },
       "description": "Open Webx"
     },
-    "toggle-overlay": {
+    "toggle_voice_copilot": {
       "suggested_key": {
         "default": "Alt+Shift+W",
         "mac": "Alt+Shift+W"
       },
-      "description": "Hide or show the Webx on-screen overlay"
+      "description": "Toggle Webx Ambient Voice Co-Pilot"
     },
     "toggle-explain": {
       "suggested_key": {

@@ -501,6 +501,228 @@
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid rgba(128,128,128,0.16); }
     th { cursor: pointer; user-select: none; }
+
+    /* --- Ambient On-Page Intelligence HUD (Shadow DOM) --- */
+    .ambient-hud {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 2147483647;
+      max-width: 340px;
+      pointer-events: auto;
+      font-family: "Webx Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .ambient-pill {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.94);
+      color: #0F172A;
+      border: 1px solid rgba(5, 150, 105, 0.35);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-sizing: border-box;
+      animation: ambientIn 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @media (prefers-color-scheme: dark) {
+      .ambient-pill {
+        background: rgba(15, 23, 42, 0.92);
+        color: #F8FAFC;
+        border-color: rgba(16, 185, 129, 0.42);
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      }
+    }
+    @keyframes ambientIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.96); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .ambient-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 28px;
+    }
+    .ambient-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #059669;
+      flex-shrink: 0;
+      box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.22);
+      animation: ambientPulse 2s ease-in-out infinite;
+    }
+    @keyframes ambientPulse {
+      0%, 100% { box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.22); }
+      50%       { box-shadow: 0 0 0 6px rgba(5, 150, 105, 0.38); }
+    }
+    .ambient-obs {
+      flex: 1;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.3;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ambient-collapse-btn {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: inherit;
+      opacity: 0.72;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .ambient-collapse-btn:hover {
+      opacity: 1;
+      background: rgba(148, 163, 184, 0.16);
+    }
+    .ambient-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ambient-chip {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(5, 150, 105, 0.32);
+      background: rgba(5, 150, 105, 0.10);
+      color: #065F46;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .ambient-chip.primary {
+      background: #059669;
+      color: #FFFFFF;
+      border-color: #059669;
+    }
+    .ambient-chip:hover { filter: brightness(1.07); }
+    @media (prefers-color-scheme: dark) {
+      .ambient-chip { color: #A7F3D0; background: rgba(16, 185, 129, 0.16); }
+      .ambient-chip.primary { background: #059669; color: #FFFFFF; }
+    }
+    .ambient-mic-btn {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 1px solid rgba(5, 150, 105, 0.4);
+      background: rgba(5, 150, 105, 0.14);
+      color: #059669;
+      font-size: 16px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: auto;
+    }
+    .ambient-mic-btn[data-listening="true"] {
+      background: #059669;
+      color: #FFFFFF;
+      box-shadow: 0 0 0 4px rgba(5, 150, 105, 0.28);
+    }
+    .ambient-progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ambient-progress-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #059669;
+    }
+    @media (prefers-color-scheme: dark) {
+      .ambient-progress-label { color: #34D399; }
+    }
+    .ambient-progress-track {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.25);
+      overflow: hidden;
+    }
+    .ambient-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #059669, #34D399);
+      transition: width 200ms ease;
+    }
+    .ambient-caption {
+      font-size: 11.5px;
+      line-height: 1.35;
+      opacity: 0.9;
+      max-height: 76px;
+      overflow-y: auto;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: rgba(148, 163, 184, 0.12);
+    }
+    .ambient-orb {
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: radial-gradient(circle at 30% 30%, #10B981, #059669 70%);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 24px rgba(5, 150, 105, 0.40);
+    }
+    .sel-micro-pill {
+      position: fixed;
+      z-index: 2147483647;
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.94);
+      color: #F8FAFC;
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(14px);
+    }
+    .sel-micro-btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 11px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: #F8FAFC;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sel-micro-btn.primary {
+      background: #059669;
+      color: #FFFFFF;
+    }
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; animation: none !important; }
     }
@@ -514,6 +736,17 @@
   let shadow = null;
   let rootEl = null;
   let liveEl = null;
+  let ambientEl = null;
+  let selEl = null;
+  let ambientState = {
+    ctx: null,
+    collapsed: false,
+    listening: false,
+    progressPct: 0,
+    progressText: "",
+    captionText: "",
+    recognition: null,
+  };
   let currentData = null;
   let lastRenderedData = null;
   let hiddenByUser = false;
@@ -628,6 +861,8 @@
     if (isSensitiveField(e.target) || isSensitiveField(document.activeElement)) {
       hiddenByUser = true;
       if (rootEl) rootEl.style.display = "none";
+      if (ambientEl) ambientEl.style.display = "none";
+      if (selEl) selEl.style.display = "none";
       announce("Webx overlay auto-hidden on sensitive input");
     }
   }
@@ -638,6 +873,8 @@
       if (isSensitiveField(document.activeElement)) {
         hiddenByUser = true;
         if (rootEl) rootEl.style.display = "none";
+        if (ambientEl) ambientEl.style.display = "none";
+        if (selEl) selEl.style.display = "none";
         announce("Webx overlay auto-hidden on payment/login frame");
       }
     }, 0);
@@ -2029,7 +2266,14 @@
       shadow = null;
       rootEl = null;
       liveEl = null;
+      ambientEl = null;
+      selEl = null;
     }
+    if (ambientState.recognition) {
+      try { ambientState.recognition.stop(); } catch (_e) { }
+      ambientState.recognition = null;
+    }
+    ambientState.listening = false;
     currentData = null;
   }
 
@@ -2244,294 +2488,355 @@
       return true;
     },
 
-    /* ── On-page proactive context badge (Shadow DOM, dom_untouched) ── */
-    renderContextBadge: (ctx) => {
-      if (!ctx || !ctx.kind || ctx.kind === "general") return false;
-      // Don't show if user dismissed badge for this specific URL in this session
-      const dismissKey = "webx_badge_dismissed:" + (location.pathname + location.search).slice(0, 80);
-      if (sessionStorage.getItem(dismissKey) === "1") return false;
+    /* ── Ambient On-Page Intelligence HUD (Closed Shadow DOM, dom_untouched) ── */
+    renderAmbientHud: (ctx) => {
+      if (!ctx || !ctx.kind) return false;
+      ensureHost();
+      attachObservers();
+      hiddenByUser = false;
+      ambientState.ctx = ctx;
 
-      const BADGE_STYLES = `
-        :host { all: initial; pointer-events: none; }
-        .webx-ctx-badge {
-          position: fixed;
-          bottom: 80px;
-          right: 18px;
-          z-index: 2147483646;
-          display: flex;
-          flex-direction: column;
-          align-items: flex-end;
-          gap: 6px;
-          pointer-events: auto;
-          font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-          animation: webxBadgeIn 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-        @keyframes webxBadgeIn {
-          from { opacity: 0; transform: translateY(16px) scale(0.94); }
-          to   { opacity: 1; transform: translateY(0)  scale(1); }
-        }
-        @keyframes webxBadgeOut {
-          from { opacity: 1; transform: translateY(0)  scale(1); }
-          to   { opacity: 0; transform: translateY(12px) scale(0.92); }
-        }
-        .webx-ctx-badge.dismissing {
-          animation: webxBadgeOut 220ms ease-in forwards;
-        }
-        .webx-badge-pill {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          padding: 10px 14px;
-          border-radius: 999px;
-          background: rgba(13, 20, 20, 0.88);
-          backdrop-filter: blur(18px);
-          -webkit-backdrop-filter: blur(18px);
-          border: 1px solid rgba(13, 148, 98, 0.45);
-          box-shadow: 0 8px 28px rgba(0,0,0,0.38), 0 0 0 1px rgba(255,255,255,0.06) inset;
-          cursor: default;
-          min-height: 44px;
-          box-sizing: border-box;
-        }
-        .webx-badge-dot {
-          width: 8px; height: 8px;
-          border-radius: 50%;
-          background: #0D9462;
-          flex-shrink: 0;
-          box-shadow: 0 0 6px 2px rgba(13,148,98,0.55);
-          animation: webxDotPulse 2.2s ease-in-out infinite;
-        }
-        @keyframes webxDotPulse {
-          0%, 100% { box-shadow: 0 0 6px 2px rgba(13,148,98,0.55); }
-          50%       { box-shadow: 0 0 10px 4px rgba(13,148,98,0.80); }
-        }
-        .webx-badge-label {
-          color: #d1fae5;
-          font-size: 12.5px;
-          font-weight: 600;
-          letter-spacing: 0.01em;
-          white-space: nowrap;
-        }
-        .webx-badge-logo {
-          font-size: 11px;
-          font-weight: 700;
-          color: #0D9462;
-          letter-spacing: -0.01em;
-          flex-shrink: 0;
-        }
-        .webx-badge-actions {
-          display: flex;
-          gap: 6px;
-          justify-content: flex-end;
-        }
-        .webx-badge-cta {
-          min-height: 44px;
-          min-width: 44px;
-          padding: 0 16px;
-          border-radius: 999px;
-          border: none;
-          cursor: pointer;
-          font-size: 12.5px;
-          font-weight: 700;
-          letter-spacing: 0.01em;
-          white-space: nowrap;
-          transition: filter 120ms ease, transform 100ms ease;
-        }
-        .webx-badge-cta:hover  { filter: brightness(1.12); }
-        .webx-badge-cta:active { transform: scale(0.96); }
-        .webx-badge-cta-primary {
-          background: #0D9462;
-          color: #fff;
-          box-shadow: 0 4px 14px rgba(13,148,98,0.40);
-        }
-        .webx-badge-cta-secondary {
-          background: rgba(255,255,255,0.08);
-          color: #d1fae5;
-          border: 1px solid rgba(255,255,255,0.12);
-        }
-        .webx-badge-dismiss {
-          position: absolute;
-          top: -6px;
-          right: -6px;
-          width: 20px; height: 20px;
-          border-radius: 50%;
-          background: rgba(30,30,30,0.85);
-          border: 1px solid rgba(255,255,255,0.12);
-          color: #aaa;
-          font-size: 11px;
-          line-height: 20px;
-          text-align: center;
-          cursor: pointer;
-          pointer-events: auto;
-        }
-        @media (prefers-color-scheme: light) {
-          .webx-badge-pill {
-            background: rgba(255,255,255,0.92);
-            border-color: rgba(13,148,98,0.35);
-            box-shadow: 0 8px 28px rgba(0,0,0,0.14);
-          }
-          .webx-badge-label { color: #064e3b; }
-          .webx-badge-cta-secondary { background: rgba(0,0,0,0.05); color: #065f46; border-color: rgba(0,0,0,0.12); }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .webx-ctx-badge, .webx-ctx-badge.dismissing, .webx-badge-dot { animation: none !important; }
-        }
-      `;
+      const kind = String(ctx.kind || "idle");
+      const trapCount = Number(ctx.trap_count || 0);
+      const priceCount = Number(ctx.price_count || 0);
+      const readMins = Number(ctx.read_mins || Math.max(1, Math.round(Number(ctx.word_count || 0) / 220)));
+      const openTabs = Number(ctx.open_tab_count || 0);
 
-      // Build badge text & CTA labels per context kind
-      const { kind, trap_count = 0, price_count = 0, word_count = 0, open_tab_count = 0 } = ctx;
-      let badgeLabel = "";
-      let primaryLabel = "";
-      let secondaryLabel = "";
-      let primaryIntent = "";
-      let secondaryIntent = "";
-
-      if (kind === "checkout_form" || trap_count > 0) {
-        badgeLabel = trap_count > 0 ? `${trap_count} trap${trap_count > 1 ? "s" : ""} · Form ready` : "Form detected";
-        primaryLabel = "Disarm & Fill Safely";
-        secondaryLabel = "Guide me";
-        primaryIntent = "disarm_traps";
-        secondaryIntent = "guide_form";
+      let obsText = "Webx ready";
+      let chips = [];
+      if (kind === "checkout_traps" || kind === "checkout_form" || trapCount > 0) {
+        obsText = trapCount > 0
+          ? `${trapCount} trap${trapCount === 1 ? "" : "s"} found · Form ready`
+          : "Form detected · Ready to guide";
+        chips = [
+          { label: "Disarm Traps", intent: "disarm_traps", primary: true },
+          { label: "Guide Form", intent: "guide_form", primary: false },
+        ];
+        ambientState.collapsed = false;
       } else if (kind === "video_lecture") {
-        badgeLabel = "Video detected";
-        primaryLabel = "Jump & Explain";
-        secondaryLabel = "Chapters";
-        primaryIntent = "video_jump";
-        secondaryIntent = "video_chapters";
-      } else if (kind === "shopping") {
-        badgeLabel = `${price_count} price${price_count > 1 ? "s" : ""} found`;
-        primaryLabel = "True-Cost X-Ray";
-        secondaryLabel = "Compare Tabs";
-        primaryIntent = "unit_price";
-        secondaryIntent = "compare_tabs";
-      } else if (kind === "article") {
-        const mins = Math.max(1, Math.round(word_count / 200));
-        badgeLabel = `~${mins} min read`;
-        primaryLabel = "Explain with Juno & Mira";
-        secondaryLabel = "Comfort Lens";
-        primaryIntent = "visual_explain";
-        secondaryIntent = "comfort_lens";
+        obsText = ctx.has_captions ? "Video detected · Captions ready" : "Video detected";
+        chips = [
+          { label: "Explain in 3m", intent: "explain_page_3m", primary: true },
+          { label: "Chapters", intent: "video_chapters", primary: false },
+        ];
+        ambientState.collapsed = false;
+      } else if (kind === "shopping_prices" || kind === "shopping" || priceCount >= 2) {
+        obsText = `${priceCount} prices found`;
+        chips = [
+          { label: "True-Cost X-Ray", intent: "unit_price", primary: true },
+          { label: "Compare Tabs", intent: "compare_tabs", primary: false },
+        ];
+        ambientState.collapsed = false;
+      } else if (kind === "dense_article" || kind === "article") {
+        obsText = `~${readMins} min read`;
+        chips = [
+          { label: "Explain", intent: "explain_page", primary: true },
+          { label: "Comfort Lens", intent: "comfort_lens", primary: false },
+        ];
+        ambientState.collapsed = false;
+      } else if (kind === "tab_chaos" || openTabs >= 6) {
+        obsText = `${openTabs} tabs open`;
+        chips = [
+          { label: "Organize Tabs", intent: "organize_tabs", primary: true },
+          { label: "Hibernate", intent: "hibernate_tabs", primary: false },
+        ];
+        ambientState.collapsed = false;
       } else {
-        return false;
+        ambientState.collapsed = true;
       }
 
-      // Remove any existing badge host
-      const existingHost = document.getElementById("__webx_ctx_badge_host");
-      if (existingHost) existingHost.remove();
+      if (!ambientEl) {
+        ambientEl = document.createElement("div");
+        ambientEl.className = "ambient-hud";
+        shadow.appendChild(ambientEl);
+      }
+      ambientEl.style.display = "block";
+      ambientEl.textContent = "";
 
-      const host = document.createElement("div");
-      host.id = "__webx_ctx_badge_host";
-      host.style.cssText = "all:initial;position:fixed;bottom:80px;right:18px;z-index:2147483646;pointer-events:none;";
-
-      const shadow = host.attachShadow({ mode: "closed" });
-
-      const style = document.createElement("style");
-      style.textContent = BADGE_STYLES;
-      shadow.appendChild(style);
-
-      const wrap = document.createElement("div");
-      wrap.className = "webx-ctx-badge";
-      wrap.style.cssText = "position:relative;";
-
-      // Dismiss X button
-      const dismissBtn = document.createElement("button");
-      dismissBtn.className = "webx-badge-dismiss";
-      dismissBtn.setAttribute("aria-label", "Dismiss Webx badge");
-      dismissBtn.textContent = "✕";
-
-      // Pill row
-      const pill = document.createElement("div");
-      pill.className = "webx-badge-pill";
-
-      const dot = document.createElement("span");
-      dot.className = "webx-badge-dot";
-      dot.setAttribute("aria-hidden", "true");
-
-      const logo = document.createElement("span");
-      logo.className = "webx-badge-logo";
-      logo.textContent = "Webx";
-
-      const label = document.createElement("span");
-      label.className = "webx-badge-label";
-      label.textContent = badgeLabel;
-
-      pill.appendChild(dot);
-      pill.appendChild(logo);
-      pill.appendChild(label);
-
-      // Tab chip
-      let tabChip = null;
-      if (open_tab_count >= 6) {
-        tabChip = document.createElement("div");
-        tabChip.className = "webx-badge-pill";
-        tabChip.style.cssText = "font-size:11.5px;padding:7px 12px;min-height:36px;cursor:pointer;";
-        const tabLabel = document.createElement("span");
-        tabLabel.className = "webx-badge-label";
-        tabLabel.style.color = "#fde68a";
-        tabLabel.textContent = `${open_tab_count} tabs · Organize & Hibernate?`;
-        tabChip.appendChild(tabLabel);
-        tabChip.addEventListener("click", () => {
-          chrome.runtime.sendMessage({ __webx: true, type: "context:runPrimary", intent: "organize_tabs" }).catch(() => {});
-          dismissBadge();
+      const renderCollapsedOrb = () => {
+        ambientState.collapsed = true;
+        ambientEl.textContent = "";
+        const orb = document.createElement("button");
+        orb.type = "button";
+        orb.className = "ambient-orb";
+        orb.setAttribute("aria-label", "Open Webx Ambient Assistant");
+        orb.textContent = "W";
+        orb.addEventListener("click", () => {
+          ambientState.collapsed = false;
+          window.__webxOverlay.renderAmbientHud(ambientState.ctx || { kind: "idle" });
         });
-      }
-
-      // Action buttons
-      const actions = document.createElement("div");
-      actions.className = "webx-badge-actions";
-
-      const secBtn = document.createElement("button");
-      secBtn.className = "webx-badge-cta webx-badge-cta-secondary";
-      secBtn.textContent = secondaryLabel;
-      secBtn.setAttribute("aria-label", secondaryLabel);
-
-      const priBtn = document.createElement("button");
-      priBtn.className = "webx-badge-cta webx-badge-cta-primary";
-      priBtn.textContent = primaryLabel;
-      priBtn.setAttribute("aria-label", primaryLabel);
-
-      actions.appendChild(secBtn);
-      actions.appendChild(priBtn);
-
-      wrap.appendChild(dismissBtn);
-      wrap.appendChild(pill);
-      if (tabChip) wrap.appendChild(tabChip);
-      wrap.appendChild(actions);
-      shadow.appendChild(wrap);
-
-      document.documentElement.appendChild(host);
-
-      // Dismiss helper
-      const dismissBadge = () => {
-        wrap.classList.add("dismissing");
-        const dismissKey = "webx_badge_dismissed:" + (location.pathname + location.search).slice(0, 80);
-        sessionStorage.setItem(dismissKey, "1");
-        setTimeout(() => { host.remove(); }, 230);
+        ambientEl.appendChild(orb);
       };
 
-      dismissBtn.addEventListener("click", dismissBadge);
+      if (ambientState.collapsed) {
+        renderCollapsedOrb();
+        return true;
+      }
 
-      priBtn.addEventListener("click", () => {
-        chrome.runtime.sendMessage({ __webx: true, type: "context:runPrimary", intent: primaryIntent }).catch(() => {});
-        dismissBadge();
+      const pill = document.createElement("div");
+      pill.className = "ambient-pill";
+      pill.setAttribute("role", "region");
+      pill.setAttribute("aria-label", "Webx Ambient Suggestion");
+
+      const topRow = document.createElement("div");
+      topRow.className = "ambient-top";
+
+      const dot = document.createElement("span");
+      dot.className = "ambient-dot";
+      dot.setAttribute("aria-hidden", "true");
+
+      const obs = document.createElement("span");
+      obs.className = "ambient-obs";
+      obs.textContent = obsText;
+
+      const collapseBtn = document.createElement("button");
+      collapseBtn.type = "button";
+      collapseBtn.className = "ambient-collapse-btn";
+      collapseBtn.setAttribute("aria-label", "Collapse Webx pill");
+      collapseBtn.textContent = "×";
+      collapseBtn.addEventListener("click", renderCollapsedOrb);
+
+      topRow.appendChild(dot);
+      topRow.appendChild(obs);
+      topRow.appendChild(collapseBtn);
+      pill.appendChild(topRow);
+
+      const progWrap = document.createElement("div");
+      progWrap.className = "ambient-progress-wrap";
+      progWrap.hidden = true;
+      const progLabel = document.createElement("span");
+      progLabel.className = "ambient-progress-label";
+      const progTrack = document.createElement("div");
+      progTrack.className = "ambient-progress-track";
+      const progFill = document.createElement("div");
+      progFill.className = "ambient-progress-fill";
+      progTrack.appendChild(progFill);
+      progWrap.appendChild(progLabel);
+      progWrap.appendChild(progTrack);
+
+      const captionEl = document.createElement("div");
+      captionEl.className = "ambient-caption";
+      captionEl.hidden = true;
+
+      const setProgress = (pct, label, caption) => {
+        progWrap.hidden = false;
+        progLabel.textContent = label;
+        progFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        if (caption) {
+          captionEl.hidden = false;
+          captionEl.textContent = caption;
+        }
+      };
+
+      const runIntent = async (intent, label) => {
+        setProgress(25, `25% · ${label}…`);
+        try {
+          const res = await new Promise((resolve) => {
+            chrome.runtime.sendMessage(
+              {
+                __webx: true,
+                type: "ambient:runSuggestion",
+                payload: { intent, context_kind: kind, url: location.href, title: document.title },
+              },
+              (reply) => resolve(reply || { ok: true, summary: `✓ ${label} done` })
+            );
+          });
+          if (res && res.ok === false) {
+            setProgress(100, res.error || "Action blocked", "");
+          } else {
+            const doneText = (res && (res.summary || res.action_pill)) || `✓ ${label} done`;
+            setProgress(100, `100% · ${doneText}`, (res && res.spoken_reply) || "");
+          }
+        } catch (_e) {
+          setProgress(100, "100% · Done ✓", "");
+        }
+      };
+
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "ambient-actions";
+
+      for (const c of chips.slice(0, 2)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = c.primary ? "ambient-chip primary" : "ambient-chip";
+        btn.textContent = c.label;
+        btn.addEventListener("click", () => runIntent(c.intent, c.label));
+        actionsRow.appendChild(btn);
+      }
+
+      const micBtn = document.createElement("button");
+      micBtn.type = "button";
+      micBtn.className = "ambient-mic-btn";
+      micBtn.setAttribute("aria-label", "Speak to Webx");
+      micBtn.setAttribute("data-listening", String(ambientState.listening));
+      micBtn.textContent = "🎙️";
+      micBtn.addEventListener("click", () => {
+        window.__webxOverlay.toggleAmbientVoice(setProgress, micBtn);
       });
+      actionsRow.appendChild(micBtn);
 
-      secBtn.addEventListener("click", () => {
-        chrome.runtime.sendMessage({ __webx: true, type: "context:runPrimary", intent: secondaryIntent }).catch(() => {});
-        dismissBadge();
-      });
-
-      // Auto-dismiss after 10 seconds
-      const autoDismissTimer = setTimeout(dismissBadge, 10000);
-      priBtn.addEventListener("click", () => clearTimeout(autoDismissTimer), { once: true });
-      secBtn.addEventListener("click", () => clearTimeout(autoDismissTimer), { once: true });
-      dismissBtn.addEventListener("click", () => clearTimeout(autoDismissTimer), { once: true });
-
+      pill.appendChild(actionsRow);
+      pill.appendChild(progWrap);
+      pill.appendChild(captionEl);
+      ambientEl.appendChild(pill);
       return true;
     },
 
+    renderContextBadge: (ctx) => window.__webxOverlay.renderAmbientHud(ctx),
+
+    collapseAmbientHud: () => {
+      if (!ambientEl) return false;
+      ambientState.collapsed = true;
+      window.__webxOverlay.renderAmbientHud(ambientState.ctx || { kind: "idle" });
+      return true;
+    },
+
+    toggleAmbientVoice: (progressCb, micBtnRef) => {
+      ensureHost();
+      if (!ambientEl) {
+        window.__webxOverlay.renderAmbientHud(ambientState.ctx || { kind: "dense_article" });
+      }
+      const setProg = progressCb || ((pct, label, cap) => {
+        const lbl = ambientEl && ambientEl.querySelector(".ambient-progress-label");
+        const wrap = ambientEl && ambientEl.querySelector(".ambient-progress-wrap");
+        const fill = ambientEl && ambientEl.querySelector(".ambient-progress-fill");
+        const capEl = ambientEl && ambientEl.querySelector(".ambient-caption");
+        if (wrap) wrap.hidden = false;
+        if (lbl) lbl.textContent = label;
+        if (fill) fill.style.width = `${pct}%`;
+        if (capEl && cap) { capEl.hidden = false; capEl.textContent = cap; }
+      });
+
+      if (ambientState.listening && ambientState.recognition) {
+        try { ambientState.recognition.stop(); } catch (_e) { }
+        ambientState.listening = false;
+        if (micBtnRef) micBtnRef.setAttribute("data-listening", "false");
+        setProg(100, "Voice paused");
+        return false;
+      }
+
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Recognition) {
+        chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "voice_copilot" }).catch(() => { });
+        setProg(100, "Opening Webx Voice Co-Pilot…");
+        return true;
+      }
+
+      try {
+        const rec = new Recognition();
+        ambientState.recognition = rec;
+        ambientState.listening = true;
+        if (micBtnRef) micBtnRef.setAttribute("data-listening", "true");
+        rec.lang = "en-US";
+        rec.continuous = false;
+        rec.interimResults = true;
+        let finalText = "";
+        setProg(20, "Listening… speak now");
+        rec.onresult = (ev) => {
+          let interim = "";
+          for (let k = ev.resultIndex; k < ev.results.length; k += 1) {
+            if (ev.results[k].isFinal) finalText += `${ev.results[k][0].transcript} `;
+            else interim += ev.results[k][0].transcript;
+          }
+          const preview = `${finalText}${interim}`.trim();
+          if (preview) setProg(45, `“${preview}”`);
+        };
+        rec.onend = () => {
+          ambientState.listening = false;
+          ambientState.recognition = null;
+          if (micBtnRef) micBtnRef.setAttribute("data-listening", "false");
+          const utt = finalText.trim();
+          if (!utt) {
+            setProg(100, "No speech detected");
+            return;
+          }
+          setProg(70, `Running: “${utt}”`);
+          chrome.runtime.sendMessage(
+            { __webx: true, type: "voice:execute", payload: { utterance: utt } },
+            (res) => {
+              const pill = (res && res.action_pill) || "✓ Done";
+              const spoken = (res && res.spoken_reply) || "";
+              setProg(100, `100% · ${pill}`, spoken);
+              if (spoken && "speechSynthesis" in window) {
+                try {
+                  window.speechSynthesis.cancel();
+                  window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
+                } catch (_e) { }
+              }
+            }
+          );
+        };
+        rec.start();
+        return true;
+      } catch (_e) {
+        ambientState.listening = false;
+        return false;
+      }
+    },
+
+    renderSelectionMicroPill: (rect, selectedText) => {
+      const clean = String(selectedText || "").trim();
+      if (!clean || clean.length < 3 || clean.length > 300 || !rect) return false;
+      ensureHost();
+      attachObservers();
+      if (!selEl) {
+        selEl = document.createElement("div");
+        selEl.className = "sel-micro-pill";
+        shadow.appendChild(selEl);
+      }
+      selEl.textContent = "";
+      selEl.style.display = "inline-flex";
+      const top = Math.max(8, Math.min(window.innerHeight - 56, rect.top - 50));
+      const left = Math.max(8, Math.min(window.innerWidth - 180, rect.left));
+      selEl.style.top = `${top}px`;
+      selEl.style.left = `${left}px`;
+
+      const explainBtn = document.createElement("button");
+      explainBtn.type = "button";
+      explainBtn.className = "sel-micro-btn primary";
+      explainBtn.textContent = "Explain";
+      explainBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({
+          __webx: true,
+          type: "ambient:runSuggestion",
+          payload: { intent: "explain_selection", text: clean, context_kind: "selection" },
+        }).catch(() => { });
+        window.__webxOverlay.hideSelectionMicroPill();
+      });
+
+      const clipBtn = document.createElement("button");
+      clipBtn.type = "button";
+      clipBtn.className = "sel-micro-btn";
+      clipBtn.textContent = "Clip";
+      clipBtn.addEventListener("click", () => {
+        chrome.runtime.sendMessage({
+          __webx: true,
+          type: "hopper:push",
+          payload: { text: clean, url: location.href, title: document.title },
+        }).catch(() => { });
+        window.__webxOverlay.hideSelectionMicroPill();
+      });
+
+      selEl.appendChild(explainBtn);
+      selEl.appendChild(clipBtn);
+      return true;
+    },
+
+    hideSelectionMicroPill: () => {
+      if (selEl) selEl.style.display = "none";
+      return true;
+    },
+
+    getAmbientState: () => ({
+      mounted: Boolean(host && host.isConnected && ambientEl && ambientEl.style.display !== "none"),
+      collapsed: ambientState.collapsed,
+      kind: ambientState.ctx ? ambientState.ctx.kind : "",
+      listening: ambientState.listening,
+      hostConnected: Boolean(host && host.isConnected),
+    }),
+
     destroyContextBadge: () => {
-      const host = document.getElementById("__webx_ctx_badge_host");
-      if (host) host.remove();
+      if (ambientEl) ambientEl.style.display = "none";
       return true;
     },
 

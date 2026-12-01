@@ -1856,6 +1856,8 @@ async function handleMessage(message, sender) {
       return getSmartPageBrief(payload || {});
     case "context:detect":
       return detectAndBroadcastPageContext(payload && payload.tabId);
+    case "ambient:runSuggestion":
+      return runAmbientSuggestion(payload || {}, sender);
     case "voice:execute":
       return executeVoiceCommand(payload || {});
     case "context:runPrimary": {
@@ -2070,12 +2072,16 @@ async function handleMessage(message, sender) {
 
 if (chrome.commands && chrome.commands.onCommand) {
   chrome.commands.onCommand.addListener(async (command) => {
-    if (command !== "toggle-overlay") return;
+    if (command !== "toggle_voice_copilot" && command !== "toggle-overlay") return;
     const tab = await getActiveTab();
     if (!tab || !tab.id || !isHttpUrl(tab.url)) return;
     try {
       await ensureContentScript(tab.id);
-      await sendToTab(tab.id, "overlay:toggle", null, 3000);
+      if (command === "toggle_voice_copilot") {
+        await sendToTab(tab.id, "ambient:toggleVoice", null, 3000);
+      } else {
+        await sendToTab(tab.id, "overlay:toggle", null, 3000);
+      }
     } catch (_error) {
       // Page may not accept content scripts.
     }
@@ -3566,17 +3572,17 @@ chrome.runtime.onStartup.addListener(() => {
 async function detectAndBroadcastPageContext(tabId, explicitTab = null) {
   try {
     const tab = explicitTab || (tabId ? await getTab(tabId) : await resolveActiveHttpTab());
-    if (!tab || !tab.id || !isHttpUrl(tab.url)) {
+    if (!tab || !tab.id || !isHttpUrl(tab.url) || /\/verify\.html(?:$|[?#])/i.test(tab.url || "")) {
       return { ok: false, error: "No active http(s) tab" };
     }
     const allTabs = await chrome.tabs.query({ currentWindow: true }).catch(() => []);
     const openTabCount = allTabs.filter((t) => isHttpUrl(t.url)).length;
     await ensureContentScript(tab.id).catch(() => { });
-    const ctx = await sendToTab(tab.id, "context:detect", null, 2500).catch(() => null);
+    const ctx = await sendToTab(tab.id, "context:detect", { open_tab_count: openTabCount }, 2500).catch(() => null);
     const context = (ctx && ctx.ok) ? { ...ctx, tabId: tab.id, open_tab_count: openTabCount } : {
       ok: true,
       tabId: tab.id,
-      kind: /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(tab.url || "") ? "video_lecture" : "general",
+      kind: /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(tab.url || "") ? "video_lecture" : "idle",
       title: String(tab.title || ""),
       domain: (() => { try { return new URL(tab.url).hostname; } catch (_e) { return ""; } })(),
       trap_count: 0,
@@ -3588,8 +3594,10 @@ async function detectAndBroadcastPageContext(tabId, explicitTab = null) {
       open_tab_count: openTabCount,
     };
     chrome.runtime.sendMessage({ __webx: true, type: "context:updated", context }).catch(() => { });
-    // Show on-page badge (Shadow DOM, dom_untouched) for non-general pages
-    if (context.kind && context.kind !== "general") {
+    // Show on-page Ambient HUD (Shadow DOM, dom_untouched) when enabled
+    const store = await chrome.storage.local.get("webx_ambient_hud").catch(() => ({}));
+    const hudEnabled = store && store.webx_ambient_hud !== undefined ? Boolean(store.webx_ambient_hud) : true;
+    if (hudEnabled) {
       sendToTab(tab.id, "context:showBadge", context, 1500).catch(() => { });
     }
     return context;
@@ -6663,6 +6671,85 @@ async function executeVoiceCommand(payload = {}) {
     route_source: routed.route_source || "voice_router",
     receipt: logged.receipt,
     ...extra,
+  };
+}
+
+async function runAmbientSuggestion(payload = {}, sender = null) {
+  const intent = String(payload.intent || "");
+  const contextKind = String(payload.context_kind || "general");
+  const tab = (sender && sender.tab && sender.tab.id) ? sender.tab : await resolveActiveHttpTab().catch(() => null);
+  if (!tab || !tab.id) return { ok: false, error: "No active tab." };
+  const tId = tab.id;
+  await ensureContentScript(tId).catch(() => { });
+
+  // Open side panel ONLY for rich visual stages when user-gesture windowId is available
+  const richVisualIntents = new Set(["explain_page_3m", "video_chapters", "compare_tabs", "visual_explain"]);
+  if (richVisualIntents.has(intent) && chrome.sidePanel && typeof chrome.sidePanel.open === "function" && tab.windowId) {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => { });
+  }
+
+  let summary = "Done ✓";
+  let spokenReply = "";
+  try {
+    if (intent === "disarm_traps") {
+      const r = await sendToTab(tId, "trap:disarm", {}, 6000).catch(() => null);
+      const n = (r && r.disarmedCheckboxes ? r.disarmedCheckboxes.length : 0);
+      summary = `✓ Disarmed ${n} trap${n === 1 ? "" : "s"}`;
+    } else if (intent === "guide_form") {
+      await sendToActiveTabSafe(tId, { type: "explain:setMode", payload: { enabled: true } });
+      summary = "✓ Form guide active";
+    } else if (intent === "explain_page_3m" || intent === "explain_page") {
+      const voiceRes = await executeVoiceCommand({
+        utterance: intent === "explain_page_3m" ? "explain this in 3 mins" : "explain this page",
+      });
+      summary = (voiceRes && voiceRes.action_pill) || "✓ Explained";
+      spokenReply = (voiceRes && voiceRes.spoken_reply) || "";
+    } else if (intent === "video_chapters") {
+      const ch = await runVideoChapters({ tabId: tId });
+      summary = `✓ Loaded ${(ch && ch.chapters ? ch.chapters.length : 0)} chapters`;
+    } else if (intent === "unit_price") {
+      await sendToActiveTabSafe(tId, { type: "sp:unitPriceScan", payload: {} });
+      summary = "✓ True-Cost X-Ray active";
+    } else if (intent === "compare_tabs") {
+      await generateTwoVoiceTabBriefing({});
+      summary = "✓ Comparing open tabs";
+    } else if (intent === "comfort_lens") {
+      await sendToActiveTabSafe(tId, { type: "sp:toggleComfort", payload: {} });
+      summary = "✓ Toggled Comfort Lens";
+    } else if (intent === "organize_tabs" || intent === "hibernate_tabs") {
+      const res = await organizeCurrentWindowTabs({ hibernate: intent === "hibernate_tabs" });
+      summary = `✓ Organized ${(res && res.totalScanned) || 0} tabs`;
+    } else if (intent === "explain_selection") {
+      const text = String(payload.text || "").slice(0, 600);
+      const brief = await fetch("http://127.0.0.1:8766/voice_explain_page", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ page_text: text, title: "Selected text", url: tab.url || "" }),
+      }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      spokenReply = (brief && brief.spoken_text) || text.slice(0, 140);
+      summary = "✓ Explained selection";
+    }
+  } catch (err) {
+    summary = String((err && err.message) || "Action failed");
+  }
+
+  const logged = await logCustomReceiptAction({
+    action: "ambient_suggestion_run",
+    targetRole: "ambient_hud",
+    targetName: intent,
+    details: {
+      action: "ambient_suggestion_run",
+      context_kind: contextKind,
+      executed_action: intent,
+      local: true,
+    },
+  }).catch(() => ({ receipt: null }));
+
+  return {
+    ok: true,
+    summary,
+    spoken_reply: spokenReply,
+    receipt: logged.receipt,
   };
 }
 
