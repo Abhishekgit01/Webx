@@ -7003,47 +7003,114 @@ async function stopOffscreenAudio() {
   } catch (_e) { }
 }
 
+function splitSentencesForTTS(text) {
+  const clean = String(text || "").trim();
+  if (!clean || clean.length <= 140) return clean ? [clean] : [];
+  const raw = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (raw.length <= 1) return [clean];
+  const merged = [];
+  for (const part of raw) {
+    if (merged.length > 0 && merged[merged.length - 1].length < 28) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
+}
+
+async function fetchElevenLabsDataUri(sentence, settings, speed) {
+  const elKey = String(settings.elevenLabsApiKey || "").trim();
+  const ttsMode = String(settings.ttsMode || "auto");
+  if (!elKey || ttsMode === "local_only") return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const vid = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+    const elResp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}/stream?output_format=mp3_22050_32`, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: { "xi-api-key": elKey, "content-type": "application/json", accept: "audio/mpeg" },
+      body: JSON.stringify({
+        text: sentence,
+        model_id: "eleven_flash_v2_5",
+        voice_settings: { stability: 0.45, similarity_boost: 0.75, speed },
+      }),
+    });
+    if (!elResp.ok) return null;
+    const buf = await elResp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:audio/mpeg;base64,${btoa(bin)}`;
+  } catch (_e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function synthesizeVoiceBase64(payload = {}) {
   const text = String(payload.text || "").trim();
   if (!text) return { ok: false, error: "Empty text" };
   const settings = await getSettings().catch(() => ({}));
-  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.08)));
+  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.14)));
   const ttsMode = String(settings.ttsMode || "auto");
-  const elKey = String(settings.elevenLabsApiKey || "").trim();
+  const voice = String(payload.voice || "Juno");
+  const sentences = splitSentencesForTTS(text.slice(0, 1200));
+  const firstSentence = sentences[0] || text.slice(0, 1200);
 
-  // 1. Try offscreen playback directly (bypasses strict page CSP like GitHub!)
+  // 1. Try offscreen playback directly (bypasses strict page CSP like GitHub/Wikipedia!)
   const offscreenReady = await ensureOffscreenAudio();
   if (offscreenReady) {
-    let src = `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(text.slice(0, 1200))}&voice=${encodeURIComponent(String(payload.voice || "Juno"))}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
-    if (elKey && ttsMode !== "local_only") {
-      try {
-        const vid = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
-        const elResp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}/stream?output_format=mp3_22050_32`, {
-          method: "POST",
-          headers: { "xi-api-key": elKey, "content-type": "application/json", accept: "audio/mpeg" },
-          body: JSON.stringify({
-            text: text.slice(0, 1200),
-            model_id: "eleven_flash_v2_5",
-            voice_settings: { stability: 0.45, similarity_boost: 0.75, speed },
-          }),
-        });
-        if (elResp.ok) {
-          const buf = await elResp.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          let bin = "";
-          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-          src = `data:audio/mpeg;base64,${btoa(bin)}`;
-        }
-      } catch (_e) { }
-    }
+    const elFirst = await fetchElevenLabsDataUri(firstSentence, settings, speed);
+    const localRate = speed >= 1.0 ? 1.12 : 1.0;
+    const src = elFirst || `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(firstSentence)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+    const playbackRate = elFirst ? 1.0 : localRate;
     try {
       const playRes = await chrome.runtime.sendMessage({
         __webxOffscreen: true,
         type: "offscreen:playAudio",
         src,
-        playbackRate: speed >= 1.0 ? Math.min(1.1, 1.0 + (speed - 1.0) * 0.5) : 1.0,
+        playbackRate,
       });
       if (playRes && playRes.ok) {
+        const epoch = playRes.epoch;
+        if (sentences.length > 1) {
+          // Prefetch & queue remaining sentences sequentially in the background so Sentence 1 starts immediately
+          (async () => {
+            for (let i = 1; i < sentences.length; i += 1) {
+              const s = sentences[i];
+              const elNext = await fetchElevenLabsDataUri(s, settings, speed);
+              let nextSrc = elNext;
+              let nextRate = 1.0;
+              if (!nextSrc) {
+                nextRate = localRate;
+                const streamUrl = `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+                try {
+                  const r = await fetch(streamUrl);
+                  if (r.ok) {
+                    const b = await r.arrayBuffer();
+                    const u8 = new Uint8Array(b);
+                    let bin = "";
+                    for (let j = 0; j < u8.length; j += 0x8000) bin += String.fromCharCode(...u8.subarray(j, j + 0x8000));
+                    const ct = r.headers.get("content-type") || "audio/wav";
+                    nextSrc = `data:${ct};base64,${btoa(bin)}`;
+                  }
+                } catch (_e) { }
+              }
+              if (!nextSrc) continue;
+              const qRes = await chrome.runtime.sendMessage({
+                __webxOffscreen: true,
+                type: "offscreen:queueAudio",
+                src: nextSrc,
+                playbackRate: nextRate,
+                epoch,
+              }).catch(() => null);
+              if (qRes && qRes.stale) break;
+            }
+          })();
+        }
         return { ok: true, playedOffscreen: true };
       }
     } catch (_e) { }
@@ -7054,7 +7121,7 @@ async function synthesizeVoiceBase64(payload = {}) {
     const resp = await fetch("http://127.0.0.1:8766/tts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: text.slice(0, 1200), voice: String(payload.voice || "Juno") }),
+      body: JSON.stringify({ text: firstSentence, voice, tts_mode: ttsMode }),
     });
     if (!resp.ok) return { ok: false, error: `TTS HTTP ${resp.status}` };
     const buf = await resp.arrayBuffer();

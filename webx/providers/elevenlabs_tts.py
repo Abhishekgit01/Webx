@@ -135,7 +135,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         try:
             s = float(speed)
         except Exception:
-            s = 1.08
+            s = 1.14
         return max(0.7, min(1.2, s))
 
     def stream_synthesize(
@@ -143,7 +143,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         text: str,
         voice: str = "Juno",
         language: str = "en",
-        speed: float = 1.08,
+        speed: float = 1.14,
     ) -> Iterator[bytes]:
         """Stream raw mp3_22050_32 chunks over a persistent keep-alive HTTPS connection."""
         key = self.api_key
@@ -319,7 +319,7 @@ class HybridTTSProvider(TTSProvider):
         text: str,
         *,
         voice: str = "Juno",
-        speed: float = 1.08,
+        speed: float = 1.14,
         tts_mode: str | None = None,
         language: str = "en",
     ) -> tuple[str, Iterator[bytes]]:

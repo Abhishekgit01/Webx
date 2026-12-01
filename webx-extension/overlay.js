@@ -2852,7 +2852,7 @@
                   if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                     try {
                       const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
-                      audio.playbackRate = 1.05;
+                      audio.playbackRate = 1.12;
                       ambientState.currentAudio = audio;
                       audio.play().catch((err) => console.warn("[Webx] Audio playback fallback:", err));
                       return;
@@ -2863,7 +2863,9 @@
                   if ("speechSynthesis" in window) {
                     try {
                       window.speechSynthesis.cancel();
-                      window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
+                      const u = new SpeechSynthesisUtterance(spoken);
+                      u.rate = 1.18;
+                      window.speechSynthesis.speak(u);
                     } catch (err) {
                       console.warn("[Webx] speechSynthesis fallback error:", err);
                     }
@@ -3016,7 +3018,7 @@
                 if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                   try {
                     const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
-                    audio.playbackRate = 1.05;
+                    audio.playbackRate = 1.12;
                     ambientState.currentAudio = audio;
                     audio.addEventListener("ended", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
@@ -3036,6 +3038,7 @@
                   try {
                     window.speechSynthesis.cancel();
                     const u = new SpeechSynthesisUtterance(spoken);
+                    u.rate = 1.18;
                     u.onend = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
                     u.onerror = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
                     window.speechSynthesis.speak(u);

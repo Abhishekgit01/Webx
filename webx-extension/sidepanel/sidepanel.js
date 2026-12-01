@@ -1256,7 +1256,7 @@ function populateSettingsForm() {
   if (speak) speak.checked = settings.speak !== false;
   if (consent) consent.checked = settings.autoConsent !== false;
   if (sync) sync.checked = Boolean(settings.syncCloud);
-  if ($("settings-tts-speed")) $("settings-tts-speed").value = String(settings.ttsSpeed || "1.08");
+  if ($("settings-tts-speed")) $("settings-tts-speed").value = String(settings.ttsSpeed || "1.14");
   const ambientEl = $("settings-ambient-hud");
   if (ambientEl && chrome.storage && chrome.storage.local) {
     chrome.storage.local.get("webx_ambient_hud", (res) => {
@@ -1291,7 +1291,7 @@ async function saveSettings(event) {
     speak: Boolean($("settings-speak") && $("settings-speak").checked),
     autoConsent: Boolean($("settings-auto-consent") && $("settings-auto-consent").checked),
     syncCloud: Boolean($("settings-sync") && $("settings-sync").checked),
-    ttsSpeed: ($("settings-tts-speed") && $("settings-tts-speed").value) || "1.08",
+    ttsSpeed: ($("settings-tts-speed") && $("settings-tts-speed").value) || "1.14",
   };
   if ($("settings-ambient-hud") && chrome.storage && chrome.storage.local) {
     chrome.storage.local.set({ webx_ambient_hud: Boolean($("settings-ambient-hud").checked) }).catch(() => { });
@@ -1654,7 +1654,7 @@ function speakWithBrowser(text) {
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.02;
+    utterance.rate = 1.18;
     utterance.pitch = 0.98;
     utterance.volume = 0.95;
     window.speechSynthesis.speak(utterance);
@@ -5294,12 +5294,14 @@ async function init() {
     const ctrl = new AbortController();
     jarvis.currentTurnAbortController = ctrl;
     const settings = ui.settings || {};
-    const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.08)));
+    const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.14)));
     const ttsMode = String(settings.ttsMode || "auto");
     const hasPII = containsSensitivePII(text);
 
     // Direct streaming Audio playback via /tts/stream (Sentence-1 pipelining)
-    const queue = Array.isArray(sentences) && sentences.length > 0 ? sentences : [text];
+    const queue = Array.isArray(sentences) && sentences.length > 0
+      ? sentences
+      : (text.length > 140 ? text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean) : [text]);
     if (!hasPII) {
       try {
         const makeStreamUrl = (s) =>
@@ -5334,7 +5336,7 @@ async function init() {
             };
             jarvis.abortSpeak = () => done(false);
             const audio = new Audio(audioSrc);
-            audio.playbackRate = speed >= 1.0 ? Math.min(1.1, 1.0 + (speed - 1.0) * 0.5) : 1.0;
+            audio.playbackRate = speed >= 1.0 ? 1.12 : 1.0;
             jarvis.currentAudio = audio;
             ui.audio = audio;
             audio.addEventListener("ended", () => {
