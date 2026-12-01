@@ -1963,6 +1963,7 @@ async function handleMessage(message, sender) {
       const tab = await resolveActiveHttpTab().catch(() => null);
       if (tab && tab.id) {
         sendToTab(tab.id, "voice:hud_state", { state: "idle" }, 1000).catch(() => { });
+        sendToTab(tab.id, "webx:offscreen_ended", {}, 1000).catch(() => { });
       }
       return { ok: true };
     }
@@ -2054,7 +2055,7 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
     case "voice:synthesize": {
-      return synthesizeBeatAudioBase64(payload || {});
+      return synthesizeVoiceBase64(payload || {});
     }
     case "tab:sendSafe": {
       const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();

@@ -415,9 +415,12 @@
     const langBtn = document.createElement("button");
     langBtn.type = "button";
     langBtn.className = "cin-btn";
-    langBtn.textContent = currentLang === "kn" ? "Switch to EN" : "EN | ಕನ್ನಡ";
+    const meta = global.__webxI18n && typeof global.__webxI18n.getMeta === "function"
+      ? global.__webxI18n.getMeta(currentLang)
+      : { badge: currentLang.toUpperCase() };
+    langBtn.textContent = meta.badge;
     langBtn.addEventListener("click", () => {
-      const nextLang = currentLang === "kn" ? "en" : "kn";
+      const nextLang = currentLang !== "en" ? "en" : "kn";
       if (typeof onLangSwitchCb === "function") onLangSwitchCb(nextLang);
     });
 
@@ -453,28 +456,55 @@
     const myGen = ++speechGenerationId;
     paused = false;
     stopAudioOnly();
-    await sendMsg("voice:stopAll", {});
-    if (myGen !== speechGenerationId) return;
 
     currentIdx = idx;
     const beat = currentBeats[idx];
-    renderDock("Local Woof");
+    renderDock(currentLang !== "en" ? "ElevenLabs" : "Local Woof");
     highlightSpotlight(beat, idx);
 
-    // Prefetch next beat immediately
-    if (idx + 1 < currentBeats.length && currentBeats[idx + 1].spoken) {
-      fetchBeatAudio(currentBeats[idx + 1].spoken).catch(() => { });
-    }
-
-    const audioData = await fetchBeatAudio(beat.spoken);
+    const ttsRes = await sendMsg("voice:synthesize", { text: beat.spoken, voice: "Juno", lang: currentLang });
     if (myGen !== speechGenerationId) return;
 
-    if (audioData && audioData.src) {
-      const audio = new Audio(audioData.src);
+    if (ttsRes && ttsRes.playedOffscreen) {
+      renderDock("ElevenLabs");
+      const estMs = Math.max(2600, String(beat.spoken || "").length * 65);
+      const t0 = performance.now();
+      let advanced = false;
+      const advance = () => {
+        if (advanced || myGen !== speechGenerationId) return;
+        advanced = true;
+        if (idx + 1 < currentBeats.length) playBeat(idx + 1);
+        else stop();
+      };
+      const onEndedMsg = (msg) => {
+        if (msg && msg.__webx && msg.type === "webx:offscreen_ended") {
+          try { chrome.runtime.onMessage.removeListener(onEndedMsg); } catch (_e) { }
+          advance();
+        }
+      };
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+        chrome.runtime.onMessage.addListener(onEndedMsg);
+      }
+      const tickTimer = (now) => {
+        if (myGen !== speechGenerationId || advanced) return;
+        const p = Math.min(1, (now - t0) / estMs);
+        updateKaraoke(p);
+        if (p < 1) karaokeRaf = requestAnimationFrame(tickTimer);
+      };
+      karaokeRaf = requestAnimationFrame(tickTimer);
+      setTimeout(() => {
+        try { chrome.runtime.onMessage.removeListener(onEndedMsg); } catch (_e) { }
+        advance();
+      }, estMs + 1800);
+      return;
+    }
+
+    if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
+      const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
       audio.crossOrigin = "anonymous";
-      audio.playbackRate = audioData.mimeType === "audio/mpeg" ? 1.0 : 1.12;
+      audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? 1.0 : 1.12;
       activeAudio = audio;
-      renderDock(audioData.mimeType === "audio/mpeg" ? "ElevenLabs" : "Local Woof");
+      renderDock(ttsRes.mimeType === "audio/mpeg" ? "ElevenLabs" : "Local Woof");
 
       const tickKaraoke = () => {
         if (myGen !== speechGenerationId || activeAudio !== audio) return;
@@ -508,7 +538,9 @@
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(beat.spoken);
         u.rate = 1.18;
-        u.lang = currentLang === "kn" ? "kn-IN" : "en-US";
+        u.lang = (typeof window !== "undefined" && window.__webxI18n && typeof window.__webxI18n.bcp47For === "function")
+          ? window.__webxI18n.bcp47For(currentLang)
+          : (currentLang === "kn" ? "kn-IN" : "en-US");
         u.onend = () => {
           if (myGen !== speechGenerationId) return;
           if (idx + 1 < currentBeats.length) playBeat(idx + 1);

@@ -433,14 +433,17 @@
       });
     }
 
+    const i18nSp = typeof window !== "undefined" ? window.__webxI18n : null;
+    const tSp = (k, fb) => (i18nSp && typeof i18nSp.t === "function" ? i18nSp.t(k) : fb);
+
     const toolbar = document.createElement("div");
     toolbar.className = "wx-sp-comfort-toolbar";
     const titleSpan = document.createElement("strong");
-    titleSpan.textContent = "Comfort Lens";
+    titleSpan.textContent = tSp("comfort_lens", "Comfort Lens");
     toolbar.appendChild(titleSpan);
 
     for (const theme of ["light", "dark", "sepia"]) {
-      toolbar.appendChild(makeBtn(theme.charAt(0).toUpperCase() + theme.slice(1), "", () => {
+      toolbar.appendChild(makeBtn(tSp(theme, theme.charAt(0).toUpperCase() + theme.slice(1)), "", () => {
         box.setAttribute("data-theme", theme);
       }));
     }
@@ -454,19 +457,19 @@
     sizeSlider.setAttribute("aria-label", "Font size");
     toolbar.appendChild(sizeSlider);
 
-    const dysBtn = makeBtn("Dyslexia Spacing", "", () => {
+    const dysBtn = makeBtn(tSp("dyslexia_spacing", "Dyslexia Spacing"), "", () => {
       dyslexia = !dyslexia;
       body.classList.toggle("is-dyslexia", dyslexia);
     });
     toolbar.appendChild(dysBtn);
 
-    const learnBtn = makeBtn("Learn First", "", () => {
+    const learnBtn = makeBtn(tSp("learn_first", "Learn First"), "", () => {
       toggleLearnFirst();
     });
     learnBtn.setAttribute("aria-pressed", "false");
     toolbar.appendChild(learnBtn);
 
-    toolbar.appendChild(makeBtn("Restore Page", "wx-sp-btn-primary", () => {
+    toolbar.appendChild(makeBtn(tSp("restore_page", "Restore Page"), "wx-sp-btn-primary", () => {
       clearComfortLens();
       if (onClose) onClose();
     }));

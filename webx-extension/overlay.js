@@ -3070,7 +3070,7 @@
       const xrayBtn = document.createElement("button");
       xrayBtn.type = "button";
       xrayBtn.className = "ambient-chip";
-      xrayBtn.textContent = "X-Ray";
+      xrayBtn.textContent = tr("xray") === "xray" ? "X-Ray" : tr("xray");
       xrayBtn.addEventListener("click", () => {
         if (window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
           window.__webxOverlay.runXrayLens();
