@@ -912,6 +912,7 @@
   let selEl = null;
   let voiceHudEl = null;
   let voiceAuraEl = null;
+  let voiceBlob = null;
   let voiceHudState = { state: "idle", transcript: "", level: 0 };
   let ambientState = {
     ctx: null,
@@ -2454,6 +2455,10 @@
       voiceHudEl = null;
       voiceAuraEl = null;
     }
+    if (voiceBlob) {
+      try { voiceBlob.stop(); } catch (_e) { }
+      voiceBlob = null;
+    }
     voiceHudState = { state: "idle", transcript: "", level: 0 };
     if (ambientState.recognition) {
       try { ambientState.recognition.stop(); } catch (_e) { }
@@ -3104,11 +3109,12 @@
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             const src = audioCtx.createMediaStreamSource(stream);
             const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 512;
+            analyser.fftSize = 256;
             src.connect(analyser);
             const buf = new Uint8Array(analyser.fftSize);
             let heardSpeech = false;
             let silenceStart = 0;
+            let lastLevelPush = 0;
             const startedAt = Date.now();
             const tick = () => {
               if (!ambientState.listening || rec.state !== "recording") return;
@@ -3119,12 +3125,15 @@
                 sum += v * v;
               }
               const rms = Math.sqrt(sum / buf.length);
-              window.__webxOverlay.renderVoiceHud({
-                state: "listening",
-                transcript: ambientState.liveText ? `“${ambientState.liveText}”` : "Listening…",
-                level: Math.min(1, rms * 5),
-              });
               const now = Date.now();
+              if (now - lastLevelPush >= 50) {
+                lastLevelPush = now;
+                window.__webxOverlay.renderVoiceHud({
+                  state: "listening",
+                  transcript: ambientState.liveText ? `“${ambientState.liveText}”` : "Listening…",
+                  level: Math.min(1, rms * 5),
+                });
+              }
               if (rms > 0.025) {
                 heardSpeech = true;
                 silenceStart = 0;
@@ -3224,6 +3233,9 @@
       voiceHudState = { state, transcript, level: level || 0 };
 
       if (state === "idle") {
+        if (voiceBlob) {
+          try { voiceBlob.stop(); } catch (_e) { }
+        }
         if (voiceHudEl) {
           const el = voiceHudEl;
           el.classList.add("closing");
@@ -3231,6 +3243,7 @@
             if (voiceHudEl === el) {
               el.remove();
               voiceHudEl = null;
+              voiceBlob = null;
             }
           }, 150);
         }
@@ -3288,9 +3301,18 @@
         const lbl = document.createElement("span");
         lbl.className = "voice-label";
 
-        voiceHudEl.appendChild(dotWrap);
-        voiceHudEl.appendChild(eq);
-        voiceHudEl.appendChild(thinkDots);
+        if (typeof window.WebxVoiceBlob === "function") {
+          const blobCanvas = document.createElement("canvas");
+          blobCanvas.className = "voice-blob-canvas";
+          blobCanvas.setAttribute("aria-hidden", "true");
+          blobCanvas.style.cssText = "width:36px;height:36px;flex-shrink:0;";
+          voiceHudEl.appendChild(blobCanvas);
+          voiceBlob = new window.WebxVoiceBlob(blobCanvas, { size: 36, mode: state });
+        } else {
+          voiceHudEl.appendChild(dotWrap);
+          voiceHudEl.appendChild(eq);
+          voiceHudEl.appendChild(thinkDots);
+        }
         voiceHudEl.appendChild(lbl);
 
         voiceHudEl.addEventListener("click", () => {
@@ -3314,6 +3336,12 @@
         lblEl.textContent = transcript || (
           state === "thinking" ? "Thinking…" : (state === "speaking" ? "Speaking" : "Listening…")
         );
+      }
+
+      if (voiceBlob) {
+        voiceBlob.setState(state);
+        if (level !== null && state === "listening") voiceBlob.setLevel(level);
+        if (bargeIn) voiceBlob.triggerInterrupt();
       }
 
       if (level !== null && state === "listening") {
@@ -3344,6 +3372,8 @@
       mounted: Boolean(host && host.isConnected && voiceHudEl && voiceHudEl.isConnected && !voiceHudEl.classList.contains("closing")),
       state: voiceHudState.state,
       transcript: voiceHudState.transcript,
+      hasBlobCanvas: Boolean(voiceHudEl && voiceHudEl.querySelector("canvas")),
+      blobRunning: Boolean(voiceBlob && voiceBlob.running),
       hostConnected: Boolean(host && host.isConnected),
     }),
 

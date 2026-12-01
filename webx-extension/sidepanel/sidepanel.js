@@ -5114,6 +5114,9 @@ async function init() {
     currentAudio: null,
     currentTurnAbortController: null,
     history: [],
+    blob: ($("jarvis-orb-canvas") && typeof window.WebxVoiceBlob === "function")
+      ? new window.WebxVoiceBlob($("jarvis-orb-canvas"), { size: 76, mode: "idle" })
+      : null,
     recognition: null,
     mediaRecorder: null,
     stream: null,
@@ -5135,6 +5138,7 @@ async function init() {
     if (badge) badge.textContent = labels[state] || "Idle";
     if (cap && caption !== undefined) cap.textContent = caption;
     if (stopBtn) stopBtn.hidden = !jarvis.active;
+    if (jarvis.blob) jarvis.blob.setState(state);
     send("voice:hud_state", { state, transcript: caption || "" }).catch(() => { });
   }
 
@@ -5173,6 +5177,7 @@ async function init() {
     stopJarvisAudio();
     stopJarvisListening();
     jarvis.active = true;
+    if (jarvis.blob) jarvis.blob.triggerInterrupt();
     startJarvisListening();
   }
 
@@ -5499,11 +5504,12 @@ async function init() {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
+      analyser.fftSize = 256;
       src.connect(analyser);
       const buf = new Uint8Array(analyser.fftSize);
       let heardSpeech = false;
       let silenceStart = 0;
+      let lastHudPush = 0;
       const startedAt = Date.now();
 
       const tick = () => {
@@ -5518,7 +5524,13 @@ async function init() {
           sum += v * v;
         }
         const rms = Math.sqrt(sum / buf.length);
+        const level = Math.min(1, rms * 4.5);
+        if (jarvis.blob) jarvis.blob.setLevel(level);
         const now = Date.now();
+        if (now - lastHudPush >= 50) {
+          lastHudPush = now;
+          send("voice:hud_state", { state: "listening", level, transcript: "Listening…" }).catch(() => { });
+        }
         if (rms > 0.03) {
           heardSpeech = true;
           silenceStart = 0;

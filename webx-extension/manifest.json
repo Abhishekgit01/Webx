@@ -72,7 +72,9 @@
         "http://localhost/*"
       ],
       "js": [
+        "policy.js",
         "superpowers_ui.js",
+        "voice_blob.js",
         "overlay.js",
         "content.js"
       ],

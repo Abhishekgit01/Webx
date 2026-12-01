@@ -115,6 +115,7 @@ def main() -> int:
                 voice_hud = _overlay_call(page, "getVoiceHudState") or {}
                 assert voice_hud.get("mounted") is True, f"Listening pill not mounted: {voice_hud}"
                 assert voice_hud.get("state") == "listening", f"Unexpected listening state: {voice_hud}"
+                assert voice_hud.get("hasBlobCanvas") is True, f"Voice blob canvas missing: {voice_hud}"
 
                 # 3. Press Esc -> cleanly dismisses pill with zero host DOM leftovers
                 page.keyboard.press("Escape")
@@ -132,6 +133,7 @@ def main() -> int:
                     "gauntlet_state": gauntlet_state,
                     "video_state": video_state,
                     "voice_hud_mounted": voice_hud.get("mounted"),
+                    "voice_blob_canvas": voice_hud.get("hasBlobCanvas"),
                     "dom_untouched": True,
                     "zero_leftover_after_esc": after_esc == 0,
                     "console_errors": console_errors,
