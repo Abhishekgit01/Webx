@@ -4412,7 +4412,7 @@ async function getSmartPageBrief(payload = {}) {
   if (activeLang && activeLang !== "en" && finalTldr.length) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4500);
+      const timer = setTimeout(() => ctrl.abort(), 14000);
       const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
         method: "POST",
         headers: { "content-type": "application/json" },

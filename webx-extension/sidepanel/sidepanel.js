@@ -5185,8 +5185,9 @@ async function init() {
       $("site-pause-toggle-btn").textContent = t(paused ? "paused_site" : "pause_site");
     }
     if ($("jarvis-title")) $("jarvis-title").textContent = t("talk_to_webx");
-    if ($("jarvis-state-badge") && (!jarvis || jarvis.state === "idle")) $("jarvis-state-badge").textContent = t("idle");
-    if ($("jarvis-live-caption") && (!jarvis || jarvis.state === "idle")) $("jarvis-live-caption").textContent = t("jarvis_subtitle");
+    const isJarvisIdle = !$("jarvis-orb-btn") || $("jarvis-orb-btn").getAttribute("aria-pressed") !== "true";
+    if ($("jarvis-state-badge") && isJarvisIdle) $("jarvis-state-badge").textContent = t("idle");
+    if ($("jarvis-live-caption") && isJarvisIdle) $("jarvis-live-caption").textContent = t("jarvis_subtitle");
     if ($("jarvis-autolisten-toggle") && $("jarvis-autolisten-toggle").parentElement) {
       const sp = $("jarvis-autolisten-toggle").parentElement.querySelector("span");
       if (sp) sp.textContent = t("auto_listen");
