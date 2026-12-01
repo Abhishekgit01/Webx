@@ -2695,8 +2695,12 @@
 
     toggleAmbientVoice: (progressCb, micBtnRef) => {
       ensureHost();
-      if (!ambientEl) {
-        window.__webxOverlay.renderAmbientHud(ambientState.ctx || { kind: "dense_article" });
+      if (!ambientEl || ambientState.collapsed || !ambientEl.querySelector(".ambient-progress-label")) {
+        ambientState.collapsed = false;
+        const baseCtx = ambientState.ctx && ambientState.ctx.kind !== "idle"
+          ? ambientState.ctx
+          : { ...(ambientState.ctx || {}), kind: "dense_article" };
+        window.__webxOverlay.renderAmbientHud(baseCtx);
       }
       const setProg = progressCb || ((pct, label, cap) => {
         const lbl = ambientEl && ambientEl.querySelector(".ambient-progress-label");
