@@ -45,12 +45,48 @@
     return String(s === undefined || s === null ? "" : s).replace(/\s+/g, " ").trim();
   }
 
+  function querySelectorAllDeep(selector, rootNode = document) {
+    const results = [];
+    const visited = new Set();
+    function walk(node) {
+      if (!node || visited.has(node)) return;
+      visited.add(node);
+      if (node.nodeType === 1 && node.matches && node.matches("[data-webx-lens-host],[data-webx-host],[data-webx-cinema-host],[data-webx-compare-host]")) {
+        return;
+      }
+      if (typeof node.querySelectorAll === "function") {
+        try {
+          const matched = node.querySelectorAll(selector);
+          for (const m of matched) results.push(m);
+        } catch (_e) {}
+        try {
+          const all = node.querySelectorAll("*");
+          for (const el of all) {
+            if (el.shadowRoot) walk(el.shadowRoot);
+          }
+        } catch (_e) {}
+      }
+    }
+    walk(rootNode);
+    return results;
+  }
+
+  function computeZone(r, vw, vh) {
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const h = cx < vw * 0.33 ? "left" : (cx > vw * 0.67 ? "right" : "center");
+    const v = cy < vh * 0.33 ? "top" : (cy > vh * 0.67 ? "bottom" : "middle");
+    return v === "middle" ? "center" : `${v}-${h}`;
+  }
+
   function extractLabel(el) {
     if (!el || el.nodeType !== 1) return "";
     const aria = norm(el.getAttribute && el.getAttribute("aria-label"));
     const title = norm(el.getAttribute && el.getAttribute("title"));
+    const tooltip = norm(el.getAttribute && el.getAttribute("data-tooltip"));
     const placeholder = norm(el.getAttribute && el.getAttribute("placeholder"));
     const alt = norm(el.getAttribute && el.getAttribute("alt"));
+    const nameAttr = norm(el.getAttribute && el.getAttribute("name"));
     const text = norm(el.innerText || el.textContent || "");
     let labelFor = "";
     if (el.id && document.querySelector) {
@@ -63,14 +99,51 @@
       const parentLbl = el.closest("label");
       if (parentLbl) labelFor = norm(parentLbl.innerText || parentLbl.textContent || "");
     }
-    const imgAlt = !alt && el.querySelector ? norm((el.querySelector("img") || {}).alt || "") : "";
-    return (aria || text || labelFor || title || placeholder || alt || imgAlt || norm(el.value || "")).slice(0, 120);
+    let childAria = "";
+    if (el.querySelector) {
+      try {
+        const imgEl = el.querySelector("img[alt]");
+        if (imgEl) childAria = norm(imgEl.getAttribute("alt"));
+        if (!childAria) {
+          const svgEl = el.querySelector("svg[aria-label], [aria-label], svg title");
+          if (svgEl) {
+            childAria = norm(
+              (svgEl.getAttribute && svgEl.getAttribute("aria-label")) ||
+              svgEl.textContent ||
+              ""
+            );
+          }
+        }
+      } catch (_e) {}
+    }
+    const parts = [];
+    const seen = new Set();
+    for (const candidate of [aria, text, labelFor, title, tooltip, placeholder, alt, childAria, nameAttr, norm(el.value || "")]) {
+      if (!candidate) continue;
+      const key = candidate.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parts.push(candidate);
+      if (parts.join(" ").length >= 90) break;
+    }
+    return parts.join(" · ").slice(0, 120);
+  }
+
+  function isEditableElement(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || "").toLowerCase();
+    if (tag === "textarea") return true;
+    if (tag === "input") {
+      const t = String(el.getAttribute && el.getAttribute("type") || "text").toLowerCase();
+      return !["hidden", "submit", "button", "checkbox", "radio", "reset", "file", "image"].includes(t);
+    }
+    return Boolean(el.isContentEditable || (el.getAttribute && el.getAttribute("contenteditable") === "true"));
   }
 
   function indexInteractiveElements(limit = 60) {
     const vw = root.innerWidth || 1280;
     const vh = root.innerHeight || 800;
-    const nodes = Array.from(document.querySelectorAll(INTERACTIVE_SELECTOR));
+    const nodes = querySelectorAllDeep(INTERACTIVE_SELECTOR, document);
     const seenEls = new Set();
     const items = [];
 
@@ -85,16 +158,20 @@
 
       seenEls.add(el);
       const tag = String(el.tagName || "").toLowerCase();
-      const role = String((el.getAttribute && el.getAttribute("role")) || (tag === "a" ? "link" : tag === "input" ? "textbox" : tag)).toLowerCase();
+      const role = String((el.getAttribute && el.getAttribute("role")) || (tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag)).toLowerCase();
       const label = extractLabel(el);
       const placeholder = norm(el.getAttribute && el.getAttribute("placeholder"));
       const aria = norm(el.getAttribute && el.getAttribute("aria-label"));
+      const editable = isEditableElement(el);
+      const zone = computeZone(r, vw, vh);
       items.push({
         tag,
         role,
+        editable,
         label,
         placeholder,
         aria,
+        zone,
         rect: { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom },
         el,
       });
@@ -113,6 +190,18 @@
     }));
     lastCatalog = capped;
     return capped;
+  }
+
+  function getCompactScreenMap(maxItems = 50) {
+    const catalog = indexInteractiveElements(maxItems);
+    return catalog.map((item) => ({
+      id: item.id,
+      tag: item.tag,
+      role: item.role,
+      editable: Boolean(item.editable),
+      label: String(item.label || item.aria || item.placeholder || item.tag).slice(0, 60),
+      zone: item.zone || "center",
+    }));
   }
 
   function bindEscListener() {
@@ -315,9 +404,11 @@
       return {
         ok: true,
         ambiguous: true,
+        clarify: true,
+        pending_mode: "click",
         count: ids.length,
         candidateIds: ids,
-        spoken: `Found ${ids.length} matches — say a number to click.`,
+        spoken: `I see ${ids.length} matches. Say a number, or say cancel.`,
       };
     }
 
@@ -345,7 +436,27 @@
       } catch (_e) {}
     }
 
-    return { ok: false, error: `Could not find "${cleaned}" on this page.` };
+    const shownAll = showClickNumbers();
+    return {
+      ok: true,
+      ambiguous: true,
+      clarify: true,
+      pending_mode: "click",
+      candidateIds: [],
+      count: shownAll.count || catalog.length,
+      spoken: "Not sure which one you meant. Say a number, or say cancel.",
+    };
+  }
+
+  function showEditableNumbers() {
+    const catalog = indexInteractiveElements(60);
+    const editableIds = catalog.filter((c) => isEditableElement(c.el)).map((c) => c.id);
+    if (editableIds.length) {
+      const res = showClickNumbers(editableIds);
+      return { ...res, editableIds };
+    }
+    const resAll = showClickNumbers();
+    return { ...resAll, editableIds: [] };
   }
 
   function findPrimarySearchInput(visibleInputs) {
@@ -388,7 +499,53 @@
         target = findPrimarySearchInput(visibleInputs);
       }
       if (!target) {
-        target = visibleInputs.find((el) => extractLabel(el).toLowerCase().includes(fLow) || norm(el.name).toLowerCase().includes(fLow) || norm(el.id).toLowerCase().includes(fLow));
+        const catalog = indexInteractiveElements(60);
+        const editableCatalog = catalog.filter((c) => visibleInputs.includes(c.el));
+        const scored = editableCatalog
+          .map((item) => ({
+            item,
+            score: Math.max(
+              scoreMatch(item, fLow),
+              norm(item.el.name).toLowerCase().includes(fLow) ? 0.85 : 0,
+              norm(item.el.id).toLowerCase().includes(fLow) ? 0.85 : 0,
+            ),
+          }))
+          .filter((x) => x.score > 0.3)
+          .sort((a, b) => b.score - a.score);
+
+        if (scored.length === 1 && scored[0].score >= 0.65) {
+          target = scored[0].item.el;
+        } else if (scored.length >= 2 && scored[0].score >= 0.65 && (scored[0].score - scored[1].score) >= 0.15) {
+          target = scored[0].item.el;
+        } else if (scored.length >= 2) {
+          const tiedIds = scored.filter((x) => x.score >= 0.55 && (scored[0].score - x.score) < 0.15).slice(0, 6).map((x) => x.item.id);
+          if (tiedIds.length >= 2) {
+            showClickNumbers(tiedIds);
+            return {
+              ok: true,
+              ambiguous: true,
+              clarify: true,
+              pending_mode: "type",
+              text: val,
+              submit: Boolean(submit),
+              candidateIds: tiedIds,
+              spoken: `I see ${tiedIds.length} matches. Say a number, or say cancel.`,
+            };
+          }
+        }
+        if (!target) {
+          const ed = showEditableNumbers();
+          return {
+            ok: true,
+            ambiguous: true,
+            clarify: true,
+            pending_mode: "type",
+            text: val,
+            submit: Boolean(submit),
+            candidateIds: ed.editableIds || [],
+            spoken: "Not sure which one you meant. Say a number, or say cancel.",
+          };
+        }
       }
     }
     if (!target && document.activeElement && visibleInputs.includes(document.activeElement)) {
@@ -432,17 +589,95 @@
       }
     }
 
+    hideClickNumbers();
     return { ok: true, label, value: val, submitted: Boolean(submit), spoken: submit ? `Searched for ${val}` : `Typed ${val}` };
+  }
+
+  function clickById(id) {
+    const targetId = Number(id);
+    if (!Number.isInteger(targetId) || targetId < 1) {
+      return { ok: false, error: `Invalid target id: ${id}` };
+    }
+    const catalog = lastCatalog.length ? lastCatalog : indexInteractiveElements(60);
+    const entry = catalog.find((c) => c.id === targetId);
+    if (!entry) {
+      return { ok: false, error: `Element #${targetId} is no longer on screen.` };
+    }
+    return executeClickOnEntry(entry);
+  }
+
+  function typeById(id, text, submit = false) {
+    const targetId = Number(id);
+    const catalog = lastCatalog.length ? lastCatalog : indexInteractiveElements(60);
+    const entry = Number.isInteger(targetId) ? catalog.find((c) => c.id === targetId) : null;
+    if (!entry || !entry.el || !isEditableElement(entry.el)) {
+      return typeIntoTarget(text, "", submit);
+    }
+    const target = entry.el;
+    const val = String(text || "");
+    const label = entry.label || extractLabel(target) || "input";
+    const r = target.getBoundingClientRect ? target.getBoundingClientRect() : entry.rect;
+    flashClickRipple(r);
+    if (typeof target.focus === "function") {
+      try { target.focus({ preventScroll: true }); } catch (_e) {}
+    }
+    if (target.isContentEditable) {
+      target.textContent = val;
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      const proto = target.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(target, val);
+      else target.value = val;
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (submit) {
+      const form = target.closest ? target.closest("form") : null;
+      const method = form ? String(form.getAttribute("method") || "get").toLowerCase() : "get";
+      if (method !== "get") {
+        const decision = evaluatePolicyForElement({ label: `submit ${label}`, role: "button", tag: "form", el: form }, "submit");
+        if (decision.decision !== "allow") {
+          return { ok: false, blockedByPolicy: true, decision: decision.decision, reason: decision.reason };
+        }
+      }
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      target.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      if (form && method === "get" && typeof form.requestSubmit === "function") {
+        try { form.requestSubmit(); } catch (_e) {}
+      }
+    }
+    hideClickNumbers();
+    return { ok: true, id: entry.id, label, value: val, submitted: Boolean(submit), spoken: submit ? `Searched for ${val}` : `Typed ${val}` };
+  }
+
+  function executeClarificationChoice(number, pending = {}) {
+    const targetId = Number(number);
+    const catalog = lastCatalog.length ? lastCatalog : indexInteractiveElements(60);
+    const entry = catalog.find((c) => c.id === targetId);
+    if (!entry || !entry.el) {
+      hideClickNumbers();
+      return { ok: false, error: `Element #${targetId} is not in the ${catalog.length} visible targets.` };
+    }
+    if (pending && pending.mode === "type") {
+      return typeById(targetId, String(pending.text || ""), Boolean(pending.submit));
+    }
+    return clickById(targetId);
   }
 
   root.__webxVoiceClicker = {
     _initialized: true,
     indexInteractiveElements,
+    getCompactScreenMap,
     showClickNumbers,
+    showEditableNumbers,
     hideClickNumbers,
     flashClickRipple,
     resolveAndClick,
+    clickById,
+    typeById,
     typeIntoTarget,
+    executeClarificationChoice,
     isNumbersVisible: () => numbersVisible,
   };
 })(typeof window !== "undefined" ? window : globalThis);

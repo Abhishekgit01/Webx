@@ -2018,7 +2018,7 @@
       let obs = null;
       const done = () => {
         if (timer) clearTimeout(timer);
-        if (obs) { try { obs.disconnect(); } catch (_e) {} }
+        if (obs) { try { obs.disconnect(); } catch (_e) { } }
         resolve({ ok: true, settled: true, url: location.href });
       };
       const bump = () => {
@@ -3339,9 +3339,27 @@
         else window.scrollBy({ top: dir === "up" ? -520 : 520, behavior: "smooth" });
         return { ok: true, direction: dir };
       }
+      case "voice:getScreenMap": {
+        const vc = window.__webxVoiceClicker;
+        return vc
+          ? { ok: true, elements: vc.getCompactScreenMap(Number((payload && payload.maxItems) || 50)), url: location.href, title: clampText(document.title || "", 140) }
+          : { ok: false, error: "VoiceClicker unavailable" };
+      }
+      case "voice:clickById": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.clickById(payload && payload.id) : { ok: false, error: "VoiceClicker unavailable" };
+      }
+      case "voice:typeById": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.typeById(payload && payload.id, String((payload && payload.text) || ""), Boolean(payload && payload.submit)) : { ok: false, error: "VoiceClicker unavailable" };
+      }
       case "voice:showNumbers": {
         const vc = window.__webxVoiceClicker;
         return vc ? vc.showClickNumbers((payload && payload.filterIds) || null) : { ok: false, error: "VoiceClicker unavailable" };
+      }
+      case "voice:showEditableNumbers": {
+        const vc = window.__webxVoiceClicker;
+        return vc && typeof vc.showEditableNumbers === "function" ? vc.showEditableNumbers() : { ok: false, error: "VoiceClicker unavailable" };
       }
       case "voice:hideNumbers": {
         const vc = window.__webxVoiceClicker;
@@ -3354,6 +3372,10 @@
       case "voice:typeText": {
         const vc = window.__webxVoiceClicker;
         return vc ? vc.typeIntoTarget(String((payload && payload.text) || ""), String((payload && payload.field) || ""), Boolean(payload && payload.submit)) : { ok: false, error: "VoiceClicker unavailable" };
+      }
+      case "voice:executeClarification": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.executeClarificationChoice(Number(payload && payload.number), payload || {}) : { ok: false, error: "VoiceClicker unavailable" };
       }
       case "page:extractText": {
         const nd = window.__webxNarratedDiagram;

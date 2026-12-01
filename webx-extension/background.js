@@ -7237,6 +7237,148 @@ async function waitForTabComplete(tabId, timeoutMs = 10000) {
   });
 }
 
+async function runScreenAwareAction({ tabId, utterance, activeUrl, activeTitle, activeLang }) {
+  if (!tabId || !/^https?:/i.test(activeUrl || "")) return { handled: false };
+  await ensureContentScript(tabId).catch(() => { });
+  const screenMap = await sendToTab(tabId, "voice:getScreenMap", { maxItems: 50 }, 2500).catch(() => null);
+  const elements = screenMap && Array.isArray(screenMap.elements) ? screenMap.elements : [];
+  if (!elements.length) return { handled: false };
+
+  let plan = null;
+  await withKeepAlive(async () => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6000);
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/voice/act-on-screen", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            utterance,
+            elements,
+            active_url: (screenMap && screenMap.url) || activeUrl,
+            active_title: (screenMap && screenMap.title) || activeTitle,
+            lang: activeLang || "en",
+          }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) plan = await resp.json().catch(() => null);
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_e) { }
+  });
+
+  if (!plan || !plan.ok || !plan.action || plan.action === "none") {
+    return { handled: false };
+  }
+
+  if (plan.action === "scroll") {
+    const dir = String(plan.direction || "down").toLowerCase();
+    await sendToTab(tabId, "page:scroll", { direction: dir }, 2500).catch(() => { });
+    return {
+      handled: true,
+      actionPill: `✓ Scrolled ${dir}`,
+      spokenReply: plan.spoken || `Scrolling ${dir}.`,
+      extra: { screenPlan: plan },
+    };
+  }
+
+  if (plan.action === "click") {
+    const clickRes = await sendToTab(tabId, "voice:clickById", { id: plan.id }, 4500).catch(() => null);
+    if (clickRes && clickRes.blockedByPolicy) {
+      return {
+        handled: true,
+        actionPill: "! Policy Gate paused",
+        spokenReply: clickRes.reason || "Policy Gate paused irreversible action.",
+        extra: { screenPlan: plan, blockedByPolicy: true },
+      };
+    }
+    if (clickRes && clickRes.ok) {
+      return {
+        handled: true,
+        actionPill: `✓ Clicked ${(clickRes.label || "").slice(0, 24)}`,
+        spokenReply: plan.spoken || clickRes.spoken || `Clicked ${clickRes.label || "element"}.`,
+        extra: { screenPlan: plan },
+      };
+    }
+    return { handled: false };
+  }
+
+  if (plan.action === "type") {
+    const typeRes = await sendToTab(tabId, "voice:typeById", {
+      id: plan.id,
+      text: plan.text || "",
+      submit: Boolean(plan.submit),
+    }, 4500).catch(() => null);
+    if (typeRes && typeRes.blockedByPolicy) {
+      return {
+        handled: true,
+        actionPill: "! Policy Gate paused",
+        spokenReply: typeRes.reason || "Policy Gate paused form submission.",
+        extra: { screenPlan: plan, blockedByPolicy: true },
+      };
+    }
+    if (typeRes && typeRes.ok) {
+      return {
+        handled: true,
+        actionPill: `✓ ${typeRes.submitted ? "Searched" : "Typed"}`,
+        spokenReply: plan.spoken || typeRes.spoken || `Typed ${plan.text || ""}.`,
+        extra: { screenPlan: plan },
+      };
+    }
+    return { handled: false };
+  }
+
+  if (plan.action === "clarify") {
+    const cIds = Array.isArray(plan.candidate_ids) ? plan.candidate_ids : [];
+    const mode = plan.pending_mode === "type" ? "type" : "click";
+    if (cIds.length > 0) {
+      await sendToTab(tabId, "voice:showNumbers", { filterIds: cIds }, 3000).catch(() => { });
+    } else if (mode === "type") {
+      await sendToTab(tabId, "voice:showEditableNumbers", {}, 3000).catch(() => { });
+    } else {
+      await sendToTab(tabId, "voice:showNumbers", {}, 3000).catch(() => { });
+    }
+    pendingClarificationByTab.set(tabId, {
+      mode,
+      text: String(plan.text || ""),
+      submit: Boolean(plan.submit),
+      candidateIds: cIds,
+      expiresAt: Date.now() + 25000,
+    });
+    return {
+      handled: true,
+      actionPill: cIds.length ? `✓ ${cIds.length} matches` : (mode === "type" ? "? Which input" : "? Which number"),
+      spokenReply: plan.spoken || "Say a number, or say cancel.",
+      extra: { screenPlan: plan, rearmVoice: true, clarify: true, candidateIds: cIds },
+    };
+  }
+
+  return { handled: false };
+}
+
+const pendingClarificationByTab = new Map();
+const VOICE_NUMBER_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+};
+
+function parseClarificationUtterance(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/[.?!,]+$/g, "");
+  if (!s) return null;
+  if (/^(?:cancel|never\s*mind|stop|hide|dismiss|abort|exit)$/i.test(s)) {
+    return { cancel: true };
+  }
+  const m = s.match(/^(?:(?:number|click|tap|press|select|box|type\s+in|option|choice)\s+)*(\d+|[a-z]+)$/i);
+  if (m) {
+    const tok = m[1].toLowerCase();
+    const n = /^\d+$/.test(tok) ? Number.parseInt(tok, 10) : (VOICE_NUMBER_WORDS[tok] || 0);
+    if (n >= 1 && n <= 60) return { number: n };
+  }
+  return null;
+}
+
 async function executeVoiceCommand(payload = {}) {
   const utterance = String(payload.utterance || "").trim();
   if (!utterance) {
@@ -7248,6 +7390,58 @@ async function executeVoiceCommand(payload = {}) {
   const openTabCount = allTabs.filter((t) => isHttpUrl(t.url)).length;
   const activeUrl = (activeTab && activeTab.url) || "";
   const activeTitle = (activeTab && activeTab.title) || "";
+
+  // Intercept pending "which number?" clarification before routing
+  if (activeTab && activeTab.id && pendingClarificationByTab.has(activeTab.id)) {
+    const pending = pendingClarificationByTab.get(activeTab.id);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      pendingClarificationByTab.delete(activeTab.id);
+      await sendToTab(activeTab.id, "voice:hideNumbers", {}, 2000).catch(() => { });
+    } else {
+      const parsed = parseClarificationUtterance(utterance);
+      if (parsed && parsed.cancel) {
+        pendingClarificationByTab.delete(activeTab.id);
+        await sendToTab(activeTab.id, "voice:hideNumbers", {}, 2000).catch(() => { });
+        return { ok: true, action: "page_action", cancelled: true, spoken_reply: "Cancelled.", action_pill: "✕ Cancelled" };
+      }
+      if (parsed && Number.isInteger(parsed.number)) {
+        pendingClarificationByTab.delete(activeTab.id);
+        await ensureContentScript(activeTab.id).catch(() => { });
+        const execRes = await sendToTab(activeTab.id, "voice:executeClarification", {
+          number: parsed.number,
+          mode: pending.mode || "click",
+          text: pending.text || "",
+          submit: Boolean(pending.submit),
+        }, 4500).catch(() => null);
+        if (execRes && execRes.blockedByPolicy) {
+          return {
+            ok: false,
+            action: "page_action",
+            blockedByPolicy: true,
+            spoken_reply: execRes.reason || "Policy Gate paused this action.",
+            action_pill: "! Policy Gate paused",
+          };
+        }
+        if (execRes && execRes.ok) {
+          const pill = pending.mode === "type" ? (execRes.submitted ? "✓ Searched" : "✓ Typed") : `✓ Clicked ${(execRes.label || "").slice(0, 22)}`;
+          return {
+            ok: true,
+            action: "page_action",
+            spoken_reply: execRes.spoken || (pending.mode === "type" ? `Typed ${pending.text}.` : `Clicked #${parsed.number}.`),
+            action_pill: pill,
+          };
+        }
+        return {
+          ok: false,
+          action: "page_action",
+          spoken_reply: (execRes && execRes.error) || `Could not act on number ${parsed.number}.`,
+          action_pill: "! Target unavailable",
+        };
+      }
+      pendingClarificationByTab.delete(activeTab.id);
+      await sendToTab(activeTab.id, "voice:hideNumbers", {}, 2000).catch(() => { });
+    }
+  }
 
   const history = Array.isArray(payload.history) ? payload.history.slice(-6) : [];
   const activeLang = String(payload.lang || (await getActiveLang()) || "en").trim().toLowerCase();
@@ -7313,8 +7507,13 @@ async function executeVoiceCommand(payload = {}) {
     } else if (openM) {
       const tgt = openM[1].trim().replace(/[.?!]+$/, "");
       const knownUrls = { google: "https://www.google.com", youtube: "https://www.youtube.com", github: "https://github.com", amazon: "https://www.amazon.in", flipkart: "https://www.flipkart.com", wikipedia: "https://en.wikipedia.org" };
-      const url = knownUrls[tgt] || (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+/.test(tgt) ? `https://${tgt}` : `https://www.google.com/search?q=${encodeURIComponent(tgt)}`);
-      routed = { ok: true, action: "open_site", params: { url }, spoken_reply: `Opening ${tgt}.`, route_source: "local_fallback" };
+      if (knownUrls[tgt]) {
+        routed = { ok: true, action: "open_site", params: { url: knownUrls[tgt] }, spoken_reply: `Opening ${tgt}.`, route_source: "local_fallback" };
+      } else if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+/.test(tgt)) {
+        routed = { ok: true, action: "open_site", params: { url: `https://${tgt}` }, spoken_reply: `Opening ${tgt}.`, route_source: "local_fallback" };
+      } else {
+        routed = { ok: true, action: "page_action", params: { command: "screen_act", utterance }, spoken_reply: "", route_source: "local_fallback" };
+      }
     } else if (typeInM) {
       routed = { ok: true, action: "page_action", params: { command: "voice_type", text: typeInM[1].trim(), field: typeInM[2].trim(), submit: false }, spoken_reply: `Typed ${typeInM[1].trim()}.`, route_source: "local_fallback" };
     } else if (typeM) {
@@ -7584,8 +7783,34 @@ async function executeVoiceCommand(payload = {}) {
             await chrome.tabs.update(matchTab.id, { active: true }).catch(() => { });
             actionPill = `✓ Switched to ${(matchTab.title || q).slice(0, 24)}`;
           } else {
-            actionPill = "! Tab not found";
-            spokenReply = `Could not find an open tab matching ${params.query || "that"}.`;
+            const screenRes = await runScreenAwareAction({ tabId: activeTab.id, utterance, activeUrl, activeTitle, activeLang });
+            if (screenRes.handled) {
+              actionPill = screenRes.actionPill;
+              spokenReply = screenRes.spokenReply;
+              extra = { ...extra, ...(screenRes.extra || {}) };
+            } else {
+              actionPill = "! Tab not found";
+              spokenReply = `Could not find an open tab matching ${params.query || "that"}.`;
+            }
+          }
+        } else if (cmd === "screen_act") {
+          const screenRes = await runScreenAwareAction({ tabId: activeTab.id, utterance, activeUrl, activeTitle, activeLang });
+          if (screenRes.handled) {
+            actionPill = screenRes.actionPill;
+            spokenReply = screenRes.spokenReply;
+            extra = { ...extra, ...(screenRes.extra || {}) };
+          } else {
+            const clickRes = await sendToTab(activeTab.id, "voice:clickTarget", { command: utterance }, 5000).catch(() => null);
+            if (clickRes && clickRes.ok) {
+              actionPill = `✓ Clicked ${(clickRes.label || "").slice(0, 24)}`;
+              spokenReply = clickRes.spoken || `Clicked ${clickRes.label || "element"}.`;
+            } else if (clickRes && clickRes.blockedByPolicy) {
+              actionPill = "! Policy Gate paused";
+              spokenReply = clickRes.reason || "Policy Gate paused irreversible action.";
+            } else {
+              actionPill = "! Not found";
+              spokenReply = `Could not find "${utterance}" on this page.`;
+            }
           }
         } else if (cmd === "show_numbers") {
           await sendToTab(activeTab.id, "voice:showNumbers", {}, 3000).catch(() => { });
@@ -7601,12 +7826,29 @@ async function executeVoiceCommand(payload = {}) {
           if (clickRes && clickRes.blockedByPolicy) {
             actionPill = "! Policy Gate paused";
             spokenReply = clickRes.reason || `Policy Gate paused irreversible action.`;
-          } else if (clickRes && clickRes.ambiguous) {
-            actionPill = `✓ ${clickRes.count} matches`;
-            spokenReply = clickRes.spoken || `Found ${clickRes.count} matches — say a number to click.`;
+          } else if (clickRes && (clickRes.clarify || clickRes.ambiguous)) {
+            pendingClarificationByTab.set(activeTab.id, {
+              mode: clickRes.pending_mode || "click",
+              text: "",
+              submit: false,
+              candidateIds: clickRes.candidateIds || [],
+              expiresAt: Date.now() + 25000,
+            });
+            actionPill = clickRes.candidateIds && clickRes.candidateIds.length ? `✓ ${clickRes.candidateIds.length} matches` : "? Which number";
+            spokenReply = clickRes.spoken || "Say a number, or say cancel.";
+            extra = { ...extra, rearmVoice: true, clarify: true, candidateIds: clickRes.candidateIds || [] };
           } else if (!clickRes || clickRes.ok === false) {
-            actionPill = "! Click failed";
-            spokenReply = (clickRes && clickRes.error) || "Could not find that element.";
+            const screenRes = cmd === "voice_click"
+              ? await runScreenAwareAction({ tabId: activeTab.id, utterance, activeUrl, activeTitle, activeLang })
+              : { handled: false };
+            if (screenRes.handled) {
+              actionPill = screenRes.actionPill;
+              spokenReply = screenRes.spokenReply;
+              extra = { ...extra, ...(screenRes.extra || {}) };
+            } else {
+              actionPill = "! Click failed";
+              spokenReply = (clickRes && clickRes.error) || "Could not find that element.";
+            }
           } else {
             actionPill = `✓ Clicked ${(clickRes.label || "").slice(0, 24)}`;
             spokenReply = clickRes.spoken || `Clicked ${clickRes.label || "element"}.`;
@@ -7620,6 +7862,17 @@ async function executeVoiceCommand(payload = {}) {
           if (typeRes && typeRes.blockedByPolicy) {
             actionPill = "! Policy Gate paused";
             spokenReply = typeRes.reason || "Policy Gate paused form submission.";
+          } else if (typeRes && typeRes.clarify) {
+            pendingClarificationByTab.set(activeTab.id, {
+              mode: "type",
+              text: typeRes.text || params.text || "",
+              submit: Boolean(typeRes.submit ?? params.submit),
+              candidateIds: typeRes.candidateIds || [],
+              expiresAt: Date.now() + 25000,
+            });
+            actionPill = "? Which input";
+            spokenReply = typeRes.spoken || "Not sure which one you meant. Say a number, or say cancel.";
+            extra = { ...extra, rearmVoice: true, clarify: true, candidateIds: typeRes.candidateIds || [] };
           } else if (!typeRes || typeRes.ok === false) {
             actionPill = "! Type failed";
             spokenReply = (typeRes && typeRes.error) || "Could not find an input field.";
@@ -7673,7 +7926,16 @@ async function executeVoiceCommand(payload = {}) {
       }
       actionPill = "✓ Live Briefing";
     } else {
-      actionPill = "💬 Webx";
+      const screenRes = (activeTab && activeTab.id)
+        ? await runScreenAwareAction({ tabId: activeTab.id, utterance, activeUrl, activeTitle, activeLang })
+        : { handled: false };
+      if (screenRes.handled) {
+        actionPill = screenRes.actionPill;
+        spokenReply = screenRes.spokenReply;
+        extra = { ...extra, ...(screenRes.extra || {}) };
+      } else {
+        actionPill = "💬 Webx";
+      }
     }
   } catch (err) {
     spokenReply = String((err && err.message) || err || "Action failed.");

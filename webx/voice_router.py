@@ -433,6 +433,12 @@ def route_deterministic(
     switch_m = re.match(r"^(?:switch\s+to|go\s+to\s+tab)\s+(.+)$", low)
     if switch_m:
         target_tab = switch_m.group(1).strip()
+        if not re.match(r"^(?:switch\s+to\s+tab|go\s+to\s+tab)\b", low) and target_tab in {
+            "hindi", "english", "kannada", "tamil", "telugu", "marathi", "bengali",
+            "gujarati", "punjabi", "malayalam", "spanish", "french", "german",
+            "dark mode", "light mode",
+        }:
+            return {"ok": True, "action": "page_action", "params": {"command": "screen_act", "utterance": text}, "spoken_reply": ""}
         return {"ok": True, "action": "page_action", "params": {"command": "switch_tab", "query": target_tab}, "spoken_reply": f"Switching to {target_tab}."}
     if re.search(r"\b(?:show\s*numbers|click\s*numbers|click\s*mode|number\s*labels?)\b", low) or "ನಂಬರ್ ತೋರಿಸು" in low:
         return {"ok": True, "action": "page_action", "params": {"command": "show_numbers"}, "spoken_reply": "Showing clickable numbers."}
@@ -457,6 +463,18 @@ def route_deterministic(
         tgt = click_any_m.group(1).strip()
         if not re.match(r"^(?:youtube|tab|new\s+tab)\b", tgt.lower()):
             return {"ok": True, "action": "page_action", "params": {"command": "voice_click", "target": tgt}, "spoken_reply": f"Clicking {tgt}."}
+
+    # 4b-bis. Natural Screen-Aware UI Phrases ("open AI mode", "go to images", "look up X", "play first video", "add to cart")
+    if re.match(
+        r"^(?:open|go\s+to|use|show|turn\s+on|switch\s+to|add\s+to|play|watch|look\s+up|find)\s+.+$",
+        low,
+    ) and not re.search(r"\b(?:explain|summarize|summary|x-?ray|comfort\s+lens|compare\s+tabs?|disarm)\b", low):
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "screen_act", "utterance": text},
+            "spoken_reply": "",
+        }
 
     # 4e. Vault Form Autofill (STRICTLY explicit personal-info / form-autofill phrases ONLY)
     if re.search(
@@ -955,6 +973,193 @@ def resolve_voice_target(
     return {"ok": False, "id": None, "reason": "No matching element found."}
 
 
+_EDITABLE_ROLES = frozenset({"textbox", "searchbox", "textarea", "combobox"})
+_EDITABLE_TAGS = frozenset({"input", "textarea"})
+_CLICK_INTENT_RE = re.compile(r"^(?:click|tap|press|select|hit|open)\s+(?:on\s+|the\s+)?(.+)$", re.I)
+_TYPE_IN_INTENT_RE = re.compile(r"^(?:type|enter|write)\s+(.+?)\s+(?:in|into|on)\s+(?:the\s+)?(.+)$", re.I)
+_TYPE_INTENT_RE = re.compile(r"^(?:type|enter|write)\s+(.+)$", re.I)
+_SEARCH_INTENT_RE = re.compile(r"^search\s+(?:for\s+)?(.+)$", re.I)
+_SCROLL_INTENT_RE = re.compile(r"^(?:scroll|page)\s+(up|down|top|bottom)$", re.I)
+
+
+def _score_screen_element(elem: dict[str, Any], query: str) -> float:
+    q = re.sub(r"\s+", " ", str(query or "")).strip().lower()
+    if not q:
+        return 0.0
+    candidates = [
+        str(elem.get("label") or ""),
+        str(elem.get("aria") or ""),
+        str(elem.get("placeholder") or ""),
+        str(elem.get("name") or ""),
+    ]
+    best = 0.0
+    for raw_c in candidates:
+        c = re.sub(r"\s+", " ", raw_c).strip().lower()
+        if not c:
+            continue
+        if c == q:
+            best = max(best, 1.0)
+        elif c.startswith(q):
+            best = max(best, 0.85)
+        elif q in c:
+            best = max(best, 0.72)
+        else:
+            q_words = [w for w in re.split(r"\W+", q) if len(w) >= 2]
+            c_words = set(w for w in re.split(r"\W+", c) if w)
+            if q_words:
+                hits = sum(1 for w in q_words if w in c_words or w in c)
+                best = max(best, 0.68 * (hits / len(q_words)))
+    return best
+
+
+def _is_editable_element(elem: dict[str, Any]) -> bool:
+    if elem.get("editable") is True:
+        return True
+    role = str(elem.get("role") or "").strip().lower()
+    tag = str(elem.get("tag") or "").strip().lower()
+    return role in _EDITABLE_ROLES or tag in _EDITABLE_TAGS
+
+
+def act_on_screen(
+    command: str = "",
+    elements: list[dict[str, Any]] | None = None,
+    *,
+    utterance: str = "",
+    active_url: str = "",
+    active_title: str = "",
+    lang: str = "en",
+    model: str | None = None,
+    chat_fn: Any = None,
+) -> dict[str, Any]:
+    """Screen-aware voice planner returning click | type | scroll | clarify | none."""
+    _ = (active_url, active_title, lang)
+    cmd = re.sub(r"\s+", " ", str(command or utterance or "")).strip()
+    if not cmd:
+        return {"ok": True, "action": "none", "spoken": ""}
+
+    scroll_m = _SCROLL_INTENT_RE.match(cmd)
+    if scroll_m:
+        direction = scroll_m.group(1).lower()
+        return {"ok": True, "action": "scroll", "direction": direction, "spoken": f"Scrolling {direction}."}
+
+    items = [e for e in (elements or []) if isinstance(e, dict) and e.get("id") is not None][:60]
+
+    # Check TYPE / SEARCH intent
+    type_in_m = _TYPE_IN_INTENT_RE.match(cmd)
+    type_m = _TYPE_INTENT_RE.match(cmd) if not type_in_m else None
+    search_m = _SEARCH_INTENT_RE.match(cmd) if not (type_in_m or type_m) else None
+
+    if type_in_m or type_m or search_m:
+        if type_in_m:
+            txt = type_in_m.group(1).strip()
+            field = type_in_m.group(2).strip()
+            submit = False
+        elif type_m:
+            txt = type_m.group(1).strip()
+            field = ""
+            submit = False
+        else:
+            txt = search_m.group(1).strip()
+            field = "search"
+            submit = True
+
+        editable = [e for e in items if _is_editable_element(e)]
+        if field:
+            scored = sorted(
+                ((e, _score_screen_element(e, field)) for e in editable),
+                key=lambda pair: pair[1],
+                reverse=True,
+            )
+            positive = [(e, s) for e, s in scored if s > 0.3]
+            if len(positive) == 1 and positive[0][1] >= 0.65:
+                return {"ok": True, "action": "type", "id": int(positive[0][0]["id"]), "text": txt, "submit": submit, "spoken": f"Typed {txt}."}
+            if len(positive) >= 2 and positive[0][1] >= 0.65 and (positive[0][1] - positive[1][1]) >= 0.15:
+                return {"ok": True, "action": "type", "id": int(positive[0][0]["id"]), "text": txt, "submit": submit, "spoken": f"Typed {txt}."}
+            tied = [e for e, s in positive if s >= 0.55 and (positive[0][1] - s) < 0.15][:6]
+            if len(tied) >= 2:
+                return {
+                    "ok": True,
+                    "action": "clarify",
+                    "pending_mode": "type",
+                    "text": txt,
+                    "submit": submit,
+                    "candidate_ids": [int(e["id"]) for e in tied],
+                    "spoken": f"I see {len(tied)} matches. Say a number, or say cancel.",
+                }
+            # Try LLM disambiguation only when chat_fn is provided or clear candidate exists
+            if chat_fn is not None and editable:
+                llm_res = resolve_voice_target(cmd, editable, model=model, chat_fn=chat_fn)
+                if llm_res.get("ok") and isinstance(llm_res.get("id"), int):
+                    return {"ok": True, "action": "type", "id": llm_res["id"], "text": txt, "submit": submit, "spoken": f"Typed {txt}."}
+            return {
+                "ok": True,
+                "action": "clarify",
+                "pending_mode": "type",
+                "text": txt,
+                "submit": submit,
+                "candidate_ids": [],
+                "spoken": "Not sure which one you meant. Say a number, or say cancel.",
+            }
+        # No field specified: pick single editable or search box, else clarify
+        if len(editable) == 1:
+            return {"ok": True, "action": "type", "id": int(editable[0]["id"]), "text": txt, "submit": submit, "spoken": f"Typed {txt}."}
+        if len(editable) > 1:
+            return {
+                "ok": True,
+                "action": "clarify",
+                "pending_mode": "type",
+                "text": txt,
+                "submit": submit,
+                "candidate_ids": [],
+                "spoken": "Not sure which one you meant. Say a number, or say cancel.",
+            }
+        return {"ok": True, "action": "clarify", "pending_mode": "type", "text": txt, "submit": submit, "candidate_ids": [], "spoken": "Not sure which one you meant. Say a number, or say cancel."}
+
+    # Check CLICK intent
+    click_m = _CLICK_INTENT_RE.match(cmd)
+    if click_m:
+        target = click_m.group(1).strip()
+        scored = sorted(
+            ((e, _score_screen_element(e, target)) for e in items),
+            key=lambda pair: pair[1],
+            reverse=True,
+        )
+        positive = [(e, s) for e, s in scored if s > 0.3]
+        if len(positive) == 1 and positive[0][1] >= 0.65:
+            lbl = str(positive[0][0].get("label") or "element")
+            return {"ok": True, "action": "click", "id": int(positive[0][0]["id"]), "spoken": f"Clicked {lbl}."}
+        if len(positive) >= 2 and positive[0][1] >= 0.65 and (positive[0][1] - positive[1][1]) >= 0.15:
+            lbl = str(positive[0][0].get("label") or "element")
+            return {"ok": True, "action": "click", "id": int(positive[0][0]["id"]), "spoken": f"Clicked {lbl}."}
+        tied = [e for e, s in positive if s >= 0.55 and (positive[0][1] - s) < 0.15][:6]
+        if len(tied) >= 2:
+            return {
+                "ok": True,
+                "action": "clarify",
+                "pending_mode": "click",
+                "text": "",
+                "submit": False,
+                "candidate_ids": [int(e["id"]) for e in tied],
+                "spoken": f"I see {len(tied)} matches. Say a number, or say cancel.",
+            }
+        if chat_fn is not None and items:
+            llm_res = resolve_voice_target(cmd, items, model=model, chat_fn=chat_fn)
+            if llm_res.get("ok") and isinstance(llm_res.get("id"), int):
+                return {"ok": True, "action": "click", "id": llm_res["id"], "spoken": "Clicked element."}
+        return {
+            "ok": True,
+            "action": "clarify",
+            "pending_mode": "click",
+            "text": "",
+            "submit": False,
+            "candidate_ids": [],
+            "spoken": "Not sure which one you meant. Say a number, or say cancel.",
+        }
+
+    # Non-UI question/chat -> never pop up click numbers
+    return {"ok": True, "action": "none", "spoken": ""}
+
+
 def generate_jarvis_briefing(
     payload: dict[str, Any] | None = None,
     memory_store: LocalMemoryStore | None = None,
@@ -1066,3 +1271,276 @@ def generate_jarvis_briefing(
         "suggested_action": suggested_action,
         "model": "deterministic",
     }
+
+
+_UI_SYNONYM_GROUPS: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (("camera", "camera icon", "lens", "visual search"), ("search by image", "google lens", "camera", "lens", "image search")),
+    (("mic", "microphone", "voice search"), ("search by voice", "voice search", "microphone", "mic")),
+    (("hindi",), ("हिन्दी", "hindi")),
+    (("kannada",), ("ಕನ್ನಡ", "kannada")),
+    (("tamil",), ("தமிழ்", "tamil")),
+    (("telugu",), ("తెలుగు", "telugu")),
+    (("marathi",), ("मराठी", "marathi")),
+    (("bengali",), ("বাংলা", "bengali")),
+    (("profile", "my profile", "my account", "account"), ("google account", "profile", "account", "avatar")),
+    (("settings", "gear", "settings icon"), ("settings", "preferences", "quick settings")),
+]
+
+_ORDINAL_WORDS = {
+    "first": 0, "1st": 0, "one": 0,
+    "second": 1, "2nd": 1, "two": 1,
+    "third": 2, "3rd": 2, "three": 2,
+    "fourth": 3, "4th": 3, "four": 3,
+    "fifth": 4, "5th": 4, "five": 4,
+    "sixth": 5, "6th": 5, "six": 5,
+    "last": -1,
+}
+
+
+def _find_primary_editable(elements: list[dict[str, Any]]) -> dict[str, Any] | None:
+    editables = [
+        el for el in elements
+        if isinstance(el, dict) and (
+            el.get("editable") is True
+            or str(el.get("role") or "").lower() in {"textbox", "searchbox", "combobox"}
+            or str(el.get("tag") or "").lower() in {"input", "textarea"}
+        )
+    ]
+    if not editables:
+        return None
+    for el in editables:
+        lbl = str(el.get("label") or "").lower()
+        if any(k in lbl for k in ("search", "query", "find", "ask")):
+            return el
+    return editables[0]
+
+
+def _score_screen_element(el: dict[str, Any], cleaned_query: str) -> float:
+    lbl = re.sub(r"\s+", " ", str(el.get("label") or "")).strip().lower()
+    if not lbl or not cleaned_query:
+        return 0.0
+    queries = [cleaned_query]
+    for triggers, expansions in _UI_SYNONYM_GROUPS:
+        if any(t == cleaned_query or t in cleaned_query for t in triggers):
+            queries.extend(expansions)
+
+    best = 0.0
+    for q in queries:
+        if lbl == q:
+            best = max(best, 1.0)
+        elif lbl.startswith(q) or q.startswith(lbl):
+            best = max(best, 0.90)
+        elif q in lbl:
+            best = max(best, 0.82)
+        else:
+            q_words = [w for w in re.split(r"[^a-z0-9\u0900-\u0dff]+", q) if len(w) >= 2]
+            l_words = set(w for w in re.split(r"[^a-z0-9\u0900-\u0dff]+", lbl) if w)
+            if q_words and l_words:
+                hits = sum(1 for w in q_words if w in l_words or w in lbl)
+                ratio = hits / len(q_words)
+                if ratio > 0:
+                    best = max(best, 0.78 * ratio)
+    return best
+
+
+def act_on_screen(
+    utterance: str,
+    elements: list[dict[str, Any]] | None = None,
+    *,
+    active_url: str = "",
+    active_title: str = "",
+    lang: str = "en",
+) -> dict[str, Any]:
+    """Screen-aware zero-number voice action planner (fast deterministic path + bonsai-2:4b fallback)."""
+    raw = re.sub(r"\s+", " ", str(utterance or "")).strip()
+    low = raw.lower()
+    elems = [el for el in (elements or []) if isinstance(el, dict) and el.get("id") is not None][:50]
+
+    if not raw:
+        return {"ok": True, "action": "none", "source": "empty"}
+
+    # Guard: general knowledge questions or explicit meta-commands should not hijack screen clicking
+    if re.match(r"^(?:what|why|who|when|where|how)\s+(?:is|are|was|were|did|does|do|can|could)\b", low):
+        return {"ok": True, "action": "none", "source": "question_guard"}
+    if re.search(r"\b(?:explain\s+this|summarize\s+this|x-?ray|comfort\s+lens|compare\s+tabs?)\b", low):
+        return {"ok": True, "action": "none", "source": "meta_command_guard"}
+
+    # Fast Path 1: Scroll commands
+    if re.match(r"^(?:scroll\s+down|page\s+down)$", low):
+        return {"ok": True, "action": "scroll", "direction": "down", "spoken": "Scrolling down.", "source": "fast_path"}
+    if re.match(r"^(?:scroll\s+up|page\s+up)$", low):
+        return {"ok": True, "action": "scroll", "direction": "up", "spoken": "Scrolling up.", "source": "fast_path"}
+    if re.match(r"^(?:scroll\s+to\s+top|go\s+to\s+top|top\s+of\s+page)$", low):
+        return {"ok": True, "action": "scroll", "direction": "top", "spoken": "Scrolling to top.", "source": "fast_path"}
+    if re.match(r"^(?:scroll\s+to\s+bottom|go\s+to\s+bottom|bottom\s+of\s+page)$", low):
+        return {"ok": True, "action": "scroll", "direction": "bottom", "spoken": "Scrolling to bottom.", "source": "fast_path"}
+
+    if not elems:
+        return {"ok": True, "action": "none", "source": "no_elements"}
+
+    # Fast Path 2: Search / Look up / Type into primary editable input
+    search_m = re.match(
+        r"^(?:search(?:\s+for)?|look\s+up|find)\s+(.+?)(?:\s+(?:here|on\s+this\s+page))?$",
+        raw,
+        re.I,
+    )
+    type_m = re.match(r"^(?:type|enter|write)\s+(.+?)(?:\s+(?:here|in\s+search|into\s+search))?$", raw, re.I)
+    if search_m or type_m:
+        txt = (search_m or type_m).group(1).strip(" .?!\"'")
+        is_search = bool(search_m)
+        target_input = _find_primary_editable(elems)
+        if txt and target_input is not None:
+            return {
+                "ok": True,
+                "action": "type",
+                "id": int(target_input["id"]),
+                "text": txt,
+                "submit": is_search,
+                "spoken": f"Searching for {txt}." if is_search else f"Typing {txt}.",
+                "source": "fast_path",
+            }
+
+    cleaned = re.sub(
+        r"^(?:click|tap|press|select|open|go\s+to|switch\s+to|use|show|turn\s+on|play|watch)\s+(?:on\s+)?(?:the\s+|a\s+|an\s+|my\s+)?",
+        "",
+        low,
+    ).strip(" .?!\"'")
+
+    # Fast Path 3: Ordinal ("play the second video", "click first link")
+    ord_m = re.match(r"^(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)\s+(.+)$", cleaned)
+    if ord_m:
+        ord_idx = _ORDINAL_WORDS[ord_m.group(1)]
+        noun = ord_m.group(2).strip().rstrip("s")
+        pool = [
+            el for el in elems
+            if noun in {"item", "result", "element"}
+            or noun in str(el.get("role") or "").lower()
+            or str(el.get("tag") or "").lower() == noun
+            or (noun == "video" and str(el.get("tag") or "").lower() in {"a", "ytd-video-renderer"} and len(str(el.get("label") or "")) >= 6)
+        ]
+        if pool:
+            pick = pool[-1] if ord_idx == -1 else (pool[ord_idx] if ord_idx < len(pool) else None)
+            if pick:
+                lbl = str(pick.get("label") or pick.get("role") or "item")
+                return {
+                    "ok": True,
+                    "action": "click",
+                    "id": int(pick["id"]),
+                    "spoken": f"Clicking {lbl}.",
+                    "source": "fast_path",
+                }
+
+    # Fast Path 4: High-confidence label / synonym match
+    scored = sorted(
+        ((el, _score_screen_element(el, cleaned)) for el in elems),
+        key=lambda x: x[1],
+        reverse=True,
+    )
+    if scored and scored[0][1] >= 0.72:
+        second = scored[1][1] if len(scored) > 1 else 0.0
+        if second == 0.0 or (scored[0][1] - second) >= 0.12 or scored[0][1] >= 0.90:
+            pick = scored[0][0]
+            lbl = str(pick.get("label") or pick.get("role") or "element")
+            return {
+                "ok": True,
+                "action": "click",
+                "id": int(pick["id"]),
+                "spoken": f"Clicking {lbl}.",
+                "source": "fast_path",
+            }
+
+    # Smart Path: bonsai-2:4b with compact screen map
+    valid_ids = {int(el["id"]): el for el in elems}
+    lines = []
+    for el in elems:
+        el_type = "input" if el.get("editable") else str(el.get("role") or el.get("tag") or "button")
+        zone = str(el.get("zone") or "center")
+        lbl = str(el.get("label") or "").replace("\n", " ")[:60]
+        lines.append(f"{el['id']} | {el_type} | {zone} | {lbl}")
+    screen_map_txt = "\n".join(lines)
+
+    prompt = (
+        "You are a fast browser screen action planner. Given the user utterance and live visible UI elements "
+        "(id | type | zone | label), output STRICT JSON only (no markdown, no explanation).\n"
+        f"Page: {active_title} ({active_url})\n"
+        f"Language: {lang}\n"
+        f"Elements:\n{screen_map_txt}\n\n"
+        f"User utterance: {raw}\n\n"
+        "Respond with exactly ONE JSON object:\n"
+        '1) {"action": "click", "id": <int>, "spoken": "Clicking <label>."}\n'
+        '2) {"action": "type", "id": <int>, "text": "<exact text>", "submit": true|false, "spoken": "Typing <text>."}\n'
+        '3) {"action": "scroll", "direction": "down"|"up"|"top"|"bottom", "spoken": "Scrolling <dir>."}\n'
+        '4) {"action": "none"} (ONLY if the user is asking a general question or explain/x-ray/compare, NOT interacting with screen elements)'
+    )
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
+    try:
+        resp = httpx.post(
+            f"{OLLAMA_URL}/api/generate",
+            json={
+                "model": model_name,
+                "prompt": prompt,
+                "stream": False,
+                "think": False,
+                "keep_alive": "15m",
+                "options": {"num_ctx": 4096, "temperature": 0.0, "num_predict": 90},
+            },
+            timeout=5.0,
+        )
+        if resp.status_code == 200:
+            txt = strip_think_blocks(resp.json().get("response") or "")
+            m = re.search(r"\{.*\}", txt, re.S)
+            if m:
+                parsed = json.loads(m.group(0))
+                act = str(parsed.get("action") or "none").lower()
+                if act == "none":
+                    return {"ok": True, "action": "none", "source": model_name}
+                if act == "scroll":
+                    d = str(parsed.get("direction") or "down").lower()
+                    if d not in {"down", "up", "top", "bottom"}:
+                        d = "down"
+                    return {
+                        "ok": True,
+                        "action": "scroll",
+                        "direction": d,
+                        "spoken": str(parsed.get("spoken") or f"Scrolling {d}."),
+                        "source": model_name,
+                    }
+                if act in {"click", "type"}:
+                    eid = parsed.get("id")
+                    if isinstance(eid, int) and eid in valid_ids:
+                        el = valid_ids[eid]
+                        lbl = str(el.get("label") or el.get("role") or "element")
+                        if act == "click":
+                            return {
+                                "ok": True,
+                                "action": "click",
+                                "id": eid,
+                                "spoken": str(parsed.get("spoken") or f"Clicking {lbl}."),
+                                "source": model_name,
+                            }
+                        txt_val = str(parsed.get("text") or "").strip()
+                        if txt_val:
+                            return {
+                                "ok": True,
+                                "action": "type",
+                                "id": eid,
+                                "text": txt_val,
+                                "submit": bool(parsed.get("submit", False)),
+                                "spoken": str(parsed.get("spoken") or f"Typing {txt_val}."),
+                                "source": model_name,
+                            }
+    except Exception:
+        pass
+
+    # Deterministic keyword-overlap fallback if Ollama is unreachable or returned invalid id
+    if scored and scored[0][1] >= 0.45:
+        pick = scored[0][0]
+        lbl = str(pick.get("label") or pick.get("role") or "element")
+        return {
+            "ok": True,
+            "action": "click",
+            "id": int(pick["id"]),
+            "spoken": f"Clicking {lbl}.",
+            "source": "keyword_fallback",
+        }
+    return {"ok": True, "action": "none", "source": "no_match"}

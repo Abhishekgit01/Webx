@@ -51,6 +51,7 @@ from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
 from webx.xray_analyzer import analyze_xray
 from webx.voice_router import (
+    act_on_screen,
     generate_jarvis_briefing,
     generate_spoken_page_brief,
     resolve_default_ollama_model,
@@ -1005,6 +1006,21 @@ def create_bridge_server(
                 res = resolve_voice_target(
                     command=str(data.get("command") or ""),
                     elements=data.get("elements") if isinstance(data.get("elements"), list) else [],
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/voice/act-on-screen":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = act_on_screen(
+                    utterance=str(data.get("utterance") or ""),
+                    elements=data.get("elements") if isinstance(data.get("elements"), list) else [],
+                    active_url=str(data.get("active_url") or ""),
+                    active_title=str(data.get("active_title") or ""),
+                    lang=str(data.get("lang") or "en"),
                 )
                 self._send_json(200, res)
                 return
