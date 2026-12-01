@@ -72,7 +72,7 @@
     </div>
 
     <main class="content">
-      <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live" hidden>
+      <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live">
         <section class="card glass jarvis-stage" id="jarvis-stage-card" data-state="idle" aria-labelledby="jarvis-title">
           <div class="jarvis-header">
             <div class="jarvis-title-group">
@@ -92,6 +92,8 @@
           <div class="jarvis-hero-center">
             <button class="jarvis-orb" id="jarvis-orb-btn" type="button" data-state="idle" aria-pressed="false"
               aria-label="Talk to Webx hands-free (Alt+Shift+V)" title="Talk to Webx (Alt+Shift+V)">
+              <canvas id="jarvis-orb-canvas" width="76" height="76" aria-hidden="true"
+                style="position:absolute;inset:-12px;width:76px;height:76px;pointer-events:none;"></canvas>
               <span class="jarvis-orb-ring" aria-hidden="true"></span>
               <span class="jarvis-orb-ring jarvis-orb-ring--outer" aria-hidden="true"></span>
               <span class="jarvis-orb-core" aria-hidden="true">
@@ -211,18 +213,26 @@
           <ul class="brief-lines" id="page-brief-lines"></ul>
           <div id="brief-price-history" style="margin: 8px 0;" hidden></div>
           <p class="field-note" id="brief-true-total" hidden></p>
-          <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Context actions"></div>
-          <p class="brief-section-label">Quick tools</p>
-          <div class="brief-pills brief-pills--tools" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers">
-            <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
-            <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
-            <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
-            <button class="brief-pill" id="sp-hopper-btn" type="button">Clip Hopper</button>
-            <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
-            <button class="brief-pill" id="sp-mindmap-btn" type="button">Web-to-Mindmap</button>
-            <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
-            <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
-          </div>
+          <div class="brief-pills" id="page-brief-pills" role="group" aria-label="Suggested actions"></div>
+          <details class="tools-dropdown" id="more-tools-dropdown">
+            <summary class="tools-dropdown-trigger">
+              <span>More tools</span>
+              <span class="tools-dropdown-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="tools-dropdown-menu">
+              <div class="brief-pills" id="more-tools-pills" role="group" aria-label="Additional page actions" hidden></div>
+              <div class="brief-pills brief-pills--tools" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers">
+                <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
+                <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
+                <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
+                <button class="brief-pill" id="sp-hopper-btn" type="button">Clip Hopper</button>
+                <button class="brief-pill" id="sp-numbers-btn" type="button">Click Numbers</button>
+                <button class="brief-pill" id="sp-mindmap-btn" type="button">Web-to-Mindmap</button>
+                <button class="brief-pill" id="sp-mission-btn" type="button">Mission Mode</button>
+                <button class="brief-pill" id="sp-dev-studio-btn" type="button">Dev Studio</button>
+              </div>
+            </div>
+          </details>
         </section>
 
         <section class="card glass" id="video-copilot-card" aria-labelledby="video-copilot-title" hidden>
@@ -600,21 +610,21 @@
 
         <section class="card glass" id="dropzone-card" aria-labelledby="dropzone-title">
           <div class="card-head">
-            <h2 id="dropzone-title">File &amp; Paper Dropzone</h2>
+            <h2 id="dropzone-title">1. Set up your profile</h2>
             <span class="tag">Local Â· Zero Cloud</span>
           </div>
-          <p class="field-note resume-dropzone-intro">Add your resume once. Webx extracts profile suggestions on this device; review them before saving.</p>
-          <button class="btn-secondary" id="profile-manual-entry-btn" type="button">Enter details manually</button>
-          <p class="field-note">PDF, Office, and photo reading uses the local bridge. If prompted, run python scripts/start_bridge.py in the Webx project folder.</p>
+          <p class="field-note resume-dropzone-intro">Add a resume once, or type your details. Webx shows extracted suggestions before saving them.</p>
+          <button class="btn-secondary" id="profile-manual-entry-btn" type="button">Type my details</button>
+          <p class="field-note">PDF, Office, and photo files use the local Webx reader. Text files can be read directly in the extension.</p>
           <div id="dropzone-area" class="resume-dropzone-area">
-            <p class="field-note">Drop a resume or choose PDF, DOCX, PPTX, XLSX, TXT, CSV, or a photo</p>
+            <label class="field-note" for="dropzone-file-input">Drop your resume here, or choose PDF, DOCX, PPTX, XLSX, TXT, CSV, or a photo</label>
             <input id="dropzone-file-input" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.jpg,.jpeg,.png" />
           </div>
           <p class="field-note" id="dropzone-status" hidden></p>
           <div id="resume-profile-preview" class="resume-profile-preview" hidden></div>
           <div class="action-row resume-dropzone-actions" id="dropzone-actions" hidden>
             <button class="btn-primary" id="dropzone-autofill-btn" type="button">Save selected details to profile</button>
-            <button class="btn-secondary" id="dropzone-review-form-btn" type="button" disabled>Review active form</button>
+            <button class="btn-secondary" id="dropzone-review-form-btn" type="button" disabled>Review open form</button>
           </div>
           <details class="resume-more-actions">
             <summary>Explore this document</summary>
@@ -625,16 +635,43 @@
           </details>
         </section>
 
+        <section class="card" id="job-apply-card" aria-labelledby="job-apply-title">
+          <div class="card-head">
+            <div>
+              <h2 id="job-apply-title">2. Open and check a job</h2>
+              <p class="field-note">Paste a job or application link. Webx opens it in a tab so you can inspect the source and continue on the employer's site.</p>
+            </div>
+          </div>
+          <label class="job-link-label" for="job-url-input">Job or application URL</label>
+          <input id="job-url-input" class="job-url-input" type="url" inputmode="url" autocomplete="url"
+            placeholder="https://company.com/careers/job..." />
+          <div class="action-row job-link-actions">
+            <button class="btn-primary" id="job-open-link-btn" type="button">Open job link</button>
+            <button class="btn-secondary" id="job-check-page-btn" type="button">Check current page</button>
+            <button class="text-button" id="job-clear-context-btn" type="button" hidden>Clear selected job</button>
+          </div>
+          <section id="job-inspection-card" class="job-inspection-card" hidden aria-live="polite" aria-labelledby="job-inspection-title">
+            <div class="job-inspection-head">
+              <h3 id="job-inspection-title">Job details found</h3>
+              <span class="tag" id="job-source-badge">Source not checked</span>
+            </div>
+            <p class="job-inspection-role" id="job-inspection-role"></p>
+            <p class="field-note" id="job-inspection-meta"></p>
+            <p class="field-note job-source-explainer" id="job-source-explainer"></p>
+          </section>
+          <p class="field-note" id="job-link-status" role="status" aria-live="polite">You can also check the page already open in this tab.</p>
+        </section>
+
         <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
           <div class="card-head">
-            <h2 id="form-autopilot-title">Apply to a form</h2>
+            <h2 id="form-autopilot-title">3. Review and fill the application</h2>
           </div>
-          <p class="field-note form-autopilot-intro">Save your details once. Webx will match them to forms on the pages you open, show you what it plans to fill, and wait for your approval before submitting.</p>
+          <p class="field-note form-autopilot-intro">Open the employer's application form, then review what Webx found. Your answers are filled only after you approve them; submission is a separate step.</p>
           <div class="action-row form-autopilot-entry-actions">
-            <button class="btn-primary form-start-button" id="fill-form-autopilot-btn" type="button">Review this page's form</button>
+            <button class="btn-primary form-start-button" id="fill-form-autopilot-btn" type="button">Review this page's application</button>
             <button class="btn-secondary" id="open-demo" type="button">Open example form</button>
           </div>
-          <p class="field-note">The example opens your configured target form. Check its web address before sharing details.</p>
+          <p class="field-note">The example is a local demo. It does not send your details to a real employer.</p>
           <section id="autopilot-mapping" class="autopilot-review" hidden aria-live="polite" aria-labelledby="autopilot-review-title">
             <div class="autopilot-review-head">
               <div>
@@ -644,9 +681,9 @@
               <button class="text-button" id="autopilot-takeover-btn" type="button">Show page</button>
             </div>
             <ol class="autopilot-progress" aria-label="Form filling steps">
-              <li data-form-step="review">Review your information</li>
-              <li data-form-step="fill">Fill the form</li>
-              <li data-form-step="submit">Approve submission</li>
+              <li data-form-step="review">Review answers</li>
+              <li data-form-step="fill">Fill the page</li>
+              <li data-form-step="submit">Submit and confirm</li>
             </ol>
             <p class="field-note" id="autopilot-review-context"></p>
             <div id="autopilot-review-warnings"></div>
@@ -725,8 +762,8 @@
         <section class="card" id="form-history-card" aria-labelledby="form-history-title">
           <div class="card-head">
             <div>
-              <h2 id="form-history-title">Forms filled <span class="tag" id="form-history-count">0</span></h2>
-              <p class="field-note">Your history shows websites and field names, never the values you entered.</p>
+              <h2 id="form-history-title">4. Application history <span class="tag" id="form-history-count">0</span></h2>
+              <p class="field-note">See what was filled, submitted, or confirmed. Personal field values are not stored in this history.</p>
             </div>
           </div>
           <div id="data-ledger-list" aria-live="polite"></div>
@@ -766,8 +803,19 @@
       </div>
     </main>
 
-    <footer class="command-dock glass woof-status-footer">
+    <footer class="command-dock glass voice-first-dock woof-status-footer">
       <div class="woof-footer-row">
+        <button class="btn-primary btn--round mic-button mic-hero dock-blob-btn" id="mic-button" type="button"
+          aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)"
+          style="width:44px;height:44px;min-width:44px;min-height:44px;">
+          <canvas id="dock-voice-blob-canvas" width="54" height="54" aria-hidden="true"
+            style="position:absolute;inset:-5px;width:54px;height:54px;pointer-events:none;"></canvas>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="position:relative;z-index:1;">
+            <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
+              stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
         <div class="woof-footer" id="woof-attribution">Voice by Underdog Woof</div>
         <div class="woof-eq" id="woof-equalizer" aria-hidden="true">
           <span class="eq-bar"></span>
@@ -804,6 +852,15 @@
               <option value="hi">Hindi (hi)</option>
               <option value="ta">Tamil (ta)</option>
               <option value="kn">Kannada (kn)</option>
+            </select>
+          </label>
+          <label class="field"><span>Voice Speed</span>
+            <select id="settings-tts-speed" style="min-height:44px;">
+              <option value="1.0">1.0x (Normal)</option>
+              <option value="1.08">1.08x (Snappy)</option>
+              <option value="1.1">1.1x (Fast)</option>
+              <option value="1.14" selected>1.14x (Crisp)</option>
+              <option value="1.2">1.2x (Rapid)</option>
             </select>
           </label>
           <label class="field"><span>ElevenLabs API key</span><input id="settings-key" type="password"
@@ -870,6 +927,7 @@
   <script src="../canvas_renderer.js"></script>
   <script src="../mindmap_renderer.js"></script>
   <script src="../voice_bargein.js"></script>
+  <script src="../voice_blob.js"></script>
   <script src="../explainer_stage.js"></script>
   <script src="sidepanel.js"></script>
 </body>

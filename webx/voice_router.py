@@ -7,6 +7,7 @@ freeform phrasing and conversational replies.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -15,9 +16,68 @@ from typing import Any
 import httpx
 
 from webx.memory_store import LocalMemoryStore
+from webx.providers.tts_woof import strip_think_blocks
 
 OLLAMA_URL = os.getenv("WEBX_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+PREFERRED_OLLAMA_MODEL = "bonsai-2:4b"
+FALLBACK_OLLAMA_MODEL = "gemma3:4b"
+
+
+@functools.lru_cache(maxsize=4)
+def _detect_installed_ollama_model(base_url: str) -> str:
+    """Startup check (cached) against /api/tags: prefer bonsai-2:4b if installed, else gemma3:4b."""
+    try:
+        r = httpx.get(f"{base_url.rstrip('/')}/api/tags", timeout=1.5)
+        if r.status_code == 200:
+            models = r.json().get("models") or []
+            names = {
+                str(m.get("name") or m.get("model") or "").strip()
+                for m in models
+                if isinstance(m, dict)
+            }
+            if PREFERRED_OLLAMA_MODEL in names:
+                return PREFERRED_OLLAMA_MODEL
+    except Exception:
+        pass
+    return FALLBACK_OLLAMA_MODEL
+
+
+def resolve_default_ollama_model(ollama_url: str | None = None) -> str:
+    """Return WEBX_OLLAMA_MODEL override if set, else cached /api/tags check (bonsai-2:4b -> gemma3:4b)."""
+    override = (os.getenv("WEBX_OLLAMA_MODEL") or os.getenv("WEBX_EXPLAIN_MODEL") or "").strip()
+    if override:
+        return override
+    return _detect_installed_ollama_model((ollama_url or OLLAMA_URL).rstrip("/"))
+
+
+def unload_other_ollama_models(active_model: str, ollama_url: str | None = None) -> list[str]:
+    """Query GET /api/ps and unload any non-active Ollama model (keep_alive: 0) from VRAM."""
+    base = (ollama_url or OLLAMA_URL).rstrip("/")
+    unloaded: list[str] = []
+    try:
+        r = httpx.get(f"{base}/api/ps", timeout=3.0)
+        if r.status_code != 200:
+            return unloaded
+        for m in r.json().get("models") or []:
+            if not isinstance(m, dict):
+                continue
+            name = str(m.get("name") or m.get("model") or "").strip()
+            if name and name != active_model:
+                try:
+                    httpx.post(
+                        f"{base}/api/generate",
+                        json={"model": name, "keep_alive": 0},
+                        timeout=5.0,
+                    )
+                    unloaded.append(name)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return unloaded
+
+
+DEFAULT_MODEL = resolve_default_ollama_model(OLLAMA_URL)
 
 KNOWN_SITES = {
     "youtube": "https://www.youtube.com",
@@ -332,6 +392,15 @@ def route_deterministic(
     return None
 
 
+def split_spoken_sentences(text: str) -> list[str]:
+    """Split a spoken reply cleanly on sentence boundaries for Sentence-1 streaming."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not clean:
+        return []
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", clean) if p.strip()]
+    return parts or [clean]
+
+
 def route_voice_utterance(
     utterance: str,
     active_url: str = "",
@@ -344,6 +413,7 @@ def route_voice_utterance(
     fast = route_deterministic(utterance, active_url, active_title, open_tab_count, history=recent_history)
     if fast is not None:
         fast["route_source"] = "deterministic"
+        fast["spoken_sentences"] = split_spoken_sentences(fast.get("spoken_reply", ""))
         return fast
 
     history_block = ""
@@ -369,32 +439,36 @@ def route_voice_utterance(
         f"User said: {utterance!r}"
     )
 
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
     try:
         resp = httpx.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": DEFAULT_MODEL,
+                "model": model_name,
                 "prompt": prompt,
                 "format": "json",
                 "stream": False,
-                "options": {"temperature": 0.1, "num_predict": 180},
+                "think": False,
+                "keep_alive": "15m",
+                "options": {"num_ctx": 4096, "temperature": 0.3, "num_predict": 90},
             },
             timeout=5.0,
         )
         if resp.status_code == 200:
-            raw_txt = (resp.json().get("response") or "").strip()
+            raw_txt = strip_think_blocks(resp.json().get("response") or "")
             parsed = json.loads(raw_txt)
             action = str(parsed.get("action") or "chat_reply")
             if action not in ALLOWED_ACTIONS:
                 action = "chat_reply"
             params = parsed.get("params") if isinstance(parsed.get("params"), dict) else {}
-            spoken = str(parsed.get("spoken_reply") or "On it.").strip()
+            spoken = strip_think_blocks(str(parsed.get("spoken_reply") or "On it.")) or "On it."
             return {
                 "ok": True,
                 "action": action,
                 "params": params,
                 "spoken_reply": spoken,
-                "route_source": DEFAULT_MODEL,
+                "spoken_sentences": split_spoken_sentences(spoken),
+                "route_source": model_name,
             }
     except Exception:
         pass
@@ -402,20 +476,62 @@ def route_voice_utterance(
     # Offline / fallback: if question-like, use visual_explain or chat_reply
     cleaned = utterance.strip()
     if re.match(r"^(?:what|how|why|who|when|where)\b", cleaned, re.I):
+        spoken_q = f"Let me explain {cleaned}."
         return {
             "ok": True,
             "action": "visual_explain",
             "params": {"topic": cleaned},
-            "spoken_reply": f"Let me explain {cleaned}.",
+            "spoken_reply": spoken_q,
+            "spoken_sentences": split_spoken_sentences(spoken_q),
             "route_source": "fallback",
         }
+    fallback_msg = f"I heard: {cleaned}. Try saying 'explain this', 'organize my tabs', or 'open YouTube'."
     return {
         "ok": True,
         "action": "chat_reply",
         "params": {},
-        "spoken_reply": f"I heard: {cleaned}. Try saying 'explain this', 'organize my tabs', or 'open YouTube'.",
+        "spoken_reply": fallback_msg,
+        "spoken_sentences": split_spoken_sentences(fallback_msg),
         "route_source": "fallback",
     }
+
+
+def _clean_article_text(raw_text: str, max_chars: int = 4500) -> str:
+    """Strip common Wikipedia/web navigation chrome and keep readable prose."""
+    raw = str(raw_text or "")
+    # Remove bracketed citation markers like [1], [edit]
+    raw = re.sub(r"\[\d+\]|\[edit\]", "", raw)
+    chrome_phrases = (
+        "Jump to content",
+        "Main menu",
+        "move to sidebar",
+        "hide",
+        "Navigation",
+        "Search",
+        "Donate",
+        "Create account",
+        "Log in",
+        "Personal tools",
+        "Contents",
+        "Toggle the table of contents",
+        "From Wikipedia, the free encyclopedia",
+    )
+    cleaned_lines: list[str] = []
+    for line in re.split(r"[\r\n]+", raw):
+        s = re.sub(r"\s+", " ", line).strip()
+        if not s:
+            continue
+        # Strip leading nav chrome cluster if concatenated on one line
+        for phrase in chrome_phrases:
+            if s.lower().startswith(phrase.lower()):
+                s = re.sub(r"^(?:" + "|".join(re.escape(p) for p in chrome_phrases) + r"|[\s·|/•-])+", "", s, flags=re.I).strip()
+        if len(s) < 35 and not re.search(r"[.!?]$", s):
+            continue
+        if re.match(r"^(?:jump to|main menu|donate|create account|log in|contents|appearance|tools)\b", s, re.I) and "." not in s:
+            continue
+        cleaned_lines.append(s)
+    joined = re.sub(r"\s+", " ", " ".join(cleaned_lines)).strip()
+    return joined[:max_chars]
 
 
 def generate_spoken_page_brief(
@@ -425,7 +541,7 @@ def generate_spoken_page_brief(
     duration_mins: int | None = None,
 ) -> dict[str, Any]:
     """Generate a tailored spoken briefing for explain_page (30s default or multi-turn Juno & Mira)."""
-    snippet = re.sub(r"\s+", " ", (page_text or "").strip())[:6000]
+    snippet = _clean_article_text(page_text, max_chars=4500)
     if not snippet:
         return {
             "ok": True,
@@ -435,59 +551,74 @@ def generate_spoken_page_brief(
         }
 
     is_deep = bool(duration_mins and int(duration_mins) >= 2)
-    word_budget = min(450, max(90, int(duration_mins) * 130)) if is_deep else 75
+    word_budget = min(450, max(180, int(duration_mins) * 130)) if is_deep else 75
 
     if is_deep:
         prompt = (
-            f"Create a structured {duration_mins}-minute spoken briefing (around {word_budget} words, 4 to 6 dialogue turns) "
-            "between Juno (clear host) and Mira (curious analyst) explaining this page.\n"
-            f"Title: {title}\nContent: {snippet}\n"
+            f"Create a clear, natural, conversational {duration_mins}-minute spoken briefing (around {word_budget} words, 4 to 6 structured Juno & Mira dialogue turns) "
+            "covering: (1) what it is, (2) how it works or forms, (3) key properties, and (4) why it matters.\n"
+            "Do NOT include navigation menus, citations, or raw page chrome.\n"
+            f"Title: {title}\nArticle:\n{snippet}\n"
             'Return ONLY JSON: {"turns": [{"speaker": "Juno"|"Mira", "line": "..."}], "summary": "..."}'
         )
     else:
         prompt = (
-            "Summarize this webpage in a crisp 20 to 30 second spoken briefing (max 3 short sentences, natural voice, no markdown).\n"
-            f"Title: {title}\nContent: {snippet}\n"
+            "Summarize this article in a crisp 20 to 30 second spoken briefing (2 to 3 complete sentences, natural voice, no markdown, no menu chrome).\n"
+            f"Title: {title}\nArticle:\n{snippet}\n"
             'Return ONLY JSON: {"summary": "..."}'
         )
 
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
     try:
         resp = httpx.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": DEFAULT_MODEL,
+                "model": model_name,
                 "prompt": prompt,
                 "format": "json",
                 "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 420 if is_deep else 160},
+                "think": False,
+                "keep_alive": "15m",
+                "options": {"num_ctx": 4096, "temperature": 0.2, "num_predict": 520 if is_deep else 180},
             },
-            timeout=10.0,
+            timeout=25.0 if is_deep else 12.0,
         )
         if resp.status_code == 200:
-            parsed = json.loads((resp.json().get("response") or "").strip())
-            turns = parsed.get("turns") if isinstance(parsed.get("turns"), list) else []
-            summary = str(parsed.get("summary") or "").strip()
+            raw_resp = strip_think_blocks(resp.json().get("response") or "")
+            parsed = json.loads(raw_resp)
+            raw_turns = parsed.get("turns") if isinstance(parsed.get("turns"), list) else []
+            turns = [
+                {**t, "line": strip_think_blocks(str(t.get("line") or ""))}
+                for t in raw_turns
+                if isinstance(t, dict)
+            ]
+            summary = strip_think_blocks(str(parsed.get("summary") or ""))
             if turns and not summary:
-                summary = " ".join(str(t.get("line") or "") for t in turns if isinstance(t, dict)).strip()
+                summary = " ".join(str(t.get("line") or "") for t in turns).strip()
             if summary:
                 return {
                     "ok": True,
                     "spoken_text": summary,
                     "turns": turns,
-                    "model": DEFAULT_MODEL,
+                    "model": model_name,
                     "local": True,
                 }
     except Exception:
         pass
 
-    # Deterministic extractive fallback
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", snippet) if len(s.strip()) > 25]
-    picked = sents[: (5 if is_deep else 2)] or [snippet[:220]]
-    spoken = f"{title}. " + " ".join(picked) if title else " ".join(picked)
+    # Deterministic complete-sentence fallback (never truncates mid-word)
+    raw_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", snippet) if len(s.strip()) > 30]
+    complete_sents = [s for s in raw_sents if re.search(r"[.!?]$", s)]
+    picked = (complete_sents or raw_sents)[: (6 if is_deep else 3)]
+    if not picked:
+        # Cut cleanly at last word boundary and end with a period
+        trimmed = snippet[:240].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        picked = [f"{trimmed}." if trimmed else "Summary unavailable."]
+    spoken = " ".join(picked)
     turns = [{"speaker": "Juno" if i % 2 == 0 else "Mira", "line": s} for i, s in enumerate(picked)] if is_deep else []
     return {
         "ok": True,
-        "spoken_text": spoken[:1200],
+        "spoken_text": spoken,
         "turns": turns,
         "model": "extractive",
         "local": True,
@@ -551,7 +682,8 @@ def generate_jarvis_briefing(
         v_str = f"paused video '{str(paused_video.get('title'))[:45]}'" + (f" at {v_time}" if v_time else "")
         stat_bits.append(v_str)
     elif active_title:
-        stat_bits.append(f"currently viewing {active_title[:60]}")
+        clean_title = active_title[:56].rsplit(" ", 1)[0].rstrip(" ,;:-") if len(active_title) > 56 else active_title
+        stat_bits.append(f"currently viewing {clean_title or active_title[:40]}")
 
     if stat_bits:
         parts.append(", ".join(stat_bits) + ".")
@@ -561,7 +693,8 @@ def generate_jarvis_briefing(
     parts.append(offer)
     fallback_reply = " ".join(parts)
 
-    # Try warm local gemma3:4b polish with strict 1.2s timeout so it NEVER stalls > 1.5s
+    # Try warm local Ollama polish with strict 1.2s timeout so it NEVER stalls > 1.5s
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
     try:
         mem_note = highlights[0]["title"] if highlights else "none"
         prompt = (
@@ -571,22 +704,26 @@ def generate_jarvis_briefing(
         resp = httpx.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": DEFAULT_MODEL,
+                "model": model_name,
                 "prompt": prompt,
                 "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 110},
+                "think": False,
+                "keep_alive": "15m",
+                "options": {"num_ctx": 4096, "temperature": 0.2, "num_predict": 110},
             },
             timeout=1.2,
         )
         if resp.status_code == 200:
-            txt = re.sub(r"\s+", " ", (resp.json().get("response") or "")).strip()
+            txt = strip_think_blocks(resp.json().get("response") or "")
             if txt and txt.lower().startswith(("welcome back, sir", "hey sir")):
+                reply_txt = txt[:380]
                 return {
                     "ok": True,
-                    "spoken_reply": txt[:380],
+                    "spoken_reply": reply_txt,
+                    "spoken_sentences": split_spoken_sentences(reply_txt),
                     "highlights": highlights,
                     "suggested_action": suggested_action,
-                    "model": DEFAULT_MODEL,
+                    "model": model_name,
                 }
     except Exception:
         pass
@@ -594,6 +731,7 @@ def generate_jarvis_briefing(
     return {
         "ok": True,
         "spoken_reply": fallback_reply,
+        "spoken_sentences": split_spoken_sentences(fallback_reply),
         "highlights": highlights,
         "suggested_action": suggested_action,
         "model": "deterministic",

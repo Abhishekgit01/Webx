@@ -93,6 +93,7 @@ const ui = {
   heroRetry: null,
   bridgeOffline: false,
   allToolsOpen: false,
+  voiceFailoverNotified: false,
 };
 
 function log(level, ...args) {
@@ -103,6 +104,27 @@ function log(level, ...args) {
 function messageOf(error) {
   const raw = error && error.message ? error.message : String(error || "Something went wrong.");
   return raw.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+const PII_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
+const PII_PHONE_RE = /(?<![\w.])(?:\+?\d|\(\d)[\d\s().-]{6,}\d(?!\w)/g;
+const PII_SECRET_RE = /\b(?:password|passwd|pwd|cvv|csc|pin|secret|token|ssn)\b/i;
+
+function containsSensitivePII(text) {
+  const s = String(text || "");
+  if (!s) return false;
+  if (PII_EMAIL_RE.test(s) || PII_SECRET_RE.test(s)) return true;
+  for (const match of s.matchAll(PII_PHONE_RE)) {
+    const digits = String(match[0] || "").replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 15) return true;
+  }
+  return false;
+}
+
+function notifyVoiceFailover(message) {
+  if (ui.voiceFailoverNotified) return;
+  ui.voiceFailoverNotified = true;
+  showToast(message);
 }
 
 async function send(type, payload = {}) {
@@ -1138,6 +1160,7 @@ function populateSettingsForm() {
   if (speak) speak.checked = settings.speak !== false;
   if (consent) consent.checked = settings.autoConsent !== false;
   if (sync) sync.checked = Boolean(settings.syncCloud);
+  if ($("settings-tts-speed")) $("settings-tts-speed").value = String(settings.ttsSpeed || "1.14");
   const ambientEl = $("settings-ambient-hud");
   if (ambientEl && chrome.storage && chrome.storage.local) {
     chrome.storage.local.get("webx_ambient_hud", (res) => {
@@ -1172,6 +1195,7 @@ async function saveSettings(event) {
     speak: Boolean($("settings-speak") && $("settings-speak").checked),
     autoConsent: Boolean($("settings-auto-consent") && $("settings-auto-consent").checked),
     syncCloud: Boolean($("settings-sync") && $("settings-sync").checked),
+    ttsSpeed: ($("settings-tts-speed") && $("settings-tts-speed").value) || "1.14",
   };
   if ($("settings-ambient-hud") && chrome.storage && chrome.storage.local) {
     chrome.storage.local.set({ webx_ambient_hud: Boolean($("settings-ambient-hud").checked) }).catch(() => { });
@@ -1308,7 +1332,8 @@ async function transcribeAudio(blob) {
         : "Local bridge unreachable — start it with: python3 scripts/start_bridge.py";
     }
 
-    if (!text && key) {
+    const allowCloudStt = Boolean(settings && settings.webx_allow_cloud_stt === true);
+    if (!text && key && allowCloudStt) {
       if (transcript) transcript.textContent = "Transcribing with ElevenLabs…";
       const extension = blob.type.includes("mp4") ? "mp4" : "webm";
       const form = new FormData();
@@ -1534,7 +1559,7 @@ function speakWithBrowser(text) {
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.02;
+    utterance.rate = 1.18;
     utterance.pitch = 0.98;
     utterance.volume = 0.95;
     window.speechSynthesis.speak(utterance);
@@ -1583,48 +1608,56 @@ async function speak(text, cacheKey = "") {
   }
   const settings = ui.settings || {};
   const key = String(settings.elevenLabsApiKey || "").trim();
-  if (!key) {
-    if (typeof WebxProviders !== "undefined") {
-      try {
-        const router = new WebxProviders.ProviderRouter({ settings });
-        const res = await router.speak(text, { voice: "Juno", bridgeUrl: "http://127.0.0.1:8766" });
-        if (res && res.wavBytes) {
-          playAudioBlob(new Blob([res.wavBytes], { type: "audio/wav" }), res.spokenText || text);
-          return;
-        }
-      } catch (_e) { }
+  const hasPII = containsSensitivePII(text);
+  let cloudFailed = false;
+
+  if (key && !hasPII) {
+    try {
+      const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: {
+          "xi-api-key": key,
+          "content-type": "application/json",
+          accept: "audio/mpeg",
+        },
+        body: JSON.stringify({
+          text,
+          model_id: settings.elevenLabsModel || "eleven_turbo_v2_5",
+          voice_settings: { stability: 0.48, similarity_boost: 0.78, style: 0.15, use_speaker_boost: true },
+        }),
+      });
+      if (!response.ok) throw new Error(`ElevenLabs TTS returned ${response.status}.`);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error("ElevenLabs returned empty audio.");
+      ui.voiceFailoverNotified = false;
+      if (cacheKey) {
+        if (!ui.receiptAudioCache) ui.receiptAudioCache = new Map();
+        ui.receiptAudioCache.set(cacheKey, blob);
+      }
+      playAudioBlob(blob, text);
+      return;
+    } catch (error) {
+      cloudFailed = true;
+      log("warn", "ElevenLabs speech failed; trying local Woof", error);
     }
-    speakWithBrowser(text);
-    return;
+  } else if (key && hasPII) {
+    log("warn", "Skipping cloud TTS because the reply contains PII; using local voice");
   }
 
-  try {
-    const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
-    const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
-      method: "POST",
-      headers: {
-        "xi-api-key": key,
-        "content-type": "application/json",
-        accept: "audio/mpeg",
-      },
-      body: JSON.stringify({
-        text,
-        model_id: settings.elevenLabsModel || "eleven_turbo_v2_5",
-        voice_settings: { stability: 0.48, similarity_boost: 0.78, style: 0.15, use_speaker_boost: true },
-      }),
-    });
-    if (!response.ok) throw new Error(`ElevenLabs TTS returned ${response.status}.`);
-    const blob = await response.blob();
-    if (!blob.size) throw new Error("ElevenLabs returned empty audio.");
-    if (cacheKey) {
-      if (!ui.receiptAudioCache) ui.receiptAudioCache = new Map();
-      ui.receiptAudioCache.set(cacheKey, blob);
-    }
-    playAudioBlob(blob, text);
-  } catch (error) {
-    log("warn", "ElevenLabs speech failed", error);
-    speakWithBrowser(text);
+  if (typeof WebxProviders !== "undefined") {
+    try {
+      const router = new WebxProviders.ProviderRouter({ settings });
+      const res = await router.speak(text, { voice: "Juno", bridgeUrl: "http://127.0.0.1:8766" });
+      if (res && res.wavBytes) {
+        if (cloudFailed) notifyVoiceFailover("ElevenLabs unavailable — switched to local Woof voice.");
+        playAudioBlob(new Blob([res.wavBytes], { type: "audio/wav" }), res.spokenText || text);
+        return;
+      }
+    } catch (_e) { }
   }
+  if (cloudFailed) notifyVoiceFailover("Cloud voice unavailable — using browser voice.");
+  speakWithBrowser(text);
 }
 
 async function submitCommand(text, options = {}) {
@@ -1676,7 +1709,12 @@ async function submitCommand(text, options = {}) {
   if (clickNumMatch) {
     const input = $("command-input");
     if (input) input.value = "";
-    return send("sp:clickNumber", { index: Number(clickNumMatch[1]) });
+    const res = await send("sp:clickNumber", { index: Number(clickNumMatch[1]) }).catch((err) => ({
+      ok: false,
+      error: messageOf(err),
+    }));
+    if (res && res.ok === false) showToast(res.error || "Could not click that number.", true);
+    return res;
   }
   if (/^copy\s+clean\s+link$/i.test(command)) {
     const input = $("command-input");
@@ -1769,6 +1807,7 @@ async function submitCommand(text, options = {}) {
   if (
     (/\?$/.test(command) || /^(?:what|when|how|where|can\s+i|is\s+there)\b/i.test(command)) &&
     !/\b(compare|price|reset|search\s+tabs)\b/i.test(command) &&
+    !/^what\s+did\s+i\s+miss\b/i.test(command) &&
     typeof window.__webxAskTaskQuestion === "function"
   ) {
     return window.__webxAskTaskQuestion(command);
@@ -1802,6 +1841,14 @@ async function submitCommand(text, options = {}) {
       showToast("Opened the local storefront.");
     } else if (intent === "sync") {
       showToast("Run memory synced.");
+    } else if (response && response.spoken_reply) {
+      const turnsText = (Array.isArray(response.turns) && response.turns.length)
+        ? response.turns.map((t) => `${t.speaker || "Juno"}: ${t.line || ""}`).join(" ")
+        : "";
+      const reply = turnsText || response.spoken_reply;
+      if (transcript) transcript.textContent = reply;
+      showToast(reply.slice(0, 140));
+      speak(reply, `voice-cmd-${Date.now()}`);
     }
     const input = $("command-input");
     if (input) input.value = "";
@@ -2220,6 +2267,7 @@ function bindEvents() {
 
   let activeLoopPlan = null;
   let loopPausedForApproval = false;
+  let approvalMode = "loop";
 
   function renderLoopPlan(plan, receipt = null) {
     activeLoopPlan = plan;
@@ -2230,7 +2278,7 @@ function bindEvents() {
     if (!card || !list) return;
     card.hidden = !plan;
     if (!plan) return;
-    const drawer = $("all-tools-drawer");
+    const drawer = card.closest("details") || $("all-tools-drawer");
     if (drawer) drawer.open = true;
     if (src) src.textContent = plan.planner_source || "template";
     if (exportBtn) exportBtn.hidden = !receipt;
@@ -2268,12 +2316,13 @@ function bindEvents() {
     if (res.status === "needs_approval" && res.pendingApproval) {
       if (typeof window.__webxSetTab === "function") window.__webxSetTab("live");
       loopPausedForApproval = true;
+      approvalMode = res.skillPaused ? "skill" : "loop";
       setStatusPill("approval", "Needs your approval", "▲");
       const sheet = $("approval-sheet");
       const msg = $("approval-message");
       if (msg) {
         const p = res.pendingApproval;
-        msg.textContent = `${p.reason} | Target: ${p.target_origin || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
+        msg.textContent = `${p.reason} | Target: ${p.target_origin || p.url || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
       }
       if (sheet) sheet.hidden = false;
       send("guardian:get").then((g) => {
@@ -2284,6 +2333,7 @@ function bindEvents() {
     } else {
       const wasPaused = loopPausedForApproval;
       loopPausedForApproval = false;
+      approvalMode = "loop";
       if ($("approval-sheet")) $("approval-sheet").hidden = true;
       if (wasPaused && $("command-input")) $("command-input").focus();
       if (res.status === "completed") {
@@ -2334,11 +2384,18 @@ function bindEvents() {
       if (!loopPausedForApproval) return;
       try {
         const pin = $("guardian-pin-entry") ? $("guardian-pin-entry").value : "";
-        const res = await send("loop:resume", { approved: true, guardianPin: pin });
+        const route = approvalMode === "skill" ? "skill:resumeReplay" : "loop:resume";
+        const res = await send(route, { approved: true, guardianPin: pin });
         if (res && res.guardianBlocked) {
           showToast(res.error || "Invalid Family PIN.", true);
           if (res.receipt) updateReceiptTicket(res.receipt);
           return;
+        }
+        if (route === "skill:resumeReplay" && $("skill-replay-status")) {
+          $("skill-replay-status").hidden = false;
+          $("skill-replay-status").textContent = res && res.ok
+            ? `Skill replay ${res.paused ? "paused for approval" : "completed"} · healed: ${res.healedCount || 0}`
+            : ((res && res.error) || "Replay failed");
         }
         handleLoopResponse(res);
       } catch (err) {
@@ -2351,7 +2408,12 @@ function bindEvents() {
     $("approval-cancel").addEventListener("click", async () => {
       if (!loopPausedForApproval) return;
       try {
-        const res = await send("loop:resume", { approved: false });
+        const route = approvalMode === "skill" ? "skill:resumeReplay" : "loop:resume";
+        const res = await send(route, { approved: false });
+        if (route === "skill:resumeReplay" && $("skill-replay-status")) {
+          $("skill-replay-status").hidden = false;
+          $("skill-replay-status").textContent = "Skill replay cancelled before irreversible step.";
+        }
         handleLoopResponse(res);
       } catch (err) {
         showToast(messageOf(err), true);
@@ -2522,6 +2584,71 @@ function bindEvents() {
   let activeAutopilotReview = null;
   let lastDropzoneDoc = null;
   let resumeProfileFieldsAvailable = false;
+  let currentJobContext = null;
+
+  function normalizeWebUrl(raw) {
+    try {
+      const parsed = new URL(String(raw || "").trim());
+      const localHttp = parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname.toLowerCase());
+      if (parsed.protocol !== "https:" && !localHttp) return null;
+      if (parsed.username || parsed.password) return null;
+      return parsed;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function renderJobContext(context) {
+    currentJobContext = context || null;
+    const card = $("job-inspection-card");
+    const role = $("job-inspection-role");
+    const meta = $("job-inspection-meta");
+    const badge = $("job-source-badge");
+    const explainer = $("job-source-explainer");
+    const clear = $("job-clear-context-btn");
+    if (!card) return;
+    card.hidden = !context;
+    if (!context) {
+      if (clear) clear.hidden = true;
+      return;
+    }
+    const jobTitle = String(context.jobTitle || context.title || "").trim();
+    const company = String(context.company || "").trim();
+    if (role) role.textContent = jobTitle ? (company ? `${jobTitle} at ${company}` : jobTitle) : (context.pageTitle || context.host || "Page inspected");
+    const detailParts = [];
+    if (context.locations && context.locations.length) detailParts.push(context.locations.join(" / "));
+    if (context.employmentType) detailParts.push(context.employmentType);
+    if (context.datePosted) detailParts.push(`Posted ${context.datePosted}`);
+    if (context.validThrough) detailParts.push(`Closes ${context.validThrough}`);
+    if (context.hasApplicationForm) detailParts.push("Application form visible");
+    if (meta) meta.textContent = detailParts.join(" · ") || `Page: ${context.host || "website"}`;
+    const isListing = context.pageType === "job_listing" || Boolean(context.jobUrl && !context.applicationForm);
+    if (badge) badge.textContent = context.atsProvider ? `${context.atsProvider} application platform` : isListing ? "Job listing found" : context.pageType === "application_form" ? "Application page" : "Source not checked";
+    if (explainer) {
+      const clues = [];
+      if (context.referrer) clues.push(`Opened from ${context.referrer}.`);
+      if (context.companyWebsite) clues.push(`The listing names ${context.companyWebsite} as the company website.`);
+      if (context.careerLinks && context.careerLinks.length) clues.push(`Career link found: ${context.careerLinks[0].host}.`);
+      const platform = context.atsProvider ? `${context.atsProvider} is a hiring platform` : "This page's host is not a recognized hiring platform";
+      explainer.textContent = `${platform}. Webx cannot certify the employer or listing; compare the role and company on the employer's official careers page.${clues.length ? ` ${clues.join(" ")}` : ""}`;
+    }
+    if (clear) clear.hidden = false;
+    const status = $("job-link-status");
+    if (status) status.textContent = isListing
+      ? "Job details are ready. Check the employer source, then open the application form to review its fields."
+      : context.pageType === "application_form"
+        ? "An application form is visible. Review its fields below when your profile is ready."
+        : "Page checked. Open the employer's application form, then review its fields below.";
+  }
+
+  async function saveCurrentJobContext(context) {
+    currentJobContext = context || null;
+    try {
+      if (currentJobContext) await chrome.storage.session.set({ webxCurrentJobContext: currentJobContext });
+      else await chrome.storage.session.remove("webxCurrentJobContext");
+    } catch (_error) { }
+    renderJobContext(currentJobContext);
+  }
 
   function readProfileFromInputs() {
     const profile = {};
@@ -3193,7 +3320,13 @@ function bindEvents() {
       }
       const pass = ($("vault-passphrase-input") && $("vault-passphrase-input").value) || "";
       if (!pass) {
-        showToast("Enter your vault passphrase first.", true);
+        const storedCheck = await chrome.storage.local.get("webxEncryptedVault").catch(() => ({}));
+        if (!storedCheck || !storedCheck.webxEncryptedVault) {
+          showToast("No encrypted vault yet — enter a passphrase and click Load Demo Vault (or Save Profile).", true);
+        } else {
+          showToast("Enter your vault passphrase first.", true);
+        }
+        if ($("vault-passphrase-input")) $("vault-passphrase-input").focus();
         return;
       }
       try {
@@ -3233,7 +3366,14 @@ function bindEvents() {
   }
 
   if ($("firewall-inspect-btn")) {
-    $("firewall-inspect-btn").addEventListener("click", () => refreshFieldFirewall());
+    $("firewall-inspect-btn").addEventListener("click", async () => {
+      const res = await refreshFieldFirewall();
+      if (!res || !res.ok) {
+        showToast((res && res.error) || "Open an http(s) form page to inspect fields.", true);
+      } else if (!(res.allMappings || res.mappings || []).length) {
+        showToast("No fillable form fields detected on this page.", true);
+      }
+    });
   }
 
   if ($("load-demo-profile-btn")) {
@@ -3276,6 +3416,73 @@ function bindEvents() {
   if ($("profile-manual-entry-btn")) {
     $("profile-manual-entry-btn").addEventListener("click", openProfileEditor);
   }
+
+  if ($("job-open-link-btn")) {
+    $("job-open-link-btn").addEventListener("click", async () => {
+      const input = $("job-url-input");
+      const url = normalizeWebUrl(input && input.value);
+      const status = $("job-link-status");
+      if (!url) {
+        if (status) status.textContent = "Enter a valid HTTPS job link. Local demo links are also allowed.";
+        showToast("Use a valid HTTPS job link.", true);
+        if (input) input.focus();
+        return;
+      }
+      try {
+        const context = { jobUrl: url.href, url: url.href, host: url.host, pageType: "uninspected", inspectedAt: "" };
+        await saveCurrentJobContext(context);
+        await chrome.tabs.create({ url: url.href, active: true });
+        if (status) status.textContent = "Job page opened. Choose Check current page to see its details and source clues.";
+        showToast("Opened the job link in a browser tab.");
+      } catch (error) {
+        if (status) status.textContent = messageOf(error);
+        showToast(messageOf(error), true);
+      }
+    });
+  }
+
+  if ($("job-check-page-btn")) {
+    $("job-check-page-btn").addEventListener("click", async () => {
+      const button = $("job-check-page-btn");
+      const status = $("job-link-status");
+      if (button) button.disabled = true;
+      if (status) status.textContent = "Checking the page for job details and source clues...";
+      try {
+        const result = await send("job:inspect", {});
+        const previousJobUrl = currentJobContext && currentJobContext.jobUrl || "";
+        const selectedUrl = previousJobUrl || (result.pageType === "job_listing" ? result.url : "");
+        await saveCurrentJobContext({ ...result, jobUrl: selectedUrl, inspectedAt: new Date().toISOString() });
+        const input = $("job-url-input");
+        if (input && selectedUrl) input.value = selectedUrl;
+      } catch (error) {
+        if (status) status.textContent = /No active http\(s\) tab|Open a job or application page/i.test(messageOf(error))
+          ? "Open a job listing or application page in a regular browser tab, then check it here."
+          : messageOf(error);
+        showToast(messageOf(error), true);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+  }
+
+  if ($("job-clear-context-btn")) {
+    $("job-clear-context-btn").addEventListener("click", () => {
+      const input = $("job-url-input");
+      if (input) input.value = "";
+      saveCurrentJobContext(null);
+      const status = $("job-link-status");
+      if (status) status.textContent = "Selected job cleared. You can check another page or paste a new job link.";
+    });
+  }
+
+  try {
+    chrome.storage.session.get("webxCurrentJobContext").then((stored) => {
+      if (stored && stored.webxCurrentJobContext) {
+        if ($("job-url-input")) $("job-url-input").value = stored.webxCurrentJobContext.jobUrl || "";
+        renderJobContext(stored.webxCurrentJobContext);
+      }
+    }).catch(() => { });
+  } catch (_error) { }
 
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", () => startFormAutopilot("Fill the form on this page"));
@@ -3758,8 +3965,11 @@ function bindEvents() {
         li.textContent = line;
         linesEl.appendChild(li);
       }
+      const allPills = Array.isArray(brief.pills) ? brief.pills : [];
+      const suggestedPills = allPills.slice(0, 3);
+      const overflowPills = allPills.slice(3);
       pillsEl.innerHTML = "";
-      for (const pill of brief.pills || []) {
+      for (const pill of suggestedPills) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "brief-pill";
@@ -3767,6 +3977,20 @@ function bindEvents() {
         btn.textContent = pill.label;
         btn.addEventListener("click", () => handleBriefPillAction(pill.id));
         pillsEl.appendChild(btn);
+      }
+      const morePillsEl = $("more-tools-pills");
+      if (morePillsEl) {
+        morePillsEl.innerHTML = "";
+        morePillsEl.hidden = overflowPills.length === 0;
+        for (const pill of overflowPills) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "brief-pill";
+          btn.dataset.pillId = pill.id;
+          btn.textContent = pill.label;
+          btn.addEventListener("click", () => handleBriefPillAction(pill.id));
+          morePillsEl.appendChild(btn);
+        }
       }
 
       // Update pause toggle button
@@ -4502,7 +4726,7 @@ function bindEvents() {
   }
   window.__webxOpenVisualExplainer = runVisualExplainerUi;
 
-  async function runVideoWithProgress(labelText, taskFn) {
+  async function runVideoToolWithProgress(labelText, taskFn) {
     const row = $("video-progress-row");
     const label = $("video-progress-label");
     const fill = $("video-progress-fill");
@@ -4532,7 +4756,7 @@ function bindEvents() {
   async function runVideoJumpUi(query) {
     setStatusPill("working", "Jumping in video…", "●");
     try {
-      const res = await runVideoWithProgress("Seeking & analyzing paused video frame…", () =>
+      const res = await runVideoToolWithProgress("Seeking & analyzing paused video frame…", () =>
         send("video:jump", { query })
       );
       if (!res || !res.ok) {
@@ -4601,7 +4825,7 @@ function bindEvents() {
   async function runVideoChaptersUi() {
     setStatusPill("working", "Extracting chapters…", "●");
     try {
-      const res = await runVideoWithProgress("Extracting clickable video chapters…", () =>
+      const res = await runVideoToolWithProgress("Extracting clickable video chapters…", () =>
         send("video:chapters", {})
       );
       if (!res || !res.ok) {
@@ -4614,7 +4838,8 @@ function bindEvents() {
       if (res.chapters && res.chapters.length > 0) {
         send("tab:sendToActive", { type: "context:showChapters", payload: { chapters: res.chapters } }).catch(() => { });
       }
-      showToast(`Loaded ${(res.chapters || []).length} clickable chapters`);
+      const chCount = (res.chapters || []).length;
+      showToast(chCount > 0 ? `Loaded ${chCount} clickable chapters` : "No chapter markers found on this video");
       return res;
     } finally {
       setStatusPill("ready", "Ready", "●");
@@ -4624,7 +4849,7 @@ function bindEvents() {
   async function runVideoMindmapUi() {
     setStatusPill("working", "Building video mindmap…", "●");
     try {
-      const res = await runVideoWithProgress("Generating interactive video mindmap…", () =>
+      const res = await runVideoToolWithProgress("Generating interactive video mindmap…", () =>
         send("video:mindmap", {})
       );
       if (!res || !res.ok || !res.tree) {
@@ -4653,7 +4878,7 @@ function bindEvents() {
   async function runVideoVoiceSummaryUi() {
     setStatusPill("working", "Summarizing video…", "●");
     try {
-      const res = await runVideoWithProgress("Building Juno & Mira voice summary…", () =>
+      const res = await runVideoToolWithProgress("Building Juno & Mira voice summary…", () =>
         send("video:chapters", {})
       );
       if (!res || !res.ok) {
@@ -5680,6 +5905,14 @@ async function init() {
       }
       if (panel) panel.hidden = !active;
     }
+    if (name === "vault" && !vaultState.data && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get("webxEncryptedVault").then((st) => {
+        if (st && st.webxEncryptedVault && !vaultState.data) {
+          vaultState.unlocked = false;
+          updateVaultLockUi();
+        }
+      }).catch(() => { });
+    }
     return name;
   }
   window.__webxSetTab = activateWorkspaceTab;
@@ -5702,12 +5935,20 @@ async function init() {
     });
   }
 
-  window.addEventListener("keydown", (e) => {
+  document.addEventListener("keydown", (e) => {
+    const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
+    if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if ($("jarvis-orb-btn")) $("jarvis-orb-btn").click();
+      else if ($("mic-button")) $("mic-button").click();
+      return;
+    }
     if (e.key === "Escape" && $("approval-sheet") && !$("approval-sheet").hidden) {
       e.preventDefault();
       if ($("approval-cancel")) $("approval-cancel").click();
     }
-  });
+  }, true);
 
   if ($("theme-toggle-btn")) {
     $("theme-toggle-btn").addEventListener("click", () => {
@@ -5730,6 +5971,12 @@ async function init() {
     currentAudio: null,
     currentTurnAbortController: null,
     history: [],
+    blob: ($("jarvis-orb-canvas") && typeof window.WebxVoiceBlob === "function")
+      ? new window.WebxVoiceBlob($("jarvis-orb-canvas"), { size: 76, mode: "idle" })
+      : null,
+    dockBlob: ($("dock-voice-blob-canvas") && typeof window.WebxVoiceBlob === "function")
+      ? new window.WebxVoiceBlob($("dock-voice-blob-canvas"), { size: 54, mode: "idle" })
+      : null,
     recognition: null,
     mediaRecorder: null,
     stream: null,
@@ -5756,6 +6003,9 @@ async function init() {
     }
     if (cap && caption !== undefined) cap.textContent = caption;
     if (stopBtn) stopBtn.hidden = !jarvis.active;
+    if (jarvis.blob) jarvis.blob.setState(state);
+    if (jarvis.dockBlob) jarvis.dockBlob.setState(state);
+    send("voice:hud_state", { state, transcript: caption || "" }).catch(() => { });
   }
   window.__webxSetTalkState = setJarvisState;
 
@@ -5794,6 +6044,8 @@ async function init() {
     stopJarvisAudio();
     stopJarvisListening();
     jarvis.active = true;
+    if (jarvis.blob) jarvis.blob.triggerInterrupt();
+    if (jarvis.dockBlob) jarvis.dockBlob.triggerInterrupt();
     startJarvisListening();
   }
 
@@ -5850,18 +6102,82 @@ async function init() {
     feed.scrollTop = feed.scrollHeight;
   }
 
-  async function speakAndWait(text, mySeq) {
+  async function speakAndWait(text, mySeq, sentences = null) {
     if (!text) return;
     if (ui.settings && ui.settings.speak === false) return;
     stopJarvisAudio();
     const ctrl = new AbortController();
     jarvis.currentTurnAbortController = ctrl;
-
-    // Try ElevenLabs / Hybrid local Woof via bridge /tts
-    let audioBlob = null;
     const settings = ui.settings || {};
+    const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.14)));
+    const ttsMode = String(settings.ttsMode || "auto");
+    const hasPII = containsSensitivePII(text);
+
+    // Direct streaming Audio playback via /tts/stream (Sentence-1 pipelining)
+    const queue = Array.isArray(sentences) && sentences.length > 0
+      ? sentences
+      : (text.length > 140 ? text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean) : [text]);
+    if (!hasPII) {
+      try {
+        const makeStreamUrl = (s) =>
+          `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=Juno&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+
+        let prefetchedUrl = null;
+        for (let idx = 0; idx < queue.length; idx += 1) {
+          if (mySeq !== jarvis.turnSeq || ctrl.signal.aborted) return;
+          const curText = queue[idx];
+          const nextText = queue[idx + 1];
+
+          // Pre-fetch Sentence 2 in parallel while Sentence 1 streams
+          let nextPromise = null;
+          if (nextText) {
+            nextPromise = fetch(makeStreamUrl(nextText), { signal: ctrl.signal })
+              .then((r) => (r.ok ? r.blob() : null))
+              .then((b) => (b && b.size > 0 ? URL.createObjectURL(b) : null))
+              .catch(() => null);
+          }
+
+          const audioSrc = prefetchedUrl || makeStreamUrl(curText);
+          prefetchedUrl = null;
+
+          const played = await new Promise((resolve) => {
+            let settled = false;
+            const done = (ok) => {
+              if (settled) return;
+              settled = true;
+              jarvis.abortSpeak = null;
+              if (audioSrc.startsWith("blob:")) URL.revokeObjectURL(audioSrc);
+              resolve(ok);
+            };
+            jarvis.abortSpeak = () => done(false);
+            const audio = new Audio(audioSrc);
+            audio.playbackRate = speed >= 1.0 ? 1.12 : 1.0;
+            jarvis.currentAudio = audio;
+            ui.audio = audio;
+            audio.addEventListener("ended", () => {
+              if (jarvis.currentAudio === audio) jarvis.currentAudio = null;
+              ui.audio = null;
+              done(true);
+            }, { once: true });
+            audio.addEventListener("error", () => done(false), { once: true });
+            audio.play().catch(() => done(false));
+          });
+
+          if (!played) break;
+          if (nextPromise) prefetchedUrl = await nextPromise;
+          if (idx === queue.length - 1) {
+            if (jarvis.currentTurnAbortController === ctrl) jarvis.currentTurnAbortController = null;
+            return;
+          }
+        }
+      } catch (_e) { }
+    }
+
+    // Fallback: existing /tts POST or browser speechSynthesis
+    let audioBlob = null;
     const key = String(settings.elevenLabsApiKey || "").trim();
-    if (key) {
+    let cloudFailed = false;
+    if (key && !hasPII) {
       try {
         const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
         const resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
@@ -5874,8 +6190,14 @@ async function init() {
           }),
           signal: ctrl.signal,
         });
-        if (resp.ok) audioBlob = await resp.blob();
-      } catch (_e) { }
+        if (!resp.ok) throw new Error(`ElevenLabs TTS returned ${resp.status}`);
+        audioBlob = await resp.blob();
+        if (audioBlob.size > 0) ui.voiceFailoverNotified = false;
+      } catch (_e) {
+        cloudFailed = true;
+      }
+    } else if (key && hasPII) {
+      log("warn", "Skipping cloud TTS for Jarvis reply containing PII; using local voice");
     }
     if (mySeq !== jarvis.turnSeq || ctrl.signal.aborted) return;
     if (!audioBlob) {
@@ -5893,6 +6215,7 @@ async function init() {
     if (jarvis.currentTurnAbortController === ctrl) jarvis.currentTurnAbortController = null;
 
     if (audioBlob && audioBlob.size > 0) {
+      if (cloudFailed) notifyVoiceFailover("ElevenLabs unavailable — switched to local Woof voice.");
       await new Promise((resolve) => {
         let settled = false;
         const done = () => {
@@ -5919,6 +6242,7 @@ async function init() {
       return;
     }
 
+    if (cloudFailed) notifyVoiceFailover("Voice services offline — using browser voice.");
     // Fallback to browser speechSynthesis
     if ("speechSynthesis" in window) {
       await new Promise((resolve) => {
@@ -5982,7 +6306,10 @@ async function init() {
       renderVideoChapterPills(res.chapters);
     }
 
-    const reply = (res && res.spoken_reply) || "Done.";
+    const turnsText = (res && Array.isArray(res.turns) && res.turns.length)
+      ? res.turns.map((t) => `${t.speaker || "Juno"}: ${t.line || ""}`).join(" ")
+      : "";
+    const reply = turnsText || (res && res.spoken_reply) || "Done.";
     const pill = (res && res.action_pill) || "✓ Done";
     appendJarvisTurn(text, pill, reply);
 
@@ -5997,8 +6324,11 @@ async function init() {
       },
     ].slice(-6);
 
+    const sentences = (res && Array.isArray(res.spoken_sentences) && res.spoken_sentences.length)
+      ? res.spoken_sentences
+      : null;
     setJarvisState("speaking", reply);
-    await speakAndWait(reply, mySeq);
+    await speakAndWait(reply, mySeq, sentences);
 
     if (mySeq !== jarvis.turnSeq) return;
 
@@ -6062,11 +6392,12 @@ async function init() {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
+      analyser.fftSize = 256;
       src.connect(analyser);
       const buf = new Uint8Array(analyser.fftSize);
       let heardSpeech = false;
       let silenceStart = 0;
+      let lastHudPush = 0;
       const startedAt = Date.now();
 
       const tick = () => {
@@ -6081,13 +6412,20 @@ async function init() {
           sum += v * v;
         }
         const rms = Math.sqrt(sum / buf.length);
+        const level = Math.min(1, rms * 4.5);
+        if (jarvis.blob) jarvis.blob.setLevel(level);
+        if (jarvis.dockBlob) jarvis.dockBlob.setLevel(level);
         const now = Date.now();
+        if (now - lastHudPush >= 50) {
+          lastHudPush = now;
+          send("voice:hud_state", { state: "listening", level, transcript: "Listening…" }).catch(() => { });
+        }
         if (rms > 0.03) {
           heardSpeech = true;
           silenceStart = 0;
         } else if (heardSpeech) {
           if (!silenceStart) silenceStart = now;
-          if (now - silenceStart > 1100) {
+          if (now - silenceStart > 650) {
             ctx.close().catch(() => { });
             if (jarvis.mediaRecorder && jarvis.mediaRecorder.state === "recording") {
               jarvis.mediaRecorder.stop();
@@ -6134,8 +6472,22 @@ async function init() {
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       let finalText = "";
+      let interimText = "";
       let fellBack = false;
+      let committed = false;
+      let endpointTimer = null;
       const startedAt = Date.now();
+
+      const commitTranscript = (txt) => {
+        if (committed) return;
+        const clean = String(txt || "").trim();
+        if (!clean) return;
+        committed = true;
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
+        try { rec.stop(); } catch (_e) { }
+        jarvis.recognition = null;
+        handleJarvisUtterance(clean);
+      };
 
       rec.onresult = (event) => {
         let interim = "";
@@ -6144,11 +6496,21 @@ async function init() {
           if (r.isFinal) finalText += `${r[0].transcript} `;
           else interim += r[0].transcript;
         }
+        interimText = interim;
         const preview = `${finalText}${interim}`.trim();
-        if (preview) setJarvisState("listening", `“${preview}”`);
+        if (preview) {
+          setJarvisState("listening", `“${preview}”`);
+          if (endpointTimer) clearTimeout(endpointTimer);
+          if (finalText.trim()) {
+            commitTranscript(finalText);
+          } else {
+            endpointTimer = setTimeout(() => commitTranscript(preview), 600);
+          }
+        }
       };
 
       rec.onerror = (ev) => {
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
         const reason = (ev && ev.error) || "";
         if (reason === "network" || reason === "service-not-allowed" || reason === "not-allowed" || reason === "audio-capture") {
           fellBack = true;
@@ -6158,11 +6520,12 @@ async function init() {
       };
 
       rec.onend = () => {
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
         jarvis.recognition = null;
-        if (fellBack || !jarvis.active) return;
-        const text = finalText.trim();
+        if (fellBack || committed || !jarvis.active) return;
+        const text = `${finalText}${interimText}`.trim();
         if (text) {
-          handleJarvisUtterance(text);
+          commitTranscript(text);
         } else if (Date.now() - startedAt < 1500) {
           // Brave blocks Google Speech API and ends immediately -> use local Whisper
           fellBack = true;

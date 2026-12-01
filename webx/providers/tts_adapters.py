@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 
+from ..pii import contains_sensitive_pii
 from .base import ProviderError, TTSProvider
 
 
@@ -117,6 +118,8 @@ class ElevenLabsTTSProvider(TTSProvider):
     def synthesize(self, text: str, voice: str = "") -> bytes:
         if not self.api_key:
             raise ProviderError("ELEVENLABS_API_KEY not set.")
+        if contains_sensitive_pii(text):
+            raise ProviderError("Refusing cloud TTS: text contains PII or secrets.")
         vid = voice or self.voice_id
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}"
         r = httpx.post(

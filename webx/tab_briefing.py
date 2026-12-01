@@ -239,10 +239,11 @@ class TabBriefingEngine:
         return {
             "model": self.model,
             "stream": False,
-            "keep_alive": "10m",
+            "think": False,
+            "keep_alive": "15m",
             "format": "json",
             "messages": [{"role": "user", "content": instruction}],
-            "options": {"num_predict": 320, "temperature": 0.2},
+            "options": {"num_ctx": 4096, "num_predict": 320, "temperature": 0.2},
         }
 
     def generate(
@@ -274,7 +275,7 @@ class TabBriefingEngine:
                 raw_content = ""
                 if isinstance(data, dict):
                     if isinstance(data.get("message"), dict):
-                        raw_content = str(data["message"].get("content") or "")
+                        raw_content = re.sub(r"<think>.*?</think>", "", str(data["message"].get("content") or ""), flags=re.DOTALL | re.I).strip()
                     elif "turns" in data:
                         script = _normalize_briefing_payload(data, trimmed)
                 if script is None and raw_content:

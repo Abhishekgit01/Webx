@@ -17,6 +17,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -30,24 +31,52 @@ from webx.doc_dropzone import DocDropzoneEngine
 from webx.memory_store import LocalMemoryStore
 from webx.mindmap_gen import MindmapGenerator
 from webx.pocket_export import PocketBundleStore
+from webx.prereq_learning import explain_prerequisite, extract_prerequisites
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.elevenlabs_tts import HybridTTSProvider
-from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
+from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech, strip_think_blocks
 from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
-from webx.voice_router import generate_jarvis_briefing, generate_spoken_page_brief, route_voice_utterance
+from webx.voice_router import (
+    generate_jarvis_briefing,
+    generate_spoken_page_brief,
+    resolve_default_ollama_model,
+    route_voice_utterance,
+)
 import httpx
 
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = int(os.getenv("WEBX_BRIDGE_PORT", "8766"))
 DEFAULT_OLLAMA_OPENAI_URL = os.getenv("WEBX_OLLAMA_V1_URL", "http://127.0.0.1:11434/v1")
-DEFAULT_OLLAMA_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+DEFAULT_OLLAMA_MODEL = resolve_default_ollama_model()
 DEFAULT_CACHE_DIR = Path(os.getenv("WEBX_CACHE_DIR") or (Path(__file__).resolve().parent.parent / ".webx_cache"))
+
+
+def load_dotenv_file(env_path: Path | None = None) -> None:
+    """Auto-load repo .env into os.environ (setdefault) without overwriting explicit env vars."""
+    p = env_path or (Path(__file__).resolve().parent.parent / ".env")
+    if not p.is_file():
+        return
+    try:
+        for raw_line in p.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip("'\"")
+            if key and val:
+                os.environ.setdefault(key, val)
+    except Exception:
+        pass
+
+
+load_dotenv_file()
 
 
 def _sha256_hex(raw: str) -> str:
@@ -217,11 +246,13 @@ def create_bridge_server(
     cache_dir: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     """Create the unified Webx local bridge HTTP server."""
+    load_dotenv_file()
     llm = llm_provider or OpenAICompatibleLLMProvider(
         name="ollama_v1",
         base_url=DEFAULT_OLLAMA_OPENAI_URL,
         model=DEFAULT_OLLAMA_MODEL,
         scope="local",
+        num_ctx=4096,
     )
     resolved_cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
     raw_tts = tts_provider or HybridTTSProvider()
@@ -273,6 +304,63 @@ def create_bridge_server(
             length = int(self.headers.get("Content-Length") or "0")
             return self.rfile.read(length) if length > 0 else b""
 
+        def _handle_tts_stream(
+            self,
+            *,
+            text: str,
+            voice: str = "Juno",
+            speed: float = 1.15,
+            tts_mode: str | None = None,
+        ) -> None:
+            t0 = time.perf_counter()
+            try:
+                if hasattr(raw_tts, "stream_synthesize_chunks"):
+                    mime, chunk_iter = raw_tts.stream_synthesize_chunks(
+                        text,
+                        voice=voice,
+                        speed=speed,
+                        tts_mode=tts_mode,
+                    )
+                else:
+                    wav = tts.synthesize(text, voice=voice)
+                    mime, chunk_iter = "audio/wav", iter([wav])
+
+                is_el = mime == "audio/mpeg"
+                provider_used = "elevenlabs" if is_el else "woof"
+                el_model = getattr(getattr(raw_tts, "elevenlabs", None), "model_id", "eleven_flash_v2_5")
+                model_used = f"elevenlabs/{el_model}" if is_el else f"Underdog-Woof-{(voice or 'Juno').strip().capitalize()}"
+                el_configured = bool(getattr(getattr(raw_tts, "elevenlabs", None), "api_key", ""))
+                mode_norm = (tts_mode or getattr(raw_tts, "tts_mode", "auto") or "auto").strip().lower()
+                fallback_used = (not is_el) and (mode_norm != "local_only") and el_configured
+
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", mime)
+                self.send_header("X-Webx-TTS-Provider", provider_used)
+                self.send_header("X-Webx-TTS-Model", model_used)
+                self.send_header("X-Webx-TTS-Fallback", "true" if fallback_used else "false")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                first_logged = False
+                for chunk in chunk_iter:
+                    if not chunk:
+                        continue
+                    if not first_logged:
+                        first_logged = True
+                        fb_ms = int((time.perf_counter() - t0) * 1000)
+                        print(f"[Webx Timing] /tts/stream tts_first_byte_ms={fb_ms} provider_used={provider_used}", flush=True)
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except BrokenPipeError:
+                return
+            except Exception as exc:
+                try:
+                    self._send_json(503, {"ok": False, "error": str(exc)})
+                except Exception:
+                    pass
+
         def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._send_cors_headers()
@@ -281,6 +369,20 @@ def create_bridge_server(
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            if path == "/tts/stream":
+                text = str((qs.get("text") or [""])[0]).strip()
+                voice = str((qs.get("voice") or ["Juno"])[0]).strip()
+                try:
+                    speed = float((qs.get("speed") or ["1.15"])[0])
+                except Exception:
+                    speed = 1.15
+                tts_mode = str((qs.get("tts_mode") or [""])[0]).strip() or None
+                if not text:
+                    self._send_json(400, {"ok": False, "error": "Missing text parameter"})
+                    return
+                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode)
+                return
+
             if path == "/health":
                 llm_h = llm.health() if hasattr(llm, "health") else {"ok": True}
                 tts_h = tts.health() if hasattr(tts, "health") else {"ok": False}
@@ -347,6 +449,7 @@ def create_bridge_server(
                 hostname = str(data.get("hostname") or "")
                 if not page_url and hostname:
                     page_url = f"https://{hostname}/"
+                t0 = time.perf_counter()
                 res = explain_engine.explain(
                     tag=str(data.get("tag") or "p"),
                     text=str(data.get("text") or ""),
@@ -356,6 +459,11 @@ def create_bridge_server(
                     form_context=str(data.get("context") or data.get("formContext") or ""),
                     title_attr=str(data.get("titleAttr") or ""),
                     input_type=str(data.get("inputType") or ""),
+                )
+                llm_ms = round((time.perf_counter() - t0) * 1000, 1)
+                print(
+                    f"[Webx Timing] /explain llm_ms={llm_ms} provider_used={res.get('provider', 'local')}",
+                    flush=True,
                 )
                 self._send_json(200, {"ok": True, "explanation": res})
                 return
@@ -699,6 +807,24 @@ def create_bridge_server(
                     self._send_json(400, {"ok": False, "valid_signature": False, "pii_clean": False, "errors": [str(exc)]})
                 return
 
+            if path == "/tts/stream":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                text = strip_think_blocks(str(data.get("text") or ""))
+                if not text:
+                    self._send_json(400, {"ok": False, "error": "Missing text field"})
+                    return
+                voice = str(data.get("voice") or "Juno")
+                try:
+                    speed = float(data.get("speed") or 1.08)
+                except Exception:
+                    speed = 1.08
+                tts_mode = str(data.get("tts_mode") or "").strip() or None
+                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode)
+                return
+
             if path == "/tts":
                 try:
                     data = json.loads(raw.decode("utf-8") or "{}")
@@ -711,13 +837,20 @@ def create_bridge_server(
                 if not text:
                     text = "Done."
                 try:
+                    t0 = time.perf_counter()
                     meta = tts.synthesize_with_meta(text, voice=voice, tts_mode=tts_mode, language=language)
+                    tts_first_byte_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    provider_used = str(meta.get("provider", "woof_local"))
+                    print(
+                        f"[Webx Timing] /tts tts_first_byte_ms={tts_first_byte_ms} provider_used={provider_used}",
+                        flush=True,
+                    )
                     audio_bytes = meta["audio_bytes"]
                     mime = meta.get("mime_type", "audio/wav")
                     self.send_response(200)
                     self._send_cors_headers()
                     self.send_header("Content-Type", mime)
-                    self.send_header("X-Webx-TTS-Provider", str(meta.get("provider", "woof_local")))
+                    self.send_header("X-Webx-TTS-Provider", provider_used)
                     self.send_header("X-Webx-TTS-Model", str(meta.get("model", "Underdog-Woof-Juno")))
                     self.send_header("X-Webx-TTS-Fallback", "true" if meta.get("fallback_used") else "false")
                     self.send_header("Content-Length", str(len(audio_bytes)))
@@ -787,6 +920,31 @@ def create_bridge_server(
                     duration_mins=data.get("duration_mins"),
                 )
                 self._send_json(200, res)
+                return
+
+            if path == "/prereq/extract":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = extract_prerequisites(
+                    title=str(data.get("title") or ""),
+                    text=str(data.get("text") or ""),
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/prereq/explain":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = explain_prerequisite(
+                    term=str(data.get("term") or ""),
+                    parent_topic=str(data.get("parent_topic") or ""),
+                    context_snippet=str(data.get("context_snippet") or ""),
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
                 return
 
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})

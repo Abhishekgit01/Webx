@@ -2892,6 +2892,12 @@
         }
         return { ok: false, error: "Overlay not ready" };
       }
+      case "voice:hud_state": {
+        if (window.__webxOverlay && typeof window.__webxOverlay.renderVoiceHud === "function") {
+          return { ok: true, mounted: window.__webxOverlay.renderVoiceHud(payload || {}) };
+        }
+        return { ok: false, error: "Overlay not ready" };
+      }
       case "context:showChapters": {
         if (!window.__webxOverlay || typeof window.__webxOverlay.renderChapterOverlay !== "function") {
           return { ok: false, error: "Overlay not ready" };
@@ -3125,7 +3131,7 @@
         return { ok: true, direction: dir };
       }
       case "page:extractText": {
-        const text = clampText((document.body && document.body.innerText) || "", 8000);
+        const text = extractReadablePageText(6000);
         return { ok: true, title: clampText(document.title || "", 140), url: location.href, text };
       }
       case "skill:guideStep": {
@@ -3188,8 +3194,10 @@
       }
       case "sp:toggleNumbers":
         return toggleNumberedClickMode();
-      case "sp:clickNumber":
-        return triggerNumberedClick(Number(payload && payload.index));
+      case "sp:clickNumber": {
+        const requested = payload && payload.index !== undefined ? payload.index : (payload && payload.number);
+        return triggerNumberedClick(Number(requested));
+      }
       case "sp:toggleHopper":
         return toggleClipHopper();
       case "sp:unitPriceScan":
@@ -3965,6 +3973,27 @@
     return { ok: true, active: true, count: numberedTargets.length };
   }
 
+  function numberedClickPolicyDecision(target, label) {
+    const role = String(target.getAttribute("role") || target.tagName || "").toLowerCase();
+    const type = String(target.getAttribute("type") || "").toLowerCase();
+    if (window.WebxPolicy && typeof window.WebxPolicy.PolicyGate === "function") {
+      const gate = new window.WebxPolicy.PolicyGate();
+      return gate.evaluate({
+        action: "click",
+        targetOrigin: location.origin,
+        targetRole: role,
+        targetName: label,
+        targetType: type,
+        source: "user_plan",
+      });
+    }
+    // Conservative fallback if policy.js failed to load.
+    const irreversible = /\b(pay|purchase|checkout|place\s+order|buy(?:\s+now)?|submit|confirm\s+(?:order|payment)|delete|remove|send|login|log\s+in|sign\s+in)\b/i.test(label);
+    return irreversible
+      ? { decision: "needs_approval", matched_rule: "irreversible_action_fallback", reason: `Needs your approval (!): irreversible action "${label}".` }
+      : { decision: "allow", matched_rule: "fallback_allow", reason: "Allowed." };
+  }
+
   function triggerNumberedClick(num) {
     if (!numberedActive) toggleNumberedClickMode();
     const idx = Number(num) - 1;
@@ -3973,9 +4002,23 @@
     numberedDigits = "";
     if (window.__webxSuperpowersUI) window.__webxSuperpowersUI.clearClickNumbers();
     if (!target) return { ok: false, error: `Target #${num} not found` };
-    const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || "").trim();
-    if (/\b(place\s+order|pay\s+now|checkout|submit\s+order|delete\s+account|confirm\s+payment)\b/i.test(label)) {
-      return { ok: false, blockedByPolicy: true, label, error: `Policy Gate paused irreversible action: "${label}"` };
+    const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || target.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+    const decision = numberedClickPolicyDecision(target, label);
+    if (decision.decision !== "allow") {
+      const error = decision.decision === "block"
+        ? decision.reason
+        : `Policy Gate paused irreversible action: "${label}" — needs your approval.`;
+      if (window.__webxSuperpowersUI && typeof window.__webxSuperpowersUI.showNotice === "function") {
+        window.__webxSuperpowersUI.showNotice(error, 4200);
+      }
+      return {
+        ok: false,
+        blockedByPolicy: true,
+        decision: decision.decision,
+        matchedRule: decision.matched_rule,
+        label,
+        error,
+      };
     }
     target.focus();
     target.click();
@@ -4028,12 +4071,11 @@
       window.__webxSuperpowersUI.clearComfortLens();
       return { ok: true, open: false };
     }
-    const root = document.querySelector("article, main") || document.body;
-    const paras = Array.from(root ? root.querySelectorAll("p, h2, h3, li") : [])
-      .map((el) => String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim())
-      .filter((t) => t.length > 24)
-      .slice(0, 40);
-    window.__webxSuperpowersUI.showComfortLens({ title: document.title || "Reader", paragraphs: paras.length ? paras : ["No article paragraphs detected."] });
+    const paras = extractReadableBlocks(180, 40000);
+    window.__webxSuperpowersUI.showComfortLens({
+      title: document.title || "Reader",
+      paragraphs: paras.length ? paras : ["No article paragraphs detected."],
+    });
     return { ok: true, open: true, paragraphs: paras.length };
   }
 
@@ -4107,6 +4149,71 @@
     }, true);
   }
 
+  // ── Clean Main-Article Extractor (Zero DOM Mutation) ───────────────────────
+  function extractReadableBlocks(maxBlocks = 180, maxChars = 40000) {
+    const root =
+      document.querySelector("#mw-content-text .mw-parser-output") ||
+      document.querySelector("article") ||
+      document.querySelector("main") ||
+      document.querySelector("[role='main']") ||
+      document.body;
+    if (!root) return [];
+
+    const NOISE_SELECTOR = [
+      "nav",
+      "aside",
+      "header",
+      "footer",
+      ".toc",
+      "#toc",
+      ".vector-toc",
+      ".vector-header",
+      ".mw-jump-link",
+      ".mw-editsection",
+      ".navbox",
+      ".vertical-navbox",
+      ".infobox",
+      ".sidebar",
+      ".reflist",
+      ".references",
+      ".interlanguage-link",
+      "[role='navigation']",
+      "sup.reference",
+      "style",
+      "script",
+      "noscript",
+      ".hatnote",
+      ".thumb",
+      "[aria-hidden='true']",
+    ].join(", ");
+
+    const chunks = [];
+    let totalLen = 0;
+    const blocks = root.querySelectorAll("h2, h3, p");
+    for (const el of blocks) {
+      if (el.closest(NOISE_SELECTOR)) continue;
+      const isHeading = el.tagName === "H2" || el.tagName === "H3";
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll("sup.reference, .mw-editsection, style, script").forEach((n) => n.remove());
+      const txt = String(clone.innerText || clone.textContent || "").replace(/\[\d+\]|\[edit\]/g, "").replace(/\s+/g, " ").trim();
+      if (!txt) continue;
+      if (!isHeading && txt.length < 30) continue;
+      chunks.push(txt);
+      totalLen += txt.length + 1;
+      if (chunks.length >= maxBlocks || totalLen >= maxChars) break;
+    }
+    return chunks;
+  }
+
+  function extractReadablePageText(maxChars = 6000) {
+    const chunks = extractReadableBlocks(150, maxChars);
+    if (!chunks.length) {
+      const root = document.querySelector("#mw-content-text .mw-parser-output, article, main, [role='main']") || document.body;
+      return clampText(String((root && root.innerText) || "").replace(/\s+/g, " ").trim(), maxChars);
+    }
+    return chunks.join("\n").slice(0, maxChars);
+  }
+
   // ── Ambient On-Page Intelligence (Zero LLM, Zero Host DOM Mutation) ────────
   function isAmbientSkippedPage() {
     const href = String(location.href || "");
@@ -4117,12 +4224,25 @@
 
   function detectAmbientContext(openTabCount = 1) {
     const videoEl = document.querySelector("video");
-    const isYt = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href);
+    const isVideoHost = /(?:youtube\.com|youtu\.be|vimeo\.com|twitch\.tv)/i.test(location.hostname || "") ||
+      /lecture_fixture\.html/i.test(location.href || "");
+    const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
+    const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
+    const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
+    const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
+    const readMins = Math.max(1, Math.round(wordCount / 220));
+    const isLongArticle = Boolean(document.querySelector("#mw-content-text")) || wordCount >= 1000;
+
     const vRect = videoEl ? videoEl.getBoundingClientRect() : null;
-    const hasRealVideo = Boolean(videoEl && ((vRect && vRect.width >= 200 && vRect.height >= 120) || (videoEl.duration && videoEl.duration > 15)));
-    const hasVideo = Boolean(isYt || hasRealVideo);
+    const hasPrimaryVideo = Boolean(
+      videoEl &&
+      !isLongArticle &&
+      vRect && vRect.width >= 400 && vRect.height >= 220 &&
+      ((Number.isFinite(videoEl.duration) && videoEl.duration >= 60) || !videoEl.paused)
+    );
+    const hasVideo = Boolean(isVideoHost || hasPrimaryVideo);
     const hasCaptions = Boolean(
-      document.querySelector("track[kind='captions'], track[kind='subtitles'], .ytp-subtitles-button[aria-pressed='true']") || isYt
+      document.querySelector("track[kind='captions'], track[kind='subtitles'], .ytp-subtitles-button[aria-pressed='true']") || isVideoHost
     );
     const titleEl = document.querySelector("h1.ytd-watch-metadata, h1 yt-formatted-string, h1");
     const videoTitle = hasVideo ? clampText((titleEl && titleEl.textContent) || document.title || "", 120) : "";
@@ -4144,11 +4264,6 @@
       }
     } catch (_e) { }
 
-    const rawText = String((document.body && document.body.innerText) || "").slice(0, 12000);
-    const priceMatches = rawText.match(/(?:₹|\$|€|£|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?/g);
-    const priceCount = priceMatches ? Math.min(priceMatches.length, 50) : 0;
-    const wordCount = rawText.trim() ? rawText.trim().split(/\s+/).length : 0;
-    const readMins = Math.max(1, Math.round(wordCount / 220));
     const urlTitle = `${location.href} ${document.title || ""}`.toLowerCase();
 
     let kind = "idle";
@@ -4200,15 +4315,30 @@
           window.__webxOverlay.renderAmbientHud(ctx);
         }
       };
-      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get("webx_ambient_hud", (res) => {
-          const enabled = res && res.webx_ambient_hud !== undefined ? Boolean(res.webx_ambient_hud) : true;
-          runWithSetting(enabled);
-        });
-      } else {
-        runWithSetting(true);
-      }
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.get("webx_ambient_hud", (res) => {
+            const enabled = res && res.webx_ambient_hud !== undefined ? Boolean(res.webx_ambient_hud) : true;
+            runWithSetting(enabled);
+          });
+        } else {
+          runWithSetting(true);
+        }
+      } catch (_e) { }
     }, delayMs);
+  }
+
+  if (window.top === window) {
+    window.addEventListener("keydown", (e) => {
+      const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
+      if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
+          window.__webxOverlay.toggleAmbientVoice();
+        }
+      }
+    }, true);
   }
 
   if (window.top === window && !isAmbientSkippedPage()) {
@@ -4218,14 +4348,6 @@
       scheduleAmbientDetect(400);
     }
     window.addEventListener("popstate", () => scheduleAmbientDetect(400), { passive: true });
-    window.addEventListener("keydown", (e) => {
-      if (e.shiftKey && e.key === "PageUp" && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        e.preventDefault();
-        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
-          window.__webxOverlay.toggleAmbientVoice();
-        }
-      }
-    }, true);
     let lastAmbientUrl = location.href;
     setInterval(() => {
       if (location.href !== lastAmbientUrl) {

@@ -537,7 +537,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT, frame
 async function injectContentScript(tabId, frameId = null) {
   try {
     const target = frameId === null ? { tabId } : { tabId, frameIds: [frameId] };
-    await chrome.scripting.executeScript({ target, files: ["superpowers_ui.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -689,7 +689,7 @@ async function confirmGoogleSubmission(tabId, timeout = 20000) {
   };
 }
 
-async function deliverToTarget({ capture, sourceUrl }) {
+async function deliverToTarget({ capture, sourceUrl, approved = false, guardianPin = "" }) {
   const settings = await getSettings();
   const target = await ensureTargetTab();
   const targetUrl = target.url || settings.targetFormUrl;
@@ -725,6 +725,40 @@ async function deliverToTarget({ capture, sourceUrl }) {
     phaseStatus: "done",
     data: { fields: Object.keys(fill.filled || {}), method: fill.field || null },
   });
+
+  const targetOrigin = WebxPolicy.originOf(target.url || settings.targetFormUrl || "");
+  const gate = new WebxPolicy.PolicyGate();
+  const submitDecision = gate.evaluate({
+    action: "click",
+    targetOrigin,
+    initialGoalOrigins: [targetOrigin],
+    targetRole: "button",
+    targetName: "Submit",
+    fields: Object.keys(fill.filled || {}),
+  });
+  if (submitDecision.decision === "block") {
+    const err = new Error(submitDecision.reason || "Form submission blocked by PolicyGate.");
+    err.phase = "verify";
+    throw err;
+  }
+  const guardianCheck = await verifyGuardianBeforeResume({ guardianPin });
+  if (!guardianCheck.ok) {
+    const err = new Error(guardianCheck.error || "Guardian PIN required before form submission.");
+    err.phase = "verify";
+    throw err;
+  }
+  if (submitDecision.decision === "needs_approval" && !approved) {
+    loopState.pendingApproval = {
+      action: "form_submit",
+      target_origin: targetOrigin,
+      fields: Object.keys(fill.filled || {}),
+      reason: submitDecision.reason || "Explicit approval required before submitting form.",
+    };
+    const err = new Error("Form submission paused: explicit user approval required.");
+    err.phase = "verify";
+    err.needsApproval = true;
+    throw err;
+  }
 
   await emit("Verify", "Submitting the form and waiting for the receipt", {
     phase: "verify",
@@ -1773,13 +1807,19 @@ async function runCommand(text) {
       case "mission":
         result = await runMission();
         break;
-      default:
+      default: {
+        const voiceRes = await executeVoiceCommand({ utterance: raw });
+        if (voiceRes && voiceRes.ok) {
+          return { ...voiceRes, intent: voiceRes.action || "voice" };
+        }
         result = {
           ok: false,
           error:
+            (voiceRes && voiceRes.error) ||
             "I did not catch a known intent. Try “open GitHub”, “get price and apply to target form”, “reject cookies”, “capture price”, or “fill form”.",
         };
         await emit("Command", "No actionable intent found", { level: "warn" });
+      }
     }
   } catch (error) {
     result = { ok: false, error: messageOf(error) };
@@ -1825,6 +1865,10 @@ async function handleMessage(message, sender) {
     "video:seek",
     "hopper:push",
     "context:runPrimary",
+    "voice:stopAll",
+    "voice:speak",
+    "prereq:extract",
+    "prereq:explain",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1903,6 +1947,8 @@ async function handleMessage(message, sender) {
       return focusTaskCitation(payload || {});
     case "task:setFocusMode":
       return setTaskFocusModeOnTab(payload || {});
+    case "job:inspect":
+      return inspectJobPage(payload || {});
     case "autopilot:inspect":
       return inspectFormAutopilot(payload || {});
     case "autopilot:fill":
@@ -1933,6 +1979,49 @@ async function handleMessage(message, sender) {
       return runAmbientSuggestion(payload || {}, sender);
     case "voice:transcribe":
       return transcribeAudioBase64(payload || {});
+    case "voice:speak":
+      return synthesizeVoiceBase64(payload || {});
+    case "prereq:extract":
+    case "prereq:explain": {
+      const endpoint = type === "prereq:extract" ? "/prereq/extract" : "/prereq/explain";
+      return withKeepAlive(async () => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 14000);
+        try {
+          const resp = await fetch(`http://127.0.0.1:8766${endpoint}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload || {}),
+            signal: ctrl.signal,
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data) return data;
+          return { ok: false, error: (data && data.error) || `Bridge ${endpoint} returned ${resp.status}` };
+        } catch (err) {
+          return { ok: false, error: messageOf(err) };
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+    }
+    case "voice:hud_state": {
+      const tab = await resolveActiveHttpTab().catch(() => null);
+      if (!tab || !tab.id) return { ok: false };
+      await ensureContentScript(tab.id).catch(() => { });
+      return sendToTab(tab.id, "voice:hud_state", payload || {}, 1500).catch(() => ({ ok: false }));
+    }
+    case "voice:stopAll": {
+      stopOffscreenAudio().catch(() => { });
+      chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
+      return { ok: true };
+    }
+    case "offscreen:ended": {
+      const tab = await resolveActiveHttpTab().catch(() => null);
+      if (tab && tab.id) {
+        sendToTab(tab.id, "voice:hud_state", { state: "idle" }, 1000).catch(() => { });
+      }
+      return { ok: true };
+    }
     case "voice:execute":
       return executeVoiceCommand(payload || {});
     case "context:runPrimary": {
@@ -3392,6 +3481,15 @@ function isSecureFormPage(url) {
   }
 }
 
+async function inspectJobPage(payload = {}) {
+  const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+  if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "Open a job or application page in the browser first." };
+  await ensureContentScript(tab.id);
+  const result = await sendToTab(tab.id, "job:inspect", {}, 6000);
+  if (!result || !result.ok) return { ok: false, error: (result && result.error) || "Could not inspect this page." };
+  return { ...result, tabId: tab.id };
+}
+
 async function inspectFormAutopilot(payload = {}) {
   const tab = payload.tabId ? await getTab(payload.tabId) : await resolveActiveHttpTab();
   if (!tab || !tab.id || !isHttpUrl(tab.url)) return { ok: false, error: "No active http(s) tab." };
@@ -3477,7 +3575,7 @@ async function inspectFormAutopilot(payload = {}) {
       currentValue: ctrl.type === "checkbox" ? Boolean(ctrl.checked) : String(ctrl.value || ""),
       profileField: mapping ? mapping.profileField : "",
       value: mapping ? mapping.value : (ctrl.type === "checkbox" || ctrl.type === "radio" ? "" : String(ctrl.value || "")),
-      source: mapping ? (mapping.fromInstruction ? "From your instruction" : mapping.drafted ? "Draft from your vault" : "Local vault") : (ctrl.value ? "Current page value" : "Needs your input"),
+      source: mapping ? (mapping.fromInstruction ? "From your instruction" : mapping.drafted ? "Draft from saved profile notes" : `Saved profile: ${String(mapping.profileField || "detail").replace(/_/g, " ")}`) : (ctrl.value ? "Current page value" : "Needs your input"),
       confidence: mapping ? Number(mapping.confidence || 1) : 0,
       drafted: Boolean(mapping && mapping.drafted),
       mapped: Boolean(mapping),
@@ -3536,6 +3634,8 @@ function toFormReviewResponse(review, status) {
     formLabel: review.formLabel,
     goal: review.goal,
     persona: review.persona,
+    jobContext: review.jobContext || null,
+    jobSourceConfirmationRequired: Boolean(review.jobSourceConfirmationRequired),
     fields: review.fields,
     missingFields: review.unmapped.filter((item) => item.required),
     unmapped: review.unmapped,
@@ -3559,6 +3659,8 @@ async function prepareFormAutopilot(payload = {}) {
     persona: String(payload.persona || "Active profile").slice(0, 80),
     allowedFields: Array.isArray(payload.allowedFields) ? payload.allowedFields.slice() : null,
     profile: payload.profile && typeof payload.profile === "object" ? { ...payload.profile } : {},
+    jobContext: payload.jobContext && typeof payload.jobContext === "object" ? { ...payload.jobContext } : null,
+    jobSourceConfirmationRequired: Boolean(payload.jobContext && payload.jobContext.jobUrl),
     stage: "review",
     expiresAt: Date.now() + 10 * 60 * 1000,
     fillResults: [],
@@ -3588,6 +3690,9 @@ async function applyFormAutopilotReview(payload = {}) {
   const { review } = checked;
   if (!review.siteSecure) return { ok: false, error: "Webx fills profile details only on HTTPS websites or the local demo." };
   if (payload.trustedSite !== true) return { ok: false, error: "Confirm that you recognize and trust this website before filling." };
+  if (review.jobSourceConfirmationRequired && payload.jobSourceConfirmed !== true) {
+    return { ok: false, error: "Confirm that you checked this job on the employer's official careers page before filling." };
+  }
   if (review.humanGate) return { ok: false, needsHuman: true, error: review.humanGate };
 
   const refreshed = await inspectFormAutopilot({
@@ -4801,6 +4906,7 @@ async function continueSkillReplay() {
         ok: true,
         status: "needs_approval",
         paused: true,
+        skillPaused: true,
         pendingApproval,
         healedCount: st.healedCount,
         stepResults: st.stepResults,
@@ -4873,11 +4979,11 @@ async function continueSkillReplay() {
 async function resumeSkillReplay(payload = {}) {
   const st = skillReplayState;
   if (!st.pending || !st.skill) return { ok: false, error: "No paused skill step waiting for approval." };
-  st.pending = false;
-  loopState.pendingApproval = null;
   const step = st.skill.steps[st.cursor];
 
   if (!payload.approved) {
+    st.pending = false;
+    loopState.pendingApproval = null;
     await st.receiptBuilder.addEvent({
       action: "skill_step_denied",
       targetRole: "button",
@@ -4887,8 +4993,22 @@ async function resumeSkillReplay(payload = {}) {
     });
     const receipt = await st.receiptBuilder.finalize();
     loopState.lastReceipt = receipt;
-    return { ok: true, status: "cancelled", healedCount: st.healedCount, stepResults: st.stepResults, receipt };
+    return { ok: true, status: "cancelled", paused: false, healedCount: st.healedCount, stepResults: st.stepResults, receipt };
   }
+
+  const guardianCheck = await verifyGuardianBeforeResume(payload || {});
+  if (!guardianCheck.ok) {
+    return {
+      ...guardianCheck,
+      status: "needs_approval",
+      paused: true,
+      skillPaused: true,
+      pendingApproval: loopState.pendingApproval,
+    };
+  }
+
+  st.pending = false;
+  loopState.pendingApproval = null;
 
   const execRes = await sendToTab(st.tabId, "skill:execStep", { step, resolvedValue: "" }, 5000);
   if (execRes && execRes.healed) {
@@ -6683,15 +6803,27 @@ async function inspectWebMcpOnActiveTab(payload = {}) {
   };
 }
 
+function redactMemoryPII(value) {
+  let text = String(value || "");
+  text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]");
+  text = text.replace(/(?<![\w.])(?:\+?\d|\(\d)[\d\s().-]{6,}\d(?![\w.])/g, (match) => {
+    const digits = match.replace(/\D/g, "");
+    return digits.length >= 10 && digits.length <= 15 ? "[REDACTED_PHONE]" : match;
+  });
+  text = text.replace(/\b(?:password|passwd|pwd|cvv|csc|pin|secret|token|ssn)\b\s*[:=]\s*\S+/gi, "[REDACTED]");
+  return text;
+}
+
 async function recordWebMemory(payload = {}) {
   const safeFields = (Array.isArray(payload.shared_fields) ? payload.shared_fields : [])
-    .filter((f) => !/(password|passwd|cvv|pin|secret)/i.test(String(f)));
+    .filter((f) => !/(password|passwd|cvv|pin|secret|token)/i.test(String(f)))
+    .map((f) => redactMemoryPII(String(f)).slice(0, 60));
   const entry = {
-    title: String(payload.title || "Page").slice(0, 140),
-    url: String(payload.url || "").slice(0, 400),
+    title: redactMemoryPII(String(payload.title || "Page")).slice(0, 140),
+    url: redactMemoryPII(String(payload.url || "")).slice(0, 400),
     domain: String(payload.domain || "").slice(0, 120),
     kind: String(payload.kind || "page_brief").slice(0, 40),
-    summary: String(payload.summary || "").slice(0, 600),
+    summary: redactMemoryPII(String(payload.summary || "")).slice(0, 600),
     prices: Array.isArray(payload.prices) ? payload.prices.slice(0, 10) : [],
     shared_fields: safeFields,
     ts: Date.now(),
@@ -6930,6 +7062,8 @@ async function executeVoiceCommand(payload = {}) {
         }
         let briefRes = null;
         await withKeepAlive(async () => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 26000);
           try {
             const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
               method: "POST",
@@ -6940,9 +7074,13 @@ async function executeVoiceCommand(payload = {}) {
                 url: activeUrl,
                 duration_mins: params.duration_mins || null,
               }),
+              signal: ctrl.signal,
             });
             if (resp.ok) briefRes = await resp.json().catch(() => null);
-          } catch (_e) { }
+          } catch (_e) {
+          } finally {
+            clearTimeout(timer);
+          }
         });
         if (briefRes && briefRes.ok && briefRes.spoken_text) {
           spokenReply = briefRes.spoken_text;
@@ -6951,9 +7089,9 @@ async function executeVoiceCommand(payload = {}) {
           const sents = String(pageText)
             .replace(/\s+/g, " ")
             .split(/(?<=[.!?])\s+/)
-            .filter((s) => s.trim().length > 25);
-          const picked = sents.slice(0, 3).join(" ").trim();
-          spokenReply = picked || String(pageText).slice(0, 320);
+            .filter((s) => s.trim().length > 30 && /[.!?]$/.test(s.trim()));
+          const picked = sents.slice(0, 4).join(" ").trim();
+          spokenReply = picked || `${String(pageText).slice(0, 260).replace(/\s+\S*$/, "")}.`;
         }
         actionPill = params.duration_mins ? `✓ ${params.duration_mins}-min Briefing` : "✓ Explained page";
       }
@@ -7026,8 +7164,16 @@ async function executeVoiceCommand(payload = {}) {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleNumbers", payload: {} });
           actionPill = "✓ Click numbers active";
         } else if (cmd === "click_number") {
-          await sendToActiveTabSafe(activeTab.id, { type: "sp:clickNumber", payload: { number: params.number } });
-          actionPill = `✓ Clicked #${params.number}`;
+          const clickRes = await sendToActiveTabSafe(activeTab.id, { type: "sp:clickNumber", payload: { number: params.number } });
+          if (clickRes && clickRes.blockedByPolicy) {
+            actionPill = "! Policy Gate paused";
+            spokenReply = clickRes.error || `Policy Gate paused irreversible action #${params.number}.`;
+          } else if (!clickRes || clickRes.ok === false) {
+            actionPill = "! Click failed";
+            spokenReply = (clickRes && clickRes.error) || `Could not click #${params.number}.`;
+          } else {
+            actionPill = `✓ Clicked #${params.number}`;
+          }
         }
       }
     } else if (action === "jarvis_briefing") {
@@ -7136,7 +7282,8 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
       spokenReply = (voiceRes && voiceRes.spoken_reply) || "";
     } else if (intent === "video_chapters") {
       const ch = await runVideoChapters({ tabId: tId });
-      summary = `✓ Loaded ${(ch && ch.chapters ? ch.chapters.length : 0)} chapters`;
+      const chCount = (ch && ch.chapters ? ch.chapters.length : 0);
+      summary = chCount > 0 ? `✓ Loaded ${chCount} chapters` : "No chapter markers found on this video";
     } else if (intent === "unit_price") {
       await sendToActiveTabSafe(tId, { type: "sp:unitPriceScan", payload: {} });
       summary = "✓ True-Cost X-Ray active";
@@ -7204,6 +7351,167 @@ async function transcribeAudioBase64(payload = {}) {
     return { ok: true, text: String(data.text || "").trim() };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err || "STT bridge unavailable") };
+  }
+}
+
+async function ensureOffscreenAudio() {
+  if (!chrome.offscreen || typeof chrome.offscreen.createDocument !== "function") return false;
+  try {
+    const has = typeof chrome.offscreen.hasDocument === "function" ? await chrome.offscreen.hasDocument() : false;
+    if (!has) {
+      await chrome.offscreen.createDocument({
+        url: "offscreen.html",
+        reasons: ["AUDIO_PLAYBACK"],
+        justification: "Play Webx voice replies reliably across strict-CSP pages",
+      });
+    }
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
+async function stopOffscreenAudio() {
+  try {
+    await chrome.runtime.sendMessage({ __webxOffscreen: true, type: "offscreen:stopAudio" });
+  } catch (_e) { }
+}
+
+function splitSentencesForTTS(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return [];
+  const raw = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (raw.length <= 1) return [clean];
+  const merged = [];
+  for (const part of raw) {
+    if (merged.length > 0 && merged[merged.length - 1].length < 18) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
+}
+
+async function fetchElevenLabsDataUri(sentence, settings, speed) {
+  const elKey = String(settings.elevenLabsApiKey || "").trim();
+  const ttsMode = String(settings.ttsMode || "auto");
+  if (!elKey || ttsMode === "local_only") return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const vid = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+    const elResp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}/stream?output_format=mp3_22050_32`, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: { "xi-api-key": elKey, "content-type": "application/json", accept: "audio/mpeg" },
+      body: JSON.stringify({
+        text: sentence,
+        model_id: "eleven_flash_v2_5",
+        voice_settings: { stability: 0.45, similarity_boost: 0.75, speed },
+      }),
+    });
+    if (!elResp.ok) return null;
+    const buf = await elResp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:audio/mpeg;base64,${btoa(bin)}`;
+  } catch (_e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function synthesizeVoiceBase64(payload = {}) {
+  const text = String(payload.text || "").trim();
+  if (!text) return { ok: false, error: "Empty text" };
+  const settings = await getSettings().catch(() => ({}));
+  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.15)));
+  const ttsMode = String(settings.ttsMode || "auto");
+  const voice = String(payload.voice || "Juno");
+  const sentences = splitSentencesForTTS(text.slice(0, 1200));
+  const firstSentence = sentences[0] || text.slice(0, 1200);
+
+  // 1. Try offscreen playback directly (bypasses strict page CSP like GitHub/Wikipedia!)
+  const offscreenReady = await ensureOffscreenAudio();
+  if (offscreenReady) {
+    const elFirst = await fetchElevenLabsDataUri(firstSentence, settings, speed);
+    const localRate = speed >= 1.0 ? 1.14 : 1.0;
+    const src = elFirst || `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(firstSentence)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+    const playbackRate = elFirst ? 1.0 : localRate;
+    try {
+      const playRes = await chrome.runtime.sendMessage({
+        __webxOffscreen: true,
+        type: "offscreen:playAudio",
+        src,
+        playbackRate,
+      });
+      if (playRes && playRes.ok) {
+        const epoch = playRes.epoch;
+        if (sentences.length > 1) {
+          // Prefetch & queue remaining sentences sequentially in the background so Sentence 1 starts immediately
+          (async () => {
+            for (let i = 1; i < sentences.length; i += 1) {
+              const s = sentences[i];
+              const elNext = await fetchElevenLabsDataUri(s, settings, speed);
+              let nextSrc = elNext;
+              let nextRate = 1.0;
+              if (!nextSrc) {
+                nextRate = localRate;
+                const streamUrl = `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+                try {
+                  const r = await fetch(streamUrl);
+                  if (r.ok) {
+                    const b = await r.arrayBuffer();
+                    const u8 = new Uint8Array(b);
+                    let bin = "";
+                    for (let j = 0; j < u8.length; j += 0x8000) bin += String.fromCharCode(...u8.subarray(j, j + 0x8000));
+                    const ct = r.headers.get("content-type") || "audio/wav";
+                    nextSrc = `data:${ct};base64,${btoa(bin)}`;
+                  }
+                } catch (_e) { }
+              }
+              if (!nextSrc) continue;
+              const qRes = await chrome.runtime.sendMessage({
+                __webxOffscreen: true,
+                type: "offscreen:queueAudio",
+                src: nextSrc,
+                playbackRate: nextRate,
+                epoch,
+              }).catch(() => null);
+              if (qRes && qRes.stale) break;
+            }
+          })();
+        }
+        return { ok: true, playedOffscreen: true };
+      }
+    } catch (_e) { }
+  }
+
+  // 2. Fallback: return base64 audio to content script
+  try {
+    const resp = await fetch("http://127.0.0.1:8766/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: firstSentence, voice, tts_mode: ttsMode }),
+    });
+    if (!resp.ok) return { ok: false, error: `TTS HTTP ${resp.status}` };
+    const buf = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return {
+      ok: true,
+      audioBase64: btoa(bin),
+      mimeType: resp.headers.get("content-type") || "audio/wav",
+    };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "TTS bridge unavailable") };
   }
 }
 

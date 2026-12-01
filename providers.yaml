@@ -10,14 +10,14 @@ policy:
 llm:
   timeout_s: 15
   max_tokens: 160
-  num_ctx: 2048
+  num_ctx: 4096
   chain:
     - name: ollama
       type: ollama
       scope: local
       enabled: true
       base_url: http://localhost:11434/v1
-      model: qwen2.5:1.5b
+      model: bonsai-2:4b
     - name: openai
       type: openai
       scope: cloud
