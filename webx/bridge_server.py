@@ -987,6 +987,18 @@ def create_bridge_server(
                 self._send_json(200, res)
                 return
 
+            if path == "/voice/resolve-target":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = resolve_voice_target(
+                    command=str(data.get("command") or ""),
+                    elements=data.get("elements") if isinstance(data.get("elements"), list) else [],
+                )
+                self._send_json(200, res)
+                return
+
             if path == "/jarvis_briefing":
                 try:
                     data = json.loads(raw.decode("utf-8") or "{}")

@@ -332,14 +332,36 @@ def route_deterministic(
             "params": {"command": "circle_search"},
             "spoken_reply": "Circle anything on screen to search or explain it.",
         }
-    if re.match(r"^(?:scroll\s+down|page\s+down)$", low):
+    if re.match(r"^(?:scroll\s+down|page\s+down)$", low) or "ಕೆಳಗೆ ಸ್ಕ್ರೋಲ್" in low:
         return {"ok": True, "action": "page_action", "params": {"command": "scroll_down"}, "spoken_reply": "Scrolling down."}
-    if re.match(r"^(?:scroll\s+up|page\s+up)$", low):
+    if re.match(r"^(?:scroll\s+up|page\s+up)$", low) or "ಮೇಲೆ ಸ್ಕ್ರೋಲ್" in low:
         return {"ok": True, "action": "page_action", "params": {"command": "scroll_up"}, "spoken_reply": "Scrolling up."}
-    if re.match(r"^(?:go\s+back|back)$", low):
+    if re.match(r"^(?:scroll\s+to\s+top|go\s+to\s+top|top\s+of\s+page)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "scroll_top"}, "spoken_reply": "Scrolling to the top."}
+    if re.match(r"^(?:scroll\s+to\s+bottom|go\s+to\s+bottom|bottom\s+of\s+page)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "scroll_bottom"}, "spoken_reply": "Scrolling to the bottom."}
+    if re.match(r"^(?:go\s+back|back)$", low) or "ಹಿಂದೆ ಹೋಗು" in low:
         return {"ok": True, "action": "page_action", "params": {"command": "go_back"}, "spoken_reply": "Going back."}
-    if re.search(r"\b(?:show\s*numbers|click\s*numbers|number\s*labels?)\b", low):
+    if re.match(r"^(?:go\s+forward|forward)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "go_forward"}, "spoken_reply": "Going forward."}
+    if re.match(r"^(?:refresh(?:\s+page)?|reload(?:\s+page)?)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "refresh_page"}, "spoken_reply": "Refreshing page."}
+    if re.match(r"^(?:new\s+tab|open\s+new\s+tab)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "new_tab"}, "spoken_reply": "Opening a new tab."}
+    if re.match(r"^(?:close\s+(?:this\s+)?tab)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "close_tab"}, "spoken_reply": "Closing this tab."}
+    if re.match(r"^(?:next\s+tab)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "next_tab"}, "spoken_reply": "Switching to next tab."}
+    if re.match(r"^(?:previous\s+tab|prev\s+tab)$", low):
+        return {"ok": True, "action": "page_action", "params": {"command": "prev_tab"}, "spoken_reply": "Switching to previous tab."}
+    switch_m = re.match(r"^(?:switch\s+to|go\s+to\s+tab)\s+(.+)$", low)
+    if switch_m:
+        target_tab = switch_m.group(1).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "switch_tab", "query": target_tab}, "spoken_reply": f"Switching to {target_tab}."}
+    if re.search(r"\b(?:show\s*numbers|click\s*numbers|click\s*mode|number\s*labels?)\b", low) or "ನಂಬರ್ ತೋರಿಸು" in low:
         return {"ok": True, "action": "page_action", "params": {"command": "show_numbers"}, "spoken_reply": "Showing clickable numbers."}
+    if re.search(r"\b(?:hide\s*numbers|clear\s*numbers|close\s*numbers)\b", low) or "ನಂಬರ್ ಮರೆಮಾಡು" in low:
+        return {"ok": True, "action": "page_action", "params": {"command": "hide_numbers"}, "spoken_reply": "Hiding clickable numbers."}
     click_num_m = re.match(r"^(?:click|tap|press|select)\s+(?:number\s+)?(\d+)$", low)
     if click_num_m:
         num = int(click_num_m.group(1))
@@ -349,6 +371,28 @@ def route_deterministic(
             "params": {"command": "click_number", "number": num},
             "spoken_reply": f"Clicking number {num}.",
         }
+    type_in_m = re.match(r"^(?:type|enter|write)\s+(.+?)\s+(?:in|into)\s+(.+)$", text, re.I)
+    if type_in_m:
+        txt, fld = type_in_m.group(1).strip(), type_in_m.group(2).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": txt, "field": fld, "submit": False}, "spoken_reply": f"Typed {txt}."}
+    type_m = re.match(r"^(?:type|enter)\s+(.+)$", text, re.I)
+    if type_m:
+        txt = type_m.group(1).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": txt, "field": "", "submit": False}, "spoken_reply": f"Typed {txt}."}
+    search_m = re.match(r"^search\s+(?:for\s+)?(.+)$", text, re.I)
+    if search_m and not re.search(r"\b(?:across|tabs|compare)\b", low):
+        q = search_m.group(1).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": q, "field": "search", "submit": True}, "spoken_reply": f"Searching for {q}."}
+    kn_click_m = re.match(r"^(?:(.+?)\s*ಕ್ಲಿಕ್\s*ಮಾಡು|ಕ್ಲಿಕ್\s*ಮಾಡು\s*(.+))$", text)
+    if kn_click_m:
+        tgt = (kn_click_m.group(1) or kn_click_m.group(2) or "").strip()
+        if tgt:
+            return {"ok": True, "action": "page_action", "params": {"command": "voice_click", "target": tgt}, "spoken_reply": f"Clicking {tgt}."}
+    click_any_m = re.match(r"^(?:click|tap|press|select|open)\s+(.+)$", text, re.I)
+    if click_any_m:
+        tgt = click_any_m.group(1).strip()
+        if not re.match(r"^(?:youtube|tab|new\s+tab)\b", tgt.lower()):
+            return {"ok": True, "action": "page_action", "params": {"command": "voice_click", "target": tgt}, "spoken_reply": f"Clicking {tgt}."}
 
     # 4c. Living Prerequisite Graph ("concept graph", "what should i learn first", "prerequisite graph")
     if re.search(r"\b(?:concept\s+graph|prerequisite\s+graph|what\s+should\s+i\s+learn\s+first|learn\s+first\s+graph)\b", low):
@@ -768,6 +812,72 @@ def generate_spoken_page_brief(
         "model": "extractive",
         "local": True,
     }
+
+
+def resolve_voice_target(
+    command: str,
+    elements: list[dict[str, Any]],
+    *,
+    model: str | None = None,
+    chat_fn: Any = None,
+) -> dict[str, Any]:
+    """Tier-3 LLM disambiguation for /voice/resolve-target with deterministic offline fallback."""
+    cmd = str(command or "").strip()
+    items = [e for e in (elements or []) if isinstance(e, dict) and e.get("id") is not None][:40]
+    if not cmd or not items:
+        return {"ok": False, "id": None, "reason": "No command or elements provided."}
+
+    compact = [
+        {"id": int(e["id"]), "role": str(e.get("role") or ""), "label": str(e.get("label") or "")[:70]}
+        for e in items
+    ]
+    prompt = (
+        f'User voice command: "{cmd}"\n'
+        f"Interactive elements on screen: {json.dumps(compact, ensure_ascii=False)}\n"
+        'Pick the single best matching element id, or null if none match.\n'
+        'Return ONLY JSON: {"id": <int|null>, "reason": "<short reason>"}'
+    )
+    eff_model = model or resolve_default_ollama_model()
+    try:
+        if chat_fn is not None:
+            raw = str(chat_fn(prompt))
+        else:
+            r = httpx.post(
+                f"{OLLAMA_URL}/api/chat",
+                json={
+                    "model": eff_model,
+                    "think": False,
+                    "stream": False,
+                    "keep_alive": "15m",
+                    "options": {"num_ctx": 4096, "num_predict": 80, "temperature": 0.0},
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+                timeout=4.0,
+            )
+            r.raise_for_status()
+            raw = str(((r.json().get("message") or {}) if isinstance(r.json(), dict) else {}).get("content") or "")
+        s, e = raw.find("{"), raw.rfind("}")
+        if s >= 0 and e > s:
+            parsed = json.loads(raw[s : e + 1])
+            picked_id = parsed.get("id")
+            if isinstance(picked_id, int) and any(c["id"] == picked_id for c in compact):
+                return {"ok": True, "id": picked_id, "reason": str(parsed.get("reason") or "LLM matched"), "provider": "ollama"}
+    except Exception:
+        pass
+
+    # Deterministic keyword fallback
+    q_words = [w for w in re.split(r"\W+", cmd.lower()) if len(w) >= 2 and w not in {"click", "press", "tap", "open", "the", "a", "an", "on"}]
+    best_id = None
+    best_hits = 0
+    for c in compact:
+        hay = f"{c['role']} {c['label']}".lower()
+        hits = sum(1 for w in q_words if w in hay)
+        if hits > best_hits:
+            best_hits = hits
+            best_id = c["id"]
+    if best_id is not None and best_hits > 0:
+        return {"ok": True, "id": best_id, "reason": "Keyword fallback match", "provider": "fallback"}
+    return {"ok": False, "id": None, "reason": "No matching element found."}
 
 
 def generate_jarvis_briefing(

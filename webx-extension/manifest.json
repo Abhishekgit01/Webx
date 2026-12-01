@@ -85,6 +85,7 @@
         "diagram_schema.js",
         "narrated_diagram.js",
         "target_resolver.js",
+        "voice_clicker.js",
         "overlay.js",
         "content.js"
       ],

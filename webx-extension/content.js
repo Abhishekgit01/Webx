@@ -1947,171 +1947,10 @@
     return { ok: true, hasSearchBox: true, submitted: true };
   }
 
-  function parseBoughtCount(text) {
-    const m = String(text || "").match(/(\d+(?:\.\d+)?)\s*([kKmM])?\+?\s*bought(?:\s+in\s+past\s+month)?/i);
-    if (!m) return { count: null, text: null };
-    let num = Number.parseFloat(m[1]);
-    if (!Number.isFinite(num)) return { count: null, text: null };
-    const suf = (m[2] || "").toLowerCase();
-    if (suf === "k") num *= 1000;
-    else if (suf === "m") num *= 1000000;
-    return { count: Math.round(num), text: m[0].trim() };
-  }
-
-  function parseSpecTokens(title, cardText) {
-    const t = String(title || "");
-    const all = `${t} ${String(cardText || "")}`;
-    const capM = all.match(/(\d+(?:\.\d+)?)\s*kg\b/i);
-    const starM = all.match(/(\d)\s*star\b/i);
-    const loadM = all.match(/\b(front\s*load|top\s*load|semi[- ]?automatic|fully[- ]?automatic)\b/i);
-    const inverter = /\b(inverter|ai\s*ecobubble|direct\s*drive|digital\s*inverter)\b/i.test(all);
-    const knownBrand = t.match(/\b(LG|Samsung|Whirlpool|Bosch|IFB|Haier|Godrej|Voltas|Beko|Panasonic|Midea|Onida|Lloyd|MarQ|Realme|Acer|HP|Dell|Lenovo|Apple|Sony)\b/i);
-    const fallbackBrand = t.trim().split(/\s+/)[0] || null;
-    return {
-      capacity_kg: capM ? Number.parseFloat(capM[1]) : null,
-      star_rating: starM ? Number.parseInt(starM[1], 10) : null,
-      load_type: loadM ? loadM[1].toLowerCase().replace(/\s+/g, " ") : null,
-      inverter,
-      brand: knownBrand ? knownBrand[1] : fallbackBrand,
-    };
-  }
-
-  function extractCardQuality(card, cardIdx, priceRe, ratingRe, reviewsRe) {
-    const txt = clampText(card.innerText || card.textContent || "", 600);
-    const priceEl = card.querySelector(".a-price .a-offscreen, .Nx9bqj, ._30jeq3");
-    const priceRaw = (priceEl && clampText(priceEl.textContent || "", 40)) || (txt.match(priceRe) || [])[0] || "";
-    const parsed = parsePrice(priceRaw, metaCurrency());
-    if (!parsed) return null;
-
-    let heading = null;
-    for (const hSel of ["h2 a span", "h2 a", "h2", ".KzDlHZ", ".wjcEIp", "a[title]", "h1", "h3", "h4"]) {
-      heading = card.querySelector(hSel);
-      if (heading) break;
-    }
-    let title = clampText(
-      (heading && (heading.getAttribute("title") || heading.innerText || heading.textContent)) || txt,
-      140
-    );
-    title = title.replace(/^Add to Compare\s*/i, "").trim();
-    if (!title) return null;
-
-    // Rating: check aria-label / .a-icon-alt / Flipkart rating pill first, then text (avoiding BEE "5 Star" energy labels)
-    let rating = null;
-    const ratingEl = card.querySelector("[aria-label*='out of 5'], .a-icon-alt, .XQDdHH, ._3LWZlK, [data-testid*='rating']");
-    const ratingAria = ratingEl ? (ratingEl.getAttribute("aria-label") || ratingEl.textContent || "") : "";
-    const rm = ratingAria.match(/^(\d(?:\.\d)?)\s*(?:out of 5|\/\s*5)?/i) || txt.match(/(\d\.\d)\s*(?:out of 5|\/\s*5|\u2605)/i) || txt.match(ratingRe);
-    if (rm) {
-      const rv = Number.parseFloat(rm[1]);
-      if (Number.isFinite(rv) && rv > 0 && rv <= 5) rating = rv;
-    }
-
-    // Review count: match explicit "Ratings/Reviews" count first so rating digits never concatenate
-    let reviewCount = null;
-    const revEl = card.querySelector("a[href*='#customerReviews'] span, span.a-size-base.s-underline-text, [aria-label*='ratings'], .Wphh3N, ._2_R_DZ");
-    const revRaw = revEl ? (revEl.getAttribute("aria-label") || revEl.textContent || "") : "";
-    const revExplicit = revRaw.match(/(\d[\d,]*)\s*(?:Ratings?|Reviews?)/i) || txt.match(reviewsRe);
-    if (revExplicit) {
-      reviewCount = Number.parseInt(revExplicit[1].replace(/,/g, ""), 10);
-    } else if (revRaw) {
-      const revClean = revRaw.replace(/^\d\.\d\s*/, "");
-      const revNumM = revClean.match(/(\d[\d,]*)/);
-      if (revNumM) reviewCount = Number.parseInt(revNumM[1].replace(/,/g, ""), 10);
-    }
-
-    const bought = parseBoughtCount(txt);
-    const delivM = txt.match(/(?:FREE\s+delivery[^.\n]{0,45}|Get\s+it\s+by\s+[^.\n]{0,35}|Delivery\s+by\s+[^.\n]{0,35}|Arrives\s+[^.\n]{0,35})/i);
-    const deliveryText = delivM ? clampText(delivM[0], 60) : null;
-
-    const sponsored = Boolean(
-      card.querySelector(".puis-sponsored-label-text, [data-component-type='sp-sponsored-result'], [aria-label='Sponsored']") ||
-      /^\s*Sponsored\b/i.test(txt)
-    );
-
-    const linkEl = card.querySelector("h2 a[href], a.a-link-normal[href*='/dp/'], a.CGtC98[href], a[href]");
-    let productUrl = location.href;
-    if (linkEl && linkEl.getAttribute("href")) {
-      try { productUrl = new URL(linkEl.getAttribute("href"), location.href).href; } catch (_e) {}
-    }
-
-    const img = card.querySelector("img");
-    return {
-      cardIdx,
-      title,
-      name: title,
-      price: parsed.display,
-      priceValue: Number(parsed.value.toFixed(2)),
-      currency: parsed.currency,
-      availability: parseAvailability(txt),
-      rating,
-      reviewCount,
-      review_count: reviewCount,
-      boughtLastMonth: bought.count,
-      bought_last_month: bought.count,
-      boughtText: bought.text,
-      deliveryText,
-      delivery_text: deliveryText,
-      sponsored,
-      specTokens: parseSpecTokens(title, txt),
-      key_specs: parseSpecTokens(title, txt),
-      image: img ? img.getAttribute("src") || img.getAttribute("data-src") || "" : "",
-      tier: "listing",
-      confidence: rating !== null ? "high" : "medium",
-      method: "listing-card",
-      url: productUrl,
-      matchedSnippet: priceRaw,
-    };
-  }
-
-  function logNullRates(cards) {
-    if (!cards.length) return;
-    const fields = ["rating", "reviewCount", "boughtLastMonth", "deliveryText"];
-    const rates = {};
-    for (const f of fields) {
-      const missing = cards.filter((c) => c[f] === null || c[f] === undefined).length;
-      rates[f] = Number((missing / cards.length).toFixed(2));
-    }
-    try { console.info("[Webx Compare] extraction null-rates:", JSON.stringify(rates)); } catch (_e) {}
-  }
-
   function extractListingCards(maxCards = 60) {
     const priceRe = /(?:US\$|\$|£|€|₹|¥|Rs\.?\s?|INR\s?)\s?\d[\d.,]*/i;
-    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|\u2605)/i;
+    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?)/i;
     const reviewsRe = /\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b/i;
-
-    const seenKeys = new Set();
-    const pushUnique = (item, node, cards, els) => {
-      if (!item) return;
-      const key = `${item.title.slice(0, 48).toLowerCase()}::${item.priceValue}`;
-      if (seenKeys.has(key)) return;
-      seenKeys.add(key);
-      els.push(node);
-      cards.push(item);
-    };
-
-    // 1. Amazon & Flipkart structured search-result cards first
-    const structuredSelectors = [
-      "[data-component-type='s-search-result']",
-      "[data-id] .tUxRFH",
-      "[data-id] .slAVV4",
-      "div[data-id]",
-    ];
-    for (const sel of structuredSelectors) {
-      const nodes = Array.from(document.querySelectorAll(sel)).filter((el) => isVisible(el));
-      if (nodes.length >= 2) {
-        const cards = [];
-        const els = [];
-        for (const node of nodes.slice(0, maxCards)) {
-          pushUnique(extractCardQuality(node, cards.length, priceRe, ratingRe, reviewsRe), node, cards, els);
-        }
-        if (cards.length >= 2) {
-          lastCardElements = els;
-          logNullRates(cards);
-          return cards;
-        }
-      }
-    }
-
-    // 2. Generic sibling-group fallback
     let best = [];
     let bestEls = [];
 
@@ -2129,11 +1968,39 @@
         const cards = [];
         const els = [];
         for (const card of siblings.slice(0, maxCards)) {
-          const item = extractCardQuality(card, cards.length, priceRe, ratingRe, reviewsRe);
-          if (item) {
-            els.push(card);
-            cards.push(item);
-          }
+          const txt = clampText(card.innerText || card.textContent || "", 400);
+          const pm = txt.match(priceRe);
+          if (!pm) continue;
+          const parsed = parsePrice(pm[0], metaCurrency());
+          if (!parsed) continue;
+          const heading = card.querySelector("h1, h2, h3, h4, a[title], a");
+          const title = clampText(
+            (heading && (heading.getAttribute("title") || heading.innerText || heading.textContent)) || txt,
+            140
+          );
+          if (!title) continue;
+          const rm = txt.match(ratingRe);
+          const revm = txt.match(reviewsRe);
+          const img = card.querySelector("img");
+          const cardIdx = cards.length;
+          els.push(card);
+          cards.push({
+            cardIdx,
+            title,
+            name: title,
+            price: parsed.display,
+            priceValue: Number(parsed.value.toFixed(2)),
+            currency: parsed.currency,
+            availability: parseAvailability(txt),
+            rating: rm ? Number.parseFloat(rm[1]) : null,
+            reviewCount: revm ? Number.parseInt(revm[1].replace(/,/g, ""), 10) : null,
+            image: img ? img.getAttribute("src") || img.getAttribute("data-src") || "" : "",
+            tier: "listing",
+            confidence: "medium",
+            method: "listing-card",
+            url: location.href,
+            matchedSnippet: pm[0],
+          });
         }
         if (cards.length >= 2 && cards.length > best.length) {
           best = cards;
@@ -2142,7 +2009,6 @@
       }
     }
     lastCardElements = bestEls;
-    logNullRates(best);
     return best;
   }
 
@@ -2219,15 +2085,7 @@
     const resolveErr = firstResolve.res.ok ? null : firstResolve.res;
 
     if (!el) {
-      return {
-        ok: false,
-        verified: false,
-        error: (resolveErr && resolveErr.error) || `Target not found (${targetRole} '${targetName}', snapshot_size=${beforeSnap.length}, url=${location.href})`,
-        index: resolveErr ? resolveErr.index : index,
-        snapshot_size: resolveErr ? resolveErr.snapshot_size : beforeSnap.length,
-        url: location.href,
-        first_5_labels: resolveErr ? resolveErr.first_5_labels : beforeSnap.slice(0, 5).map((s) => s.name),
-      };
+      return { ok: false, verified: false, error: `Target not found (${targetRole} '${targetName}')` };
     }
 
     const executeAndVerify = async (targetEl) => {
@@ -2997,8 +2855,6 @@
         return { ok: true, pong: true, url: location.href, top: TOP };
       case "a11y:snapshot":
         return { ok: true, snapshot: getAccessibilitySnapshot((payload && payload.limit) || 50) };
-      case "a11y:waitSettle":
-        return waitForPageSettle((payload && payload.timeoutMs) || 3000, (payload && payload.quietMs) || 300);
       case "a11y:act":
         return performAccessibilityAction(payload || {});
       case "a11y:heal":
@@ -3478,8 +3334,26 @@
       }
       case "page:scroll": {
         const dir = String((payload && payload.direction) || "down").toLowerCase();
-        window.scrollBy({ top: dir === "up" ? -520 : 520, behavior: "smooth" });
+        if (dir === "top") window.scrollTo({ top: 0, behavior: "smooth" });
+        else if (dir === "bottom") window.scrollTo({ top: document.documentElement.scrollHeight || 99999, behavior: "smooth" });
+        else window.scrollBy({ top: dir === "up" ? -520 : 520, behavior: "smooth" });
         return { ok: true, direction: dir };
+      }
+      case "voice:showNumbers": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.showClickNumbers((payload && payload.filterIds) || null) : { ok: false, error: "VoiceClicker unavailable" };
+      }
+      case "voice:hideNumbers": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.hideClickNumbers() : { ok: true };
+      }
+      case "voice:clickTarget": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.resolveAndClick(String((payload && payload.command) || ""), payload || {}) : { ok: false, error: "VoiceClicker unavailable" };
+      }
+      case "voice:typeText": {
+        const vc = window.__webxVoiceClicker;
+        return vc ? vc.typeIntoTarget(String((payload && payload.text) || ""), String((payload && payload.field) || ""), Boolean(payload && payload.submit)) : { ok: false, error: "VoiceClicker unavailable" };
       }
       case "page:extractText": {
         const nd = window.__webxNarratedDiagram;
@@ -4428,31 +4302,14 @@
       : { decision: "allow", matched_rule: "fallback_allow", reason: "Allowed." };
   }
 
-  function triggerNumberedClick(num, labelHint = "") {
+  function triggerNumberedClick(num) {
     if (!numberedActive) toggleNumberedClickMode();
-    const rawNum = Number(num);
-    // Support both 0-based index 0 (maps to 0) and 1-based UI badge numbers (1..N -> 0..N-1)
-    const idx = rawNum === 0 ? 0 : rawNum - 1;
-    let target = (Number.isInteger(idx) && idx >= 0 && idx < numberedTargets.length) ? numberedTargets[idx] : null;
-    if (!target && labelHint && window.__webxTargetResolver) {
-      const freshMap = window.__webxTargetResolver.buildElementMap(document, isVisible, 80);
-      const res = window.__webxTargetResolver.resolveElementFromMap(freshMap, { index: rawNum, targetName: labelHint }, location.href);
-      if (res.ok) target = res.el;
-    }
+    const idx = Number(num) - 1;
+    const target = idx >= 0 && idx < numberedTargets.length ? numberedTargets[idx] : null;
     numberedActive = false;
     numberedDigits = "";
     if (window.__webxSuperpowersUI) window.__webxSuperpowersUI.clearClickNumbers();
-    if (!target) {
-      const first5 = numberedTargets.slice(0, 5).map((el) => String(el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim());
-      return {
-        ok: false,
-        error: `Target #${num} not found (snapshot_size=${numberedTargets.length}, url=${location.href}, first_5_labels=[${first5.join(" | ")}])`,
-        index: num,
-        snapshot_size: numberedTargets.length,
-        url: location.href,
-        first_5_labels: first5,
-      };
-    }
+    if (!target) return { ok: false, error: `Target #${num} not found` };
     const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || target.getAttribute("title") || "").replace(/\s+/g, " ").trim();
     const decision = numberedClickPolicyDecision(target, label);
     if (decision.decision !== "allow") {
@@ -4477,154 +4334,154 @@
   }
 
   function extractRichCompareItem() {
-  const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
-  const siteMap = {
-    "amazon.in": "Amazon.in",
-    "amazon.com": "Amazon.com",
-    "flipkart.com": "Flipkart",
-    "croma.com": "Croma",
-    "reliancedigital.in": "Reliance Digital",
-    "vijaysales.com": "Vijay Sales",
-    "myntra.com": "Myntra",
-    "tatacliq.com": "Tata CLiQ",
-  };
-  const site = siteMap[host] || (host.split(".")[0] ? host.split(".")[0].replace(/^./, (c) => c.toUpperCase()) : "Web");
+    const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
+    const siteMap = {
+      "amazon.in": "Amazon.in",
+      "amazon.com": "Amazon.com",
+      "flipkart.com": "Flipkart",
+      "croma.com": "Croma",
+      "reliancedigital.in": "Reliance Digital",
+      "vijaysales.com": "Vijay Sales",
+      "myntra.com": "Myntra",
+      "tatacliq.com": "Tata CLiQ",
+    };
+    const site = siteMap[host] || (host.split(".")[0] ? host.split(".")[0].replace(/^./, (c) => c.toUpperCase()) : "Web");
 
-  let ldProduct = null;
-  const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
-  for (const sc of ldScripts) {
-    try {
-      const parsed = JSON.parse(sc.textContent || "null");
-      const list = Array.isArray(parsed) ? parsed : (parsed && parsed["@graph"] ? parsed["@graph"] : [parsed]);
-      for (const node of list) {
-        if (node && String(node["@type"] || "").toLowerCase().includes("product")) {
-          ldProduct = node;
-          break;
+    let ldProduct = null;
+    const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (const sc of ldScripts) {
+      try {
+        const parsed = JSON.parse(sc.textContent || "null");
+        const list = Array.isArray(parsed) ? parsed : (parsed && parsed["@graph"] ? parsed["@graph"] : [parsed]);
+        for (const node of list) {
+          if (node && String(node["@type"] || "").toLowerCase().includes("product")) {
+            ldProduct = node;
+            break;
+          }
+        }
+        if (ldProduct) break;
+      } catch (_e) { }
+    }
+
+    const titleEl = document.querySelector("#productTitle, h1[class*='title'], h1[class*='Title'], h1");
+    const title = String(
+      (ldProduct && ldProduct.name) ||
+      (titleEl && titleEl.textContent) ||
+      document.title ||
+      "Untitled"
+    ).replace(/\s+/g, " ").trim().slice(0, 140);
+
+    const imgEl = document.querySelector("#landingImage, img[data-old-hires], meta[property='og:image']");
+    let imageUrl = "";
+    if (ldProduct && ldProduct.image) {
+      imageUrl = Array.isArray(ldProduct.image) ? String(ldProduct.image[0] || "") : String(ldProduct.image.url || ldProduct.image || "");
+    } else if (imgEl) {
+      imageUrl = imgEl.getAttribute("content") || imgEl.getAttribute("src") || "";
+    }
+
+    const bodyText = document.body ? String(document.body.innerText || "").slice(0, 12000) : "";
+    const offers = ldProduct && (Array.isArray(ldProduct.offers) ? ldProduct.offers[0] : ldProduct.offers);
+    let priceNum = offers && offers.price ? Number(String(offers.price).replace(/[^\d.]/g, "")) : 0;
+    let priceStr = "";
+    const priceSel = document.querySelector(
+      ".a-price .a-offscreen, ._30jeq3._16Jk6d, .Nx9bqj.CxhGGd, [data-testid='price'], .pdp-price strong, .price"
+    );
+    if (priceSel && priceSel.textContent) {
+      priceStr = priceSel.textContent.replace(/\s+/g, " ").trim();
+      if (!priceNum) priceNum = Number(priceStr.replace(/[^\d.]/g, "")) || 0;
+    }
+    if (!priceStr && priceNum > 0) {
+      const cur = (offers && offers.priceCurrency) || (host.endsWith(".in") ? "₹" : "$");
+      priceStr = `${cur === "INR" ? "₹" : (cur === "USD" ? "$" : cur)}${priceNum.toLocaleString("en-IN")}`;
+    }
+    if (!priceStr) {
+      const pm = bodyText.match(/(?:₹|Rs\.?|\$)\s?([\d,]+(?:\.\d{1,2})?)/);
+      if (pm) {
+        priceStr = pm[0].trim();
+        priceNum = Number(pm[1].replace(/,/g, "")) || 0;
+      }
+    }
+
+    let mrp = "";
+    const mrpEl = document.querySelector(".a-text-price .a-offscreen, .yRaY8j.A6+E6v, ._3I9_wc._2p6lqe, .mrp, s, del");
+    if (mrpEl && mrpEl.textContent) mrp = mrpEl.textContent.trim().slice(0, 24);
+
+    const discM = bodyText.match(/(\d{1,2})\s*%\s*off/i);
+    const discountPct = discM ? Number(discM[1]) : 0;
+
+    const feeM = bodyText.match(/(?:delivery|installation|shipping|convenience)\s*(?:fee|charge)s?[:\s]*(?:₹|Rs\.?|\$)\s?([\d,]+)/i);
+    const extraFees = feeM ? feeM[0].trim().slice(0, 40) : "";
+
+    const agg = ldProduct && ldProduct.aggregateRating;
+    let rating = agg && agg.ratingValue ? Number(agg.ratingValue) : 0;
+    let reviewCount = agg && (agg.reviewCount || agg.ratingCount) ? Number(String(agg.reviewCount || agg.ratingCount).replace(/[^\d]/g, "")) : 0;
+    if (!rating) {
+      const rm = bodyText.match(/\b([1-4]\.\d|5\.0)\s*(?:out of 5|\/\s*5|\u2605)/i);
+      if (rm) rating = Number(rm[1]);
+    }
+    if (!reviewCount) {
+      const rcm = bodyText.match(/([\d,]+)\s*(?:ratings?|reviews?)/i);
+      if (rcm) reviewCount = Number(rcm[1].replace(/,/g, "")) || 0;
+    }
+
+    const keySpecs = {};
+    if (ldProduct && ldProduct.brand) {
+      keySpecs.Brand = String(ldProduct.brand.name || ldProduct.brand).slice(0, 40);
+    }
+    const rows = document.querySelectorAll("table tr, #productDetails_techSpec_section_1 tr, ._14cfVK tr, .WJdYP6 tr, dl");
+    for (const row of rows) {
+      if (Object.keys(keySpecs).length >= 8) break;
+      const cells = row.querySelectorAll("th, td, dt, dd");
+      if (cells.length >= 2) {
+        const k = cells[0].textContent.replace(/\s+/g, " ").trim().slice(0, 36);
+        const v = cells[1].textContent.replace(/\s+/g, " ").trim().slice(0, 64);
+        if (k && v && k !== v && !keySpecs[k]) keySpecs[k] = v;
+      }
+    }
+    if (Object.keys(keySpecs).length < 4) {
+      const bullets = document.querySelectorAll("#feature-bullets li, ._21Ahn-, .xFVion li, main li");
+      for (const li of bullets) {
+        if (Object.keys(keySpecs).length >= 7) break;
+        const t = li.textContent.replace(/\s+/g, " ").trim();
+        const colon = t.indexOf(":");
+        if (colon > 2 && colon < 32 && t.length < 110) {
+          const k = t.slice(0, colon).trim();
+          const v = t.slice(colon + 1).trim();
+          if (k && v && !keySpecs[k]) keySpecs[k] = v;
         }
       }
-      if (ldProduct) break;
-    } catch (_e) { }
-  }
-
-  const titleEl = document.querySelector("#productTitle, h1[class*='title'], h1[class*='Title'], h1");
-  const title = String(
-    (ldProduct && ldProduct.name) ||
-    (titleEl && titleEl.textContent) ||
-    document.title ||
-    "Untitled"
-  ).replace(/\s+/g, " ").trim().slice(0, 140);
-
-  const imgEl = document.querySelector("#landingImage, img[data-old-hires], meta[property='og:image']");
-  let imageUrl = "";
-  if (ldProduct && ldProduct.image) {
-    imageUrl = Array.isArray(ldProduct.image) ? String(ldProduct.image[0] || "") : String(ldProduct.image.url || ldProduct.image || "");
-  } else if (imgEl) {
-    imageUrl = imgEl.getAttribute("content") || imgEl.getAttribute("src") || "";
-  }
-
-  const bodyText = document.body ? String(document.body.innerText || "").slice(0, 12000) : "";
-  const offers = ldProduct && (Array.isArray(ldProduct.offers) ? ldProduct.offers[0] : ldProduct.offers);
-  let priceNum = offers && offers.price ? Number(String(offers.price).replace(/[^\d.]/g, "")) : 0;
-  let priceStr = "";
-  const priceSel = document.querySelector(
-    ".a-price .a-offscreen, ._30jeq3._16Jk6d, .Nx9bqj.CxhGGd, [data-testid='price'], .pdp-price strong, .price"
-  );
-  if (priceSel && priceSel.textContent) {
-    priceStr = priceSel.textContent.replace(/\s+/g, " ").trim();
-    if (!priceNum) priceNum = Number(priceStr.replace(/[^\d.]/g, "")) || 0;
-  }
-  if (!priceStr && priceNum > 0) {
-    const cur = (offers && offers.priceCurrency) || (host.endsWith(".in") ? "₹" : "$");
-    priceStr = `${cur === "INR" ? "₹" : (cur === "USD" ? "$" : cur)}${priceNum.toLocaleString("en-IN")}`;
-  }
-  if (!priceStr) {
-    const pm = bodyText.match(/(?:₹|Rs\.?|\$)\s?([\d,]+(?:\.\d{1,2})?)/);
-    if (pm) {
-      priceStr = pm[0].trim();
-      priceNum = Number(pm[1].replace(/,/g, "")) || 0;
     }
+
+    const low = `${title} ${bodyText.slice(0, 2000)}`.toLowerCase();
+    const category = /refrigerator|fridge|frost free/.test(low)
+      ? "Refrigerator"
+      : (/washing machine|washer|front load|top load/.test(low)
+        ? "Washing Machine"
+        : (/laptop|macbook|thinkpad/.test(low)
+          ? "Laptop"
+          : (/smartphone|iphone|galaxy|5g/.test(low)
+            ? "Smartphone"
+            : (/headphone|earbud|airpods/.test(low) ? "Headphones" : (priceNum > 0 ? "General Product" : "Article/Plan")))));
+
+    return {
+      ok: true,
+      site,
+      title,
+      url: location.href,
+      image_url: imageUrl,
+      price: priceStr || "—",
+      price_num: priceNum,
+      mrp,
+      discount_pct: discountPct,
+      extra_fees: extraFees,
+      rating,
+      review_count: reviewCount,
+      category,
+      key_specs: keySpecs,
+    };
   }
 
-  let mrp = "";
-  const mrpEl = document.querySelector(".a-text-price .a-offscreen, .yRaY8j.A6+E6v, ._3I9_wc._2p6lqe, .mrp, s, del");
-  if (mrpEl && mrpEl.textContent) mrp = mrpEl.textContent.trim().slice(0, 24);
-
-  const discM = bodyText.match(/(\d{1,2})\s*%\s*off/i);
-  const discountPct = discM ? Number(discM[1]) : 0;
-
-  const feeM = bodyText.match(/(?:delivery|installation|shipping|convenience)\s*(?:fee|charge)s?[:\s]*(?:₹|Rs\.?|\$)\s?([\d,]+)/i);
-  const extraFees = feeM ? feeM[0].trim().slice(0, 40) : "";
-
-  const agg = ldProduct && ldProduct.aggregateRating;
-  let rating = agg && agg.ratingValue ? Number(agg.ratingValue) : 0;
-  let reviewCount = agg && (agg.reviewCount || agg.ratingCount) ? Number(String(agg.reviewCount || agg.ratingCount).replace(/[^\d]/g, "")) : 0;
-  if (!rating) {
-    const rm = bodyText.match(/\b([1-4]\.\d|5\.0)\s*(?:out of 5|\/\s*5|\u2605)/i);
-    if (rm) rating = Number(rm[1]);
-  }
-  if (!reviewCount) {
-    const rcm = bodyText.match(/([\d,]+)\s*(?:ratings?|reviews?)/i);
-    if (rcm) reviewCount = Number(rcm[1].replace(/,/g, "")) || 0;
-  }
-
-  const keySpecs = {};
-  if (ldProduct && ldProduct.brand) {
-    keySpecs.Brand = String(ldProduct.brand.name || ldProduct.brand).slice(0, 40);
-  }
-  const rows = document.querySelectorAll("table tr, #productDetails_techSpec_section_1 tr, ._14cfVK tr, .WJdYP6 tr, dl");
-  for (const row of rows) {
-    if (Object.keys(keySpecs).length >= 8) break;
-    const cells = row.querySelectorAll("th, td, dt, dd");
-    if (cells.length >= 2) {
-      const k = cells[0].textContent.replace(/\s+/g, " ").trim().slice(0, 36);
-      const v = cells[1].textContent.replace(/\s+/g, " ").trim().slice(0, 64);
-      if (k && v && k !== v && !keySpecs[k]) keySpecs[k] = v;
-    }
-  }
-  if (Object.keys(keySpecs).length < 4) {
-    const bullets = document.querySelectorAll("#feature-bullets li, ._21Ahn-, .xFVion li, main li");
-    for (const li of bullets) {
-      if (Object.keys(keySpecs).length >= 7) break;
-      const t = li.textContent.replace(/\s+/g, " ").trim();
-      const colon = t.indexOf(":");
-      if (colon > 2 && colon < 32 && t.length < 110) {
-        const k = t.slice(0, colon).trim();
-        const v = t.slice(colon + 1).trim();
-        if (k && v && !keySpecs[k]) keySpecs[k] = v;
-      }
-    }
-  }
-
-  const low = `${title} ${bodyText.slice(0, 2000)}`.toLowerCase();
-  const category = /refrigerator|fridge|frost free/.test(low)
-    ? "Refrigerator"
-    : (/washing machine|washer|front load|top load/.test(low)
-      ? "Washing Machine"
-      : (/laptop|macbook|thinkpad/.test(low)
-        ? "Laptop"
-        : (/smartphone|iphone|galaxy|5g/.test(low)
-          ? "Smartphone"
-          : (/headphone|earbud|airpods/.test(low) ? "Headphones" : (priceNum > 0 ? "General Product" : "Article/Plan")))));
-
-  return {
-    ok: true,
-    site,
-    title,
-    url: location.href,
-    image_url: imageUrl,
-    price: priceStr || "—",
-    price_num: priceNum,
-    mrp,
-    discount_pct: discountPct,
-    extra_fees: extraFees,
-    rating,
-    review_count: reviewCount,
-    category,
-    key_specs: keySpecs,
-  };
-}
-
-function scanUnitPricesAndFees() {
+  function scanUnitPricesAndFees() {
     if (!window.__webxSuperpowersUI) return { ok: false, count: 0 };
     const priceRe = /(₹|Rs\.?|INR|\$|€)\s*([\d,]+(?:\.\d{1,2})?)/i;
     const qtyRe = /(\d+(?:\.\d+)?)\s*(kg|g|ml|l|ltr|gb|tb|months?|mo)\b/i;
