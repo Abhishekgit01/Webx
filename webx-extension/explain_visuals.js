@@ -524,7 +524,10 @@
     if (!beats.length) return false;
     stop();
     currentBeats = beats;
-    currentLang = opts.lang === "kn" ? "kn" : "en";
+    const i18nV = typeof window !== "undefined" ? window.__webxI18n : null;
+    currentLang = i18nV && typeof i18nV.normalizeLang === "function"
+      ? i18nV.normalizeLang(opts.lang)
+      : String(opts.lang || "en").toLowerCase().split("-", 1)[0];
     onLangSwitchCb = typeof opts.onLangSwitch === "function" ? opts.onLangSwitch : null;
     playBeat(0);
     return true;

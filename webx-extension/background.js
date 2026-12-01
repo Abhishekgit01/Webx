@@ -6822,12 +6822,17 @@ async function executeVoiceCommand(payload = {}) {
         });
         if (briefRes && briefRes.ok && briefRes.spoken_text) {
           if (Array.isArray(briefRes.beats) && briefRes.beats.length > 0) {
-            await sendToActiveTabSafe(activeTab.id, {
+            const cinRes = await sendToActiveTabSafe(activeTab.id, {
               type: "explain:startCinema",
-              payload: { beats: briefRes.beats, lang: briefRes.lang || "en" },
-            }).catch(() => { });
-            spokenReply = "";
-            extra = { turns: briefRes.turns || [], beats: briefRes.beats, cinemaStarted: true };
+              payload: { beats: briefRes.beats, lang: briefRes.lang || activeLang || "en" },
+            }).catch(() => null);
+            if (cinRes && cinRes.started) {
+              spokenReply = "";
+              extra = { turns: briefRes.turns || [], beats: briefRes.beats, cinemaStarted: true };
+            } else {
+              spokenReply = briefRes.spoken_text;
+              extra = { turns: briefRes.turns || [], beats: briefRes.beats };
+            }
           } else {
             spokenReply = briefRes.spoken_text;
             extra = { turns: briefRes.turns || [] };
@@ -7072,6 +7077,7 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
     } else if (intent === "explain_page_3m" || intent === "explain_page") {
       const voiceRes = await executeVoiceCommand({
         utterance: intent === "explain_page_3m" ? "explain this in 3 mins" : "explain this page",
+        lang: payload.lang,
       });
       summary = (voiceRes && voiceRes.action_pill) || "✓ Explained";
       spokenReply = (voiceRes && voiceRes.spoken_reply) || "";

@@ -4003,10 +4003,18 @@
 
   if (!window.__webxOverlayBound && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     window.__webxOverlayBound = true;
-    chrome.runtime.onMessage.addListener((msg) => {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.__webx && msg.type === "webx:tts_stop_all") {
         if (typeof window.__webxStopOverlayAudio === "function") window.__webxStopOverlayAudio();
         else if (typeof speechSynthesis !== "undefined") try { speechSynthesis.cancel(); } catch (_e) { }
+      } else if (msg && msg.__webx && msg.type === "explain:startCinema") {
+        if (window.__webxExplainVisuals && typeof window.__webxExplainVisuals.start === "function") {
+          const started = window.__webxExplainVisuals.start(msg.payload || {});
+          sendResponse({ ok: Boolean(started), started: Boolean(started) });
+          return false;
+        }
+        sendResponse({ ok: false, started: false, error: "ExplainVisuals unavailable" });
+        return false;
       } else if (msg && msg.__webx && msg.type === "xray:run" && window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
         window.__webxOverlay.runXrayLens();
       }
