@@ -6587,6 +6587,13 @@ async function executeVoiceCommand(payload = {}) {
         if (briefRes && briefRes.ok && briefRes.spoken_text) {
           spokenReply = briefRes.spoken_text;
           extra = { turns: briefRes.turns || [] };
+        } else if (pageText) {
+          const sents = String(pageText)
+            .replace(/\s+/g, " ")
+            .split(/(?<=[.!?])\s+/)
+            .filter((s) => s.trim().length > 25);
+          const picked = sents.slice(0, 3).join(" ").trim();
+          spokenReply = picked || String(pageText).slice(0, 320);
         }
         actionPill = params.duration_mins ? `✓ ${params.duration_mins}-min Briefing` : "✓ Explained page";
       }
