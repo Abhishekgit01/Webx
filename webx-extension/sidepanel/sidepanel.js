@@ -1800,8 +1800,6 @@ async function submitCommand(text, options = {}) {
       if (transcript) transcript.textContent = "Session reset. Ready for a new capture.";
     } else if (intent === "openDemo") {
       showToast("Opened the local storefront.");
-    } else if (intent === "openSite") {
-      showToast(`Opened ${response.host || "website"}.`);
     } else if (intent === "sync") {
       showToast("Run memory synced.");
     }
@@ -2599,8 +2597,8 @@ function bindEvents() {
       status.className = "tag form-history-status";
       status.textContent = entry.status === "submitted" ? "Submitted"
         : entry.status === "submission_unverified" ? "Check submission"
-        : entry.status === "fill_incomplete" ? "Fill incomplete"
-        : "Filled";
+          : entry.status === "fill_incomplete" ? "Fill incomplete"
+            : "Filled";
       head.append(title, status);
       row.appendChild(head);
 
@@ -2657,8 +2655,8 @@ function bindEvents() {
     if (summary) summary.textContent = locked
       ? "Your profile is locked. Unlock it below with your passphrase to edit or use its details."
       : count
-      ? `${count} detail${count === 1 ? "" : "s"} saved in this browser. Review each form before filling.`
-      : "Add your details once. They stay in this browser and are reused when you review forms.";
+        ? `${count} detail${count === 1 ? "" : "s"} saved in this browser. Review each form before filling.`
+        : "Add your details once. They stay in this browser and are reused when you review forms.";
     if (badge) badge.textContent = vaultState.unlocked && vaultState.passphrase && vaultState.data
       ? "Encrypted and unlocked"
       : vaultState.unlocked ? (count ? "Ready" : "Set up") : "Locked";

@@ -62,17 +62,17 @@
 
       <nav class="seg-tabs" id="workspace-tabs" role="tablist" aria-label="Webx Workspaces">
         <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
-        <button class="seg-tab active" id="tab-live" type="button" role="tab" data-tab="live" aria-selected="true"
-          tabindex="0" aria-controls="panel-live">Live</button>
-        <button class="seg-tab" id="tab-vault" type="button" role="tab" data-tab="vault" aria-selected="false"
-          tabindex="-1" aria-controls="panel-vault">Vault</button>
+        <button class="seg-tab active" id="tab-vault" type="button" role="tab" data-tab="vault" aria-selected="true"
+          tabindex="0" aria-controls="panel-vault">Apply</button>
+        <button class="seg-tab" id="tab-live" type="button" role="tab" data-tab="live" aria-selected="false"
+          tabindex="-1" aria-controls="panel-live">Live</button>
         <button class="seg-tab" id="tab-skills" type="button" role="tab" data-tab="skills" aria-selected="false"
           tabindex="-1" aria-controls="panel-skills">Skills</button>
       </nav>
     </div>
 
     <main class="content">
-      <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live">
+      <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live" hidden>
         <section class="card glass jarvis-stage" id="jarvis-stage-card" data-state="idle" aria-labelledby="jarvis-title">
           <div class="jarvis-header">
             <div class="jarvis-title-group">
@@ -584,7 +584,20 @@
         </details>
       </div>
 
-      <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault" hidden>
+      <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault">
+        <section class="card glass apply-welcome" aria-labelledby="apply-welcome-title">
+          <p class="apply-kicker">WEBX APPLY</p>
+          <h1 id="apply-welcome-title">Apply with your facts in control</h1>
+          <p class="field-note">Save your details once. Check the job source, review every suggested answer, then decide whether to submit.</p>
+          <ol class="apply-journey" aria-label="Application steps">
+            <li><span>1</span>Profile</li>
+            <li><span>2</span>Job link</li>
+            <li><span>3</span>Review</li>
+            <li><span>4</span>Submit</li>
+            <li><span>5</span>Receipt</li>
+          </ol>
+        </section>
+
         <section class="card glass" id="dropzone-card" aria-labelledby="dropzone-title">
           <div class="card-head">
             <h2 id="dropzone-title">File &amp; Paper Dropzone</h2>
