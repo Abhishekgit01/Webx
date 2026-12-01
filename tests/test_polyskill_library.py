@@ -238,3 +238,36 @@ def test_all_new_skills_in_extension() -> None:
                     ctx.close()
     finally:
         srv.shutdown()
+
+
+def test_policy_gate_allows_search_submit_and_blocks_consequential() -> None:
+    import subprocess
+    script = """
+      global.window = global;
+      global.self = global;
+      require('./webx-extension/policy.js');
+      require('./webx-extension/polyskill_trust.js');
+      const gate = new global.WebxPolicy.PolicyGate();
+      const trust = global.__polySkillTrust;
+      const assert = require('assert');
+
+      // Read-only search triggers MUST be allowed
+      for (const name of ['nav-search-submit-button', 'search-submit', 'Search']) {
+        const d = gate.evaluate({ action: 'click', targetRole: 'submit', targetName: name });
+        assert.strictEqual(d.decision, 'allow', 'Expected allow for ' + name + ', got ' + JSON.stringify(d));
+        const c = trust.enforceCapability(null, { site: 'amazon.in', action: 'search', targetName: name, targetRole: 'submit' });
+        assert.strictEqual(c.allowed, true, 'Expected trust allow for ' + name + ', got ' + JSON.stringify(c));
+      }
+
+      // Consequential / non-search submit MUST remain blocked
+      for (const name of ['Submit order', 'Buy Now', 'Proceed to Checkout', 'Submit']) {
+        const d = gate.evaluate({ action: 'click', targetRole: 'submit', targetName: name });
+        assert.strictEqual(d.decision, 'needs_approval', 'Expected needs_approval for ' + name + ', got ' + JSON.stringify(d));
+        const c = trust.enforceCapability(null, { site: 'amazon.in', action: 'search', targetName: name, targetRole: 'submit' });
+        assert.strictEqual(c.allowed, false, 'Expected trust block for ' + name);
+        assert.strictEqual(c.guardianPinRequired, true, 'Expected guardianPinRequired for ' + name);
+      }
+      console.log('OK');
+    """
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"PolicyGate check failed: {res.stderr}\n{res.stdout}"

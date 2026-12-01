@@ -151,13 +151,26 @@
     });
   }
 
-  function isConsequential(manifest, targetName) {
-    const words = (manifest && manifest.consequentialActions) || DEFAULT_MANIFESTS.cheapest_under.consequentialActions;
+  const TRUE_CONSEQUENTIAL_RE = /\b(?:buy|pay|checkout|purchase|order|delete|remove|destroy|transfer|withdraw|publish|send|post|confirm|apply|register|sign\s*up|subscribe|unsubscribe|login|log\s*in|sign\s*in|password)\b/i;
+
+  function isReadOnlySearchTrigger(targetName, isSearchSubmit = false) {
     const low = String(targetName || "").toLowerCase();
-    return words.some((w) => low.includes(String(w).toLowerCase()));
+    if (TRUE_CONSEQUENTIAL_RE.test(low)) return false;
+    return Boolean(isSearchSubmit) || /\bsearch\b|search[-_]submit|nav-search-submit/i.test(low);
   }
 
-  function enforceCapability(manifest, { site = "", action = "", targetName = "", targetRole = "", piiFieldsRequested = [], skill = "" } = {}) {
+  function isConsequential(manifest, targetName, isSearchSubmit = false) {
+    const words = (manifest && manifest.consequentialActions) || DEFAULT_MANIFESTS.cheapest_under.consequentialActions;
+    const low = String(targetName || "").toLowerCase();
+    const searchSafe = isReadOnlySearchTrigger(low, isSearchSubmit);
+    return words.some((w) => {
+      const kw = String(w).toLowerCase();
+      if (kw === "submit" && searchSafe) return false;
+      return low.includes(kw);
+    });
+  }
+
+  function enforceCapability(manifest, { site = "", action = "", targetName = "", targetRole = "", isSearchSubmit = false, piiFieldsRequested = [], skill = "" } = {}) {
     const mf = manifest || DEFAULT_MANIFESTS[skill] || DEFAULT_MANIFESTS.cheapest_under;
     if (!domainAllowed(mf.allowedDomains, site)) {
       return { allowed: false, reason: "domain_not_allowed", guardianPinRequired: false };
@@ -181,12 +194,13 @@
         initialGoalOrigins: [root.location ? root.location.origin : ""],
         targetRole: targetRole || "button",
         targetName,
+        isSearchSubmit: isReadOnlySearchTrigger(targetName, isSearchSubmit),
       });
       if (dec.decision !== "allow") {
         return { allowed: false, reason: dec.reason || "policy_gate_blocked", guardianPinRequired: true, policyDecision: dec };
       }
     }
-    if (isConsequential(mf, targetName)) {
+    if (isConsequential(mf, targetName, isSearchSubmit)) {
       return { allowed: false, reason: "consequential_action_requires_guardian_pin", guardianPinRequired: true };
     }
     return { allowed: true, guardianPinRequired: false };

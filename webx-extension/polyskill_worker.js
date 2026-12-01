@@ -242,8 +242,9 @@
           ctx: {
             site,
             action: actionName,
-            targetName: isCustom ? ((customSteps[stepIdx].target && (customSteps[stepIdx].target.name || customSteps[stepIdx].target.text || customSteps[stepIdx].target.ariaLabel)) || customSteps[stepIdx].label || "") : "",
+            targetName: isCustom ? ((customSteps[stepIdx].target && (customSteps[stepIdx].target.name || customSteps[stepIdx].target.text || customSteps[stepIdx].target.ariaLabel || customSteps[stepIdx].target.id)) || customSteps[stepIdx].label || "") : "",
             targetRole: isCustom ? ((customSteps[stepIdx].target && customSteps[stepIdx].target.role) || "button") : "button",
+            isSearchSubmit: Boolean(isCustom && customSteps[stepIdx].target && customSteps[stepIdx].target.isSearchSubmit),
             skill,
           },
         }).catch(() => ({ allowed: true }));

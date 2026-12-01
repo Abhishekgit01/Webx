@@ -109,6 +109,18 @@
     const name = ariaLabel || lbl || placeholder || text || title || (tag === "select" ? wrapLbl : "") || nameAttr || id;
     const hrefPath = tag === "a" && el.getAttribute("href") ? cleanHrefPath(el.getAttribute("href")) : "";
     const testId = norm(el.getAttribute("data-testid") || el.getAttribute("data-test-id"));
+    const clsStr = typeof el.className === "string" ? el.className : "";
+    const descBlob = `${id} ${nameAttr} ${ariaLabel} ${title} ${text} ${clsStr}`;
+    const form = el.closest ? el.closest("form") : null;
+    const isSearchForm = Boolean(
+      form && (
+        String(form.getAttribute("role") || "").toLowerCase() === "search" ||
+        (String(form.getAttribute("method") || "get").toLowerCase() === "get" &&
+          form.querySelector && form.querySelector('input[type="search"], input[name="k"], input[name="q"], input[name="search_query"], input[name*="search" i]'))
+      )
+    );
+    const trueConseq = /\b(?:buy|pay|checkout|purchase|order|delete|remove|destroy|transfer|withdraw|publish|send|post|confirm|apply|register|sign\s*up|subscribe|unsubscribe|login|log\s*in|sign\s*in|password)\b/i;
+    const isSearchSubmit = !trueConseq.test(descBlob) && (/search/i.test(descBlob) || isSearchForm);
     const out = {
       tag,
       role,
@@ -121,6 +133,7 @@
       id,
       hrefPath,
       testId,
+      ...(isSearchSubmit ? { isSearchSubmit: true } : {}),
       cssSelector: compactCssSelector(el),
       nearHeading: nearbyHeadingOf(el),
       nearby: nearbyTextOf(el),

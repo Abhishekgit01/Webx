@@ -71,6 +71,7 @@
       targetRole = "",
       targetName = "",
       targetType = "",
+      isSearchSubmit = false,
       taintedInputs = [],
       payloadText = "",
       fields = null,
@@ -201,8 +202,16 @@
       }
 
       const paidOrSubscriptionRe = /\b(?:join|membership|super\s*thanks|premium|subscribe)\b|\bbuy\b/i;
+      const trueConsequentialRe = /\b(?:buy|pay|checkout|purchase|order|delete|remove|destroy|transfer|withdraw|publish|send|post|confirm|apply|register|sign\s*up|subscribe|unsubscribe|login|log\s*in|sign\s*in|password)\b/i;
+      const isReadOnlySearchSubmit = !trueConsequentialRe.test(targetLabel) && (
+        Boolean(isSearchSubmit) || /\bsearch\b|search[-_]submit|nav-search-submit/i.test(targetLabel)
+      );
       if (act === "submit" || act === "click" || ["button", "submit"].includes(String(targetRole || "").toLowerCase())) {
-        if (act === "submit" || this.irreversible.some((kw) => targetLabel.includes(kw)) || paidOrSubscriptionRe.test(targetLabel)) {
+        const matchedIrrev = this.irreversible.some((kw) => {
+          if (kw === "submit" && isReadOnlySearchSubmit) return false;
+          return targetLabel.includes(kw);
+        });
+        if ((act === "submit" && !isReadOnlySearchSubmit) || matchedIrrev || paidOrSubscriptionRe.test(targetLabel)) {
           return {
             decision: "needs_approval",
             reason: `Needs your approval (!): irreversible action '${targetName || act}' on ${tOrigin || "current page"}.`,

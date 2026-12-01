@@ -116,10 +116,23 @@
     });
   }
 
-  function isConsequential(manifest, targetName) {
+  const TRUE_CONSEQUENTIAL_RE = /\b(?:buy|pay|checkout|purchase|order|delete|remove|destroy|transfer|withdraw|publish|send|post|confirm|apply|register|sign\s*up|subscribe|unsubscribe|login|log\s*in|sign\s*in|password)\b/i;
+
+  function isReadOnlySearchTrigger(targetName, isSearchSubmit = false) {
+    const low = String(targetName || "").toLowerCase();
+    if (TRUE_CONSEQUENTIAL_RE.test(low)) return false;
+    return Boolean(isSearchSubmit) || /\bsearch\b|search[-_]submit|nav-search-submit/i.test(low);
+  }
+
+  function isConsequential(manifest, targetName, isSearchSubmit = false) {
     const words = (manifest && manifest.consequentialActions) || DEFAULT_MANIFESTS.cheapest_under.consequentialActions;
     const low = String(targetName || "").toLowerCase();
-    return words.some((w) => low.includes(String(w).toLowerCase()));
+    const searchSafe = isReadOnlySearchTrigger(low, isSearchSubmit);
+    return words.some((w) => {
+      const kw = String(w).toLowerCase();
+      if (kw === "submit" && searchSafe) return false;
+      return low.includes(kw);
+    });
   }
 
   function enforceCapability(manifest, { site = "", action = "", targetName = "", targetRole = "", piiFieldsRequested = [] } = {}) {
