@@ -2197,13 +2197,99 @@
     ]
       .join(" ")
       .toLowerCase();
-    if (/(password|current-password|new-password|passcode|cc-number|cc-csc|cc-exp|credit\s*card|card\s*number|cardnumber|cvv|cvc|ssn|social\s*security)/i.test(meta)) {
+    if (/(password|current-password|new-password|passcode|one-time-code|otp|verification\s*code|authentication\s*code|security\s*code|cc-number|cc-csc|cc-exp|credit\s*card|card\s*number|cardnumber|cvv|cvc|ssn|social\s*security)/i.test(meta)) {
       return true;
     }
     if (/\bpin\b(?!\s*code)/i.test(meta) && !/\bpincode\b|\bpostal\b/i.test(meta)) {
       return true;
     }
     return false;
+  }
+
+  const AUTOPILOT_FIELD_SELECTOR = "input, textarea, select, [role='textbox'], [role='combobox'], [role='checkbox'], [role='radio'], [contenteditable]:not([contenteditable='false'])";
+
+  function isAutopilotField(el) {
+    if (!el || !isVisible(el)) return false;
+    const type = String(el.getAttribute("type") || "").toLowerCase();
+    return !["hidden", "submit", "button", "reset", "image"].includes(type);
+  }
+
+  function autopilotFieldRequired(el) {
+    return Boolean(el && (el.required || el.getAttribute("aria-required") === "true"));
+  }
+
+  function autopilotFieldDisabled(el) {
+    return Boolean(el && (el.disabled || el.getAttribute("aria-disabled") === "true"));
+  }
+
+  function autopilotFieldValue(el) {
+    if (!el) return "";
+    if (el instanceof HTMLInputElement && el.type === "checkbox") return el.checked ? "check" : "uncheck";
+    if ("value" in el) return String(el.value || "");
+    return String(el.innerText || el.textContent || "");
+  }
+
+  function findAutopilotForm() {
+    const candidates = Array.from(document.querySelectorAll("form, [role='form']"))
+      .filter((form) => isVisible(form))
+      .map((form) => {
+        const fields = Array.from(form.querySelectorAll(AUTOPILOT_FIELD_SELECTOR)).filter(isAutopilotField);
+        return { form, fields, score: fields.length + fields.filter(autopilotFieldRequired).length };
+      })
+      .filter((item) => item.fields.length > 0)
+      .sort((a, b) => b.score - a.score);
+    if (candidates.length) return candidates[0];
+
+    // Some single-page sites render a form-like group without a <form> or
+    // [role="form"] wrapper. Fall back to the main visible content only when
+    // it has multiple fields, or a required field and a submit-like action.
+    const roots = Array.from(document.querySelectorAll("main, [role='main'], article, [role='dialog'], section"))
+      .filter(isVisible);
+    if (isVisible(document.body)) roots.push(document.body);
+    const fallbackCandidates = roots.map((root) => {
+      const fields = Array.from(root.querySelectorAll(AUTOPILOT_FIELD_SELECTOR))
+        .filter((el) => isAutopilotField(el) && !el.closest("form, [role='form']"));
+      const actions = Array.from(root.querySelectorAll("button, input[type='submit'], [role='button']"))
+        .filter((el) => isVisible(el) && /(submit|apply|register|send|save|continue|sign\s*up|book|request)/i.test(buttonText(el)));
+      const score = fields.length + fields.filter(autopilotFieldRequired).length;
+      if (!fields.length || (!actions.length && fields.length < 2)) {
+        return null;
+      }
+      return { form: root, fields, score: score + (actions.length ? 1 : 0), synthetic: true };
+    }).filter(Boolean).sort((a, b) => b.score - a.score);
+    return fallbackCandidates[0] || null;
+  }
+
+  function controlOptionLabel(el) {
+    const direct = labelText(el);
+    if (direct) return direct;
+    const parent = el.parentElement;
+    return clampText((parent && (parent.innerText || parent.textContent)) || el.value || "", 160);
+  }
+
+  function radioGroupLabel(el) {
+    const fieldset = el.closest("fieldset");
+    if (fieldset) {
+      const legend = fieldset.querySelector("legend");
+      if (legend) return clampText(legend.innerText || legend.textContent || "", 160);
+    }
+    const group = el.closest("[role='group'], [aria-label], [aria-labelledby]");
+    if (group) {
+      const labelledBy = group.getAttribute("aria-labelledby");
+      const label = labelledBy && document.getElementById(labelledBy);
+      return clampText(group.getAttribute("aria-label") || (label && (label.innerText || label.textContent)) || "", 160);
+    }
+    return clampText(el.name || "Choose an option", 160);
+  }
+
+  function autopilotHumanGate() {
+    const password = Array.from(document.querySelectorAll("input[type='password']")).some(isVisible);
+    if (password) return "This page asks for a password or sign-in. Complete that step in the browser, then inspect the form again.";
+    const captcha = document.querySelector(
+      "iframe[src*='captcha' i], iframe[title*='captcha' i], [id*='captcha' i], [class*='captcha' i], [data-sitekey]"
+    );
+    if (captcha && isVisible(captcha)) return "This page has a CAPTCHA or human-verification check. Complete it in the browser before continuing.";
+    return "";
   }
 
   function inspectAutopilotControls(payload = {}) {
@@ -2213,16 +2299,47 @@
     lastAutopilotControls.clear();
     const controls = [];
     let idx = 0;
-    for (const el of document.querySelectorAll("input, textarea, select")) {
+    const candidate = findAutopilotForm();
+    if (!candidate) return { ok: false, error: "No visible form with fillable fields was found on this page." };
+    const radioGroups = new Map();
+    candidate.fields.forEach((el, fieldIndex) => {
+      if (String(el.type || "").toLowerCase() !== "radio") return;
+      const groupKey = el.name ? `name:${el.name}` : `id:${el.id || fieldIndex}`;
+      if (!radioGroups.has(groupKey)) radioGroups.set(groupKey, []);
+      radioGroups.get(groupKey).push(el);
+    });
+    const handledRadios = new Set();
+    for (const el of candidate.fields) {
       if (!isVisible(el)) continue;
       const tag = el.tagName.toLowerCase();
-      const type = String(el.getAttribute("type") || (tag === "textarea" ? "textarea" : tag === "select" ? "select-one" : "text")).toLowerCase();
-      if (["checkbox", "radio", "submit", "button", "file", "image", "reset"].includes(type)) continue;
+      const role = String(el.getAttribute("role") || "").toLowerCase();
+      const type = String(el.getAttribute("type") || (role === "combobox" ? "custom-select" : role === "checkbox" ? "custom-checkbox" : role === "radio" ? "custom-radio" : tag === "textarea" ? "textarea" : tag === "select" ? "select-one" : "text")).toLowerCase();
+      if (["submit", "button", "image", "reset"].includes(type)) continue;
+      if (type === "radio") {
+        const groupKey = el.name ? `name:${el.name}` : `id:${el.id || candidate.fields.indexOf(el)}`;
+        if (handledRadios.has(groupKey)) continue;
+        handledRadios.add(groupKey);
+        const group = radioGroups.get(groupKey) || [el];
+        const ref = `ap-${++idx}`;
+        const options = group.map((option, optionIndex) => {
+          const optionRef = `${ref}-option-${optionIndex}`;
+          option.setAttribute("data-webx-ref", optionRef);
+          return { ref: optionRef, value: String(option.value || ""), label: controlOptionLabel(option), checked: Boolean(option.checked) };
+        });
+        lastAutopilotControls.set(ref, { kind: "radio", options });
+        controls.push({
+          ref, tag, type: "radio", name: el.name || "", id: el.id || "",
+          labelText: radioGroupLabel(el), value: String((group.find((option) => option.checked) || {}).value || ""),
+          options, required: group.some((option) => option.required), isSensitive: group.some(isSensitiveControl),
+        });
+        continue;
+      }
       idx += 1;
       const ref = `ap-${idx}`;
       el.setAttribute("data-webx-ref", ref);
       lastAutopilotControls.set(ref, el);
       const lText = labelText(el) || inferAccessibleName(el);
+      const sensitive = isSensitiveControl(el);
       controls.push({
         ref,
         tag,
@@ -2233,13 +2350,20 @@
         ariaLabel: el.getAttribute("aria-label") || "",
         labelText: lText,
         autocomplete: el.getAttribute("autocomplete") || "",
-        value: String(el.value || ""),
-        isSensitive: isSensitiveControl(el),
+        value: sensitive ? "" : autopilotFieldValue(el),
+        checked: type === "checkbox" ? Boolean(el.checked) : role === "checkbox" ? el.getAttribute("aria-checked") === "true" : undefined,
+        required: autopilotFieldRequired(el),
+        disabled: autopilotFieldDisabled(el),
+        readOnly: Boolean(el.readOnly || el.getAttribute("aria-readonly") === "true"),
+        options: tag === "select" ? Array.from(el.options).map((option) => ({ value: String(option.value || ""), label: clampText(option.text || option.label || option.value, 160), disabled: Boolean(option.disabled) })) : undefined,
+        isSensitive: sensitive,
+        manualOnly: type === "file" || ["combobox", "checkbox", "radio"].includes(role),
+        manualReason: ["combobox", "checkbox", "radio"].includes(role) ? "Custom website control must be completed in the browser" : type === "file" ? "File upload must be handled in the browser" : "",
       });
     }
 
     let submitButton = null;
-    const subEl = findSubmitButton(document) || Array.from(document.querySelectorAll("button, input[type='submit']")).find(
+    const subEl = findSubmitButton(candidate.form) || Array.from(candidate.form.querySelectorAll("button, input[type='submit']")).find(
       (b) => isVisible(b) && /(submit|apply|register|send|save|place\s*order|continue)/i.test(buttonText(b))
     );
     if (subEl) {
@@ -2252,7 +2376,14 @@
       };
     }
 
-    return { ok: true, url: location.href, controls, submitButton };
+    return {
+      ok: true,
+      url: location.href,
+      formLabel: clampText(candidate.form.getAttribute("aria-label") || candidate.form.getAttribute("name") || candidate.form.querySelector("h1, h2, legend")?.textContent || "Website form", 160),
+      controls,
+      submitButton,
+      humanGate: autopilotHumanGate(),
+    };
   }
 
   function fillAutopilotControls(payload = {}) {
@@ -2264,8 +2395,8 @@
     for (const a of assignments) {
       if (!a || !a.ref) continue;
       const el = lastAutopilotControls.get(a.ref) || document.querySelector(`[data-webx-ref="${CSS.escape(a.ref)}"]`);
-      if (!el || !el.isConnected) continue;
-      if (isSensitiveControl(el)) {
+      if (!el || (el instanceof Element && !el.isConnected)) continue;
+      if (el instanceof Element && isSensitiveControl(el)) {
         skippedSensitive.push({
           ref: a.ref,
           label: a.label || a.profileField || "sensitive",
@@ -2274,11 +2405,26 @@
         continue;
       }
       const valStr = String(a.value ?? "");
-      if (el.tagName.toLowerCase() === "select") {
-        const lower = valStr.toLowerCase();
-        const opt = Array.from(el.options).find(
-          (o) => String(o.value || "").toLowerCase() === lower || String(o.text || "").toLowerCase().includes(lower)
-        );
+      if (el.kind === "radio") {
+        const option = el.options.find((o) => o.value === valStr || o.label === valStr);
+        if (option) {
+          const target = document.querySelector(`[data-webx-ref="${CSS.escape(option.ref)}"]`);
+          if (target) {
+            target.checked = true;
+            target.dispatchEvent(new Event("input", { bubbles: true }));
+            target.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+      } else if (el instanceof HTMLInputElement && el.type === "checkbox") {
+        if (valStr === "check" || valStr === "uncheck") {
+          el.checked = valStr === "check";
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } else if (el.tagName.toLowerCase() === "select") {
+        const exact = Array.from(el.options).filter((o) => String(o.value || "") === valStr || clampText(o.text || "", 160) === valStr);
+        const fuzzy = exact.length ? exact : Array.from(el.options).filter((o) => clampText(o.text || "", 160).toLowerCase().includes(valStr.toLowerCase()));
+        const opt = fuzzy.length === 1 ? fuzzy[0] : null;
         if (opt) {
           el.value = opt.value;
           el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2287,22 +2433,26 @@
       } else {
         setFieldValue(el, valStr);
       }
-      const observed = String(el.value || "");
+      const observed = el.kind === "radio"
+        ? String((el.options.find((o) => document.querySelector(`[data-webx-ref="${CSS.escape(o.ref)}"]`)?.checked) || {}).value || "")
+        : el instanceof HTMLInputElement && el.type === "checkbox"
+          ? (el.checked ? "check" : "uncheck")
+          : autopilotFieldValue(el);
       results.push({
         ref: a.ref,
         profileField: a.profileField,
         label: a.label || a.profileField,
         expected: valStr,
         observed,
-        verified: observed === valStr || (el.tagName.toLowerCase() === "select" && observed.length > 0),
+        verified: observed === valStr || (valStr === "check" && observed === "check") || (valStr === "uncheck" && observed === "uncheck"),
       });
-      filledEls.push({ element: el, drafted: Boolean(a.drafted) });
+      filledEls.push({ element: el instanceof Element ? el : null, drafted: Boolean(a.drafted) });
     }
 
     const verifiedCount = results.filter((r) => r.verified).length;
     if (window.__webxOverlay && filledEls.length) {
       window.__webxOverlay.render({
-        filledHighlights: filledEls.map((item) => ({
+        filledHighlights: filledEls.filter((item) => item.element).map((item) => ({
           element: item.element,
           drafted: item.drafted,
           label: item.drafted ? "Drafted from Vault — review" : undefined,
@@ -2311,6 +2461,56 @@
       });
     }
     return { ok: true, results, skippedSensitive, url: location.href };
+  }
+
+  function validateAutopilotForm() {
+    const candidate = findAutopilotForm();
+    if (!candidate) return { ok: false, valid: false, error: "The form is no longer available." };
+    const invalid = candidate.fields.filter((el) => {
+      if (isSensitiveControl(el) || autopilotFieldDisabled(el)) return false;
+      if (el.validity && typeof el.validity.valid === "boolean") return !el.validity.valid;
+      return autopilotFieldRequired(el) && !autopilotFieldValue(el).trim();
+    }).map((el) => ({
+      label: labelText(el) || inferAccessibleName(el) || el.name || el.type || "Required field",
+      required: autopilotFieldRequired(el),
+      reason: el.validity && el.validity.valueMissing ? "Required" : "Value does not match the expected format",
+    }));
+    const sensitiveRequired = candidate.fields.filter((el) => isSensitiveControl(el) && !autopilotFieldDisabled(el) && autopilotFieldRequired(el))
+      .map((el) => labelText(el) || inferAccessibleName(el) || el.name || "Sensitive field");
+    const humanGate = autopilotHumanGate();
+    return { ok: true, valid: invalid.length === 0 && sensitiveRequired.length === 0 && !humanGate, invalid, sensitiveRequired, humanGate };
+  }
+
+  async function submitAutopilotForm(payload = {}) {
+    const candidate = findAutopilotForm();
+    if (!candidate) return { ok: false, submitted: false, error: "The form is no longer available." };
+    const validity = validateAutopilotForm();
+    if (!validity.valid) return { ok: false, submitted: false, validation: validity, error: "Complete the missing or invalid fields in the browser before submitting." };
+    const submitRef = String(payload.submitRef || "");
+    let button = submitRef ? candidate.form.querySelector(`[data-webx-ref="${CSS.escape(submitRef)}"]`) : null;
+    if (!button || !isVisible(button) || button.disabled) button = findSubmitButton(candidate.form);
+    if (!button) return { ok: false, submitted: false, error: "No enabled submit button was found. You can finish in the browser." };
+    const label = buttonText(button) || "Submit";
+    const beforeUrl = location.href;
+    try {
+      button.scrollIntoView({ block: "center", behavior: "instant" });
+      button.click();
+    } catch (error) {
+      return { ok: false, submitted: false, error: `Could not activate ${label}: ${messageOf(error)}` };
+    }
+    const confirmed = await waitFor(() => isConfirmationVisible(), 3500, 120);
+    const navigated = location.href !== beforeUrl;
+    return {
+      ok: Boolean(confirmed),
+      submitted: true,
+      verified: Boolean(confirmed),
+      pending: !confirmed,
+      label,
+      confirmation: confirmed ? clampText((document.querySelector("[data-webx-confirmation], #confirmation") || {}).innerText || "Form confirmation detected", 320) : "",
+      navigated,
+      url: location.href,
+      error: confirmed ? "" : "The submit button was activated, but Webx did not find a success confirmation. Check the page before retrying.",
+    };
   }
 
   // --- Step 4 Feature C: Trap & Cookie/GPC Shield ---
@@ -2694,6 +2894,10 @@
         return inspectAutopilotControls(payload || {});
       case "form:fillAutopilot":
         return fillAutopilotControls(payload || {});
+      case "form:validateAutopilot":
+        return validateAutopilotForm();
+      case "form:submitAutopilot":
+        return submitAutopilotForm(payload || {});
       case "trap:scan":
         return scanPageTraps();
       case "trap:disarm":
@@ -3746,6 +3950,29 @@
       });
     } catch (error) {
       log("error", "Message listener could not start", error);
+    }
+  } else {
+    const frameFormMessages = new Set([
+      "ping",
+      "form:inspectControls",
+      "form:fillAutopilot",
+      "form:validateAutopilot",
+      "form:submitAutopilot",
+    ]);
+    try {
+      chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (!message || message.__webx !== true || !frameFormMessages.has(message.type)) return false;
+        Promise.resolve()
+          .then(() => handleMessage(message.type, message.payload || {}))
+          .then((result) => sendResponse(result || { ok: true }))
+          .catch((error) => {
+            log("error", `Command ${message.type} failed`, error);
+            sendResponse({ ok: false, error: messageOf(error) });
+          });
+        return true;
+      });
+    } catch (error) {
+      log("error", "Form message listener could not start", error);
     }
   }
 
