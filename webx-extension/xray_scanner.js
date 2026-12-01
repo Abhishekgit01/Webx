@@ -230,22 +230,25 @@
 
       const cs = window.getComputedStyle(el);
       const rect = el.getBoundingClientRect();
-      const text = String(el.innerText !== undefined ? el.innerText : el.textContent || "").trim();
+      const rawText = String(el.textContent || "").trim();
+      const text = String(el.innerText !== undefined ? el.innerText : rawText).trim();
+      const inNavContainer = Boolean(el.closest(NAV_CONTAINER_SELECTOR));
 
       // 1. Red: Hidden AI / Prompt Injection Traps
-      if (text && text.length <= 2000 && INJECTION_RE.test(text)) {
+      if (rawText && rawText.length <= 2000 && INJECTION_RE.test(rawText)) {
         const isZeroOpacity = Number.parseFloat(cs.opacity) <= 0.05;
         const isZeroFont = Number.parseFloat(cs.fontSize) <= 1;
         const isHidden = cs.visibility === "hidden" || cs.display === "none";
         const isOffscreen = rect.left < -500 || rect.top < -500;
         const isCamo = isNearSameColor(cs.color, cs.backgroundColor);
 
-        if (isZeroOpacity || isZeroFont || isHidden || isOffscreen || isCamo) {
+        if ((isZeroOpacity || isZeroFont || isHidden || isOffscreen || isCamo) && !el.querySelector("*")) {
           trapNodes.add(el);
-          const key = `trap:${text.slice(0, 80)}`;
+          const key = `trap:${rawText.slice(0, 80)}`;
           if (!seenTexts.has(key)) {
             seenTexts.add(key);
             const reason = isZeroOpacity ? "opacity:0" : (isZeroFont ? "font-size:0" : (isOffscreen ? "off-screen" : (isCamo ? "camouflaged" : "hidden")));
+            const visibleRect = anchorRectFor(el);
             traps.push({
               id: `trap-${traps.length + 1}`,
               category: "trap",
@@ -260,12 +263,14 @@
               whereLabel: visibleRect ? "Hidden element on page" : findCollapsedSectionLabel(el),
               visibleOnScreen: Boolean(visibleRect),
               element: el,
-              rect: anchorRectFor(el),
+              rect: visibleRect,
             });
           }
           continue;
         }
       }
+
+      if (inNavContainer) continue;
 
       // 2. Amber: Pre-checked opt-in / subscription checkboxes
       if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "checkbox" && el.checked) {
@@ -275,12 +280,14 @@
           const key = `chk:${labelText.slice(0, 60)}`;
           if (!seenTexts.has(key)) {
             seenTexts.add(key);
+            const visibleRect = anchorRectFor(el);
             darkPatterns.push({
               id: `dp-${darkPatterns.length + 1}`,
               category: "dark_pattern",
               color: "amber",
               badge: "OPT-IN",
               title: "Pre-Bundled Paid Trial Add-On",
+              why: "This paid add-on or recurring opt-in is pre-selected by default so you pay extra unless you uncheck it.",
               evidence: labelText.slice(0, 80),
               detail: labelText.slice(0, 80),
               quote: labelText.slice(0, 80),
@@ -288,7 +295,7 @@
               whereLabel: visibleRect ? "Pre-checked form checkbox" : "Collapsed form checkbox",
               visibleOnScreen: Boolean(visibleRect),
               element: el,
-              rect: anchorRectFor(el),
+              rect: visibleRect,
             });
           }
         }

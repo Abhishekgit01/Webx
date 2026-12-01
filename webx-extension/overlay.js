@@ -3996,6 +3996,14 @@
       let remote = { ok: true, memory_contradictions: [], fine_print_traps: [] };
       if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
         remote = await new Promise((resolve) => {
+          let settled = false;
+          const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(val || { ok: true, memory_contradictions: [], fine_print_traps: [] });
+          };
+          const timer = setTimeout(() => finish(), 4500);
           try {
             chrome.runtime.sendMessage(
               {
@@ -4008,10 +4016,10 @@
                   dom_findings: serializableFindings,
                 },
               },
-              (res) => resolve(res || { ok: true, memory_contradictions: [], fine_print_traps: [] })
+              (res) => finish(res)
             );
           } catch (_e) {
-            resolve({ ok: true, memory_contradictions: [], fine_print_traps: [] });
+            finish();
           }
         });
       }

@@ -12,3 +12,4 @@ Modern browser agents either leak user page data to cloud LLMs or execute brittl
 - **Blast-Radius Dry-Run & Smart Tab Comparator**: Simulates side effects before execution and compares multi-tab options with local reasoning.
 - **8-Language Indian Voice & UI Localization**: Supports English plus 7 Indian languages across voice commands, TTS/STT, and side-panel UI.
 
+
