@@ -77,6 +77,7 @@
         "superpowers_ui.js",
         "voice_blob.js",
         "lens_canvas.js",
+        "xray_scanner.js",
         "dry_run.js",
         "prereq_graph.js",
         "overlay.js",

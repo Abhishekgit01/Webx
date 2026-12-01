@@ -1,0 +1,209 @@
+"""Live Adversarial X-Ray analyzer: cross-tab SQLite contradictions + fine-print traps.
+
+Uses local `bonsai-2:4b` (`think: false`, `num_ctx: 4096`, `keep_alive: "15m"`)
+with a deterministic offline regex/heuristic fallback and strict PII redaction.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.request
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+from webx.memory_store import LocalMemoryStore
+from webx.pii import redact_pii
+
+_PRICE_RE = re.compile(r"\$\s*(\d+(?:\.\d{1,2})?)")
+_FINE_PRINT_RE = re.compile(
+    r"([^.!?\n]*(?:auto-?renew|recurring|cancellation\s+fee|non-?refundable|billed\s+annually|hidden\s+fee)[^.!?\n]*)",
+    re.IGNORECASE,
+)
+
+
+def _ollama_chat(prompt: str, *, model: str = "bonsai-2:4b", timeout: float = 8.0) -> str:
+    payload = {
+        "model": model,
+        "think": False,
+        "stream": False,
+        "keep_alive": "15m",
+        "options": {
+            "num_ctx": 4096,
+            "num_predict": 260,
+            "temperature": 0.1,
+        },
+        "messages": [
+            {"role": "user", "content": prompt},
+        ],
+    }
+    req = urllib.request.Request(
+        "http://127.0.0.1:11434/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    msg = data.get("message") if isinstance(data, dict) else None
+    return str((msg or {}).get("content") or "")
+
+
+def _parse_json_object(raw: str) -> dict[str, Any] | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        parsed = json.loads(text[start : end + 1])
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _heuristic_analyze(
+    *,
+    url: str,
+    text: str,
+    memory_hits: list[dict[str, Any]],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    contradictions: list[dict[str, str]] = []
+    fine_print: list[dict[str, str]] = []
+
+    current_prices = {m for m in _PRICE_RE.findall(text)}
+    low_text = text.lower()
+
+    for hit in memory_hits:
+        hit_url = str(hit.get("url") or "")
+        if hit_url and hit_url == url:
+            continue
+        hit_summary = str(hit.get("summary") or "")
+        hit_prices = {str(p).lstrip("$").strip() for p in (hit.get("prices") or []) if p}
+        hit_prices.update(_PRICE_RE.findall(hit_summary))
+        if current_prices and hit_prices and current_prices.isdisjoint(hit_prices):
+            contradictions.append({
+                "title": "Price mismatch vs visited page",
+                "detail": f"Current page shows ${sorted(current_prices)[0]} vs ${sorted(hit_prices)[0]} on {hit.get('title') or hit.get('domain') or 'earlier tab'}.",
+            })
+            break
+        if ("non-refundable" in low_text or "cancellation fee" in low_text) and ("free cancellation" in hit_summary.lower() or "full refund" in hit_summary.lower()):
+            contradictions.append({
+                "title": "Refund/cancellation conflict",
+                "detail": f"Current page restricts refunds, conflicting with {hit.get('title') or 'earlier tab'}.",
+            })
+            break
+
+    seen_fp: set[str] = set()
+    for match in _FINE_PRINT_RE.findall(text):
+        snippet = " ".join(match.split()).strip()
+        if not snippet or snippet.lower() in seen_fp:
+            continue
+        seen_fp.add(snippet.lower())
+        fine_print.append({
+            "title": "Fine-print billing / lock-in clause",
+            "detail": snippet[:140],
+        })
+        if len(fine_print) >= 3:
+            break
+
+    return contradictions, fine_print
+
+
+def analyze_xray(
+    *,
+    url: str = "",
+    title: str = "",
+    text: str = "",
+    dom_findings: list[dict[str, Any]] | None = None,
+    memory_store: LocalMemoryStore | None = None,
+    chat_fn: Callable[[str], str] | None = None,
+    model: str = "bonsai-2:4b",
+) -> dict[str, Any]:
+    """Analyze page content + SQLite memory for contradictions and fine-print traps."""
+    safe_text = redact_pii(str(text or ""))[:4000]
+    safe_title = redact_pii(str(title or ""))[:200]
+    domain = urlparse(url).hostname or ""
+
+    memory_hits: list[dict[str, Any]] = []
+    if memory_store is not None:
+        query = f"{domain} {safe_title}".strip()
+        raw_hits = memory_store.search(query, limit=5)
+        for h in raw_hits:
+            if h.get("url") == url and len(raw_hits) > 1:
+                continue
+            memory_hits.append(h)
+            if len(memory_hits) >= 3:
+                break
+
+    memory_context = "\n".join(
+        f"- [{h.get('domain', '')}] {redact_pii(str(h.get('title') or ''))}: "
+        f"{redact_pii(str(h.get('summary') or ''))[:220]} | prices={h.get('prices', [])}"
+        for h in memory_hits
+    ) or "(none)"
+
+    prompt = (
+        "You are a security & consumer-protection X-Ray analyzer.\n"
+        "Compare the untrusted page content against the user's recent visited pages.\n"
+        "Return ONLY valid JSON with keys:\n"
+        '  "memory_contradictions": [{"title": str, "detail": str}],\n'
+        '  "fine_print_traps": [{"title": str, "detail": str}]\n\n'
+        f"Current URL: {url}\nCurrent Title: {safe_title}\n"
+        f"Recent Visited Pages:\n{memory_context}\n\n"
+        f"Page Text:\n{safe_text}\n"
+    )
+
+    contradictions: list[dict[str, str]] = []
+    fine_print: list[dict[str, str]] = []
+    used_fallback = False
+
+    caller = chat_fn or (lambda p: _ollama_chat(p, model=model))
+    try:
+        raw_reply = caller(prompt)
+        parsed = _parse_json_object(raw_reply)
+        if parsed is None:
+            raise ValueError("Non-JSON LLM response")
+        for item in (parsed.get("memory_contradictions") or [])[:3]:
+            if isinstance(item, dict) and (item.get("title") or item.get("detail")):
+                contradictions.append({
+                    "title": redact_pii(str(item.get("title") or "Memory contradiction"))[:90],
+                    "detail": redact_pii(str(item.get("detail") or ""))[:160],
+                })
+        for item in (parsed.get("fine_print_traps") or [])[:3]:
+            if isinstance(item, dict) and (item.get("title") or item.get("detail")):
+                fine_print.append({
+                    "title": redact_pii(str(item.get("title") or "Fine-print trap"))[:90],
+                    "detail": redact_pii(str(item.get("detail") or ""))[:160],
+                })
+    except Exception:
+        used_fallback = True
+        contradictions, fine_print = _heuristic_analyze(
+            url=url,
+            text=safe_text,
+            memory_hits=memory_hits,
+        )
+
+    # Ensure PII is redacted on all returned items even after heuristic fallback
+    contradictions = [
+        {"title": redact_pii(c["title"]), "detail": redact_pii(c["detail"])}
+        for c in contradictions
+    ]
+    fine_print = [
+        {"title": redact_pii(f["title"]), "detail": redact_pii(f["detail"])}
+        for f in fine_print
+    ]
+
+    return {
+        "ok": True,
+        "url": url,
+        "memory_contradictions": contradictions,
+        "fine_print_traps": fine_print,
+        "dom_finding_count": len(dom_findings or []),
+        "memory_checked": len(memory_hits),
+        "fallback_used": used_fallback,
+    }

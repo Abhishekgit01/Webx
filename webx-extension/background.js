@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "dry_run.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }

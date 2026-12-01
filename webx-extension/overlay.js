@@ -2891,6 +2891,17 @@
         actionsRow.appendChild(btn);
       }
 
+      const xrayBtn = document.createElement("button");
+      xrayBtn.type = "button";
+      xrayBtn.className = "ambient-chip";
+      xrayBtn.textContent = "X-Ray";
+      xrayBtn.addEventListener("click", () => {
+        if (window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
+          window.__webxOverlay.runXrayLens();
+        }
+      });
+      actionsRow.appendChild(xrayBtn);
+
       const micBtn = document.createElement("button");
       micBtn.type = "button";
       micBtn.className = "ambient-mic-btn";
@@ -3072,6 +3083,7 @@
           let vadRaf = 0;
           let peekTimer = 0;
           let peeking = false;
+          let heardSpeech = false;
           let audioCtx = null;
           ambientState.liveText = "";
           const cleanupStream = () => {
@@ -3086,7 +3098,7 @@
 
           // Periodic real-time Whisper transcription peek every 1.4s while speaking
           peekTimer = setInterval(() => {
-            if (!ambientState.listening || peeking || !chunks.length) return;
+            if (!ambientState.listening || peeking || !chunks.length || !heardSpeech) return;
             peeking = true;
             const snap = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
             const r = new FileReader();
@@ -3114,8 +3126,9 @@
           };
           rec.onstop = () => {
             cleanupStream();
-            if (!chunks.length) {
-              executeSpoken("");
+            if (!chunks.length || !heardSpeech) {
+              window.__webxOverlay.renderVoiceHud({ state: "idle" });
+              setProg(100, "No speech detected — tap mic or Shift+PgUp");
               return;
             }
             setProg(55, "Transcribing locally…");
@@ -3153,7 +3166,6 @@
             analyser.fftSize = 256;
             src.connect(analyser);
             const buf = new Uint8Array(analyser.fftSize);
-            let heardSpeech = false;
             let silenceStart = 0;
             let lastLevelPush = 0;
             const startedAt = Date.now();
@@ -3644,7 +3656,124 @@
       if (host) host.remove();
       return true;
     },
+
+    runXrayLens: async () => {
+      const canvas = window.__webxLensCanvas;
+      const scanner = window.__webxXrayScanner;
+      if (!canvas || !scanner) return { ok: false, error: "Lens or scanner unavailable" };
+      canvas.clear();
+      canvas.mount();
+
+      const scan = scanner.scanDom();
+      const serializableFindings = (scan.findings || []).map((f) => ({
+        id: f.id,
+        category: f.category,
+        badge: f.badge,
+        title: f.title,
+        detail: f.detail,
+      }));
+
+      let remote = { ok: true, memory_contradictions: [], fine_print_traps: [] };
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        remote = await new Promise((resolve) => {
+          try {
+            chrome.runtime.sendMessage(
+              {
+                __webx: true,
+                type: "xray:analyze",
+                payload: {
+                  url: location.href,
+                  title: document.title,
+                  text: scan.sanitizedText,
+                  dom_findings: serializableFindings,
+                },
+              },
+              (res) => resolve(res || { ok: true, memory_contradictions: [], fine_print_traps: [] })
+            );
+          } catch (_e) {
+            resolve({ ok: true, memory_contradictions: [], fine_print_traps: [] });
+          }
+        });
+      }
+
+      for (const trap of scan.traps || []) {
+        canvas.pinToElement(trap.element || trap.rect, {
+          color: "red",
+          badge: trap.badge || "TRAP",
+          title: trap.title,
+          detail: trap.detail,
+        });
+      }
+      for (const dp of scan.darkPatterns || []) {
+        canvas.pinToElement(dp.element || dp.rect, {
+          color: "amber",
+          badge: dp.badge || "DARK PATTERN",
+          title: dp.title,
+          detail: dp.detail,
+        });
+      }
+
+      const memConflicts = Array.isArray(remote.memory_contradictions) ? remote.memory_contradictions : [];
+      const finePrints = Array.isArray(remote.fine_print_traps) ? remote.fine_print_traps : [];
+
+      memConflicts.forEach((mc, idx) => {
+        canvas.pinToElement({ left: 24, top: 72 + idx * 78, width: 160, height: 24 }, {
+          color: "purple",
+          badge: "MEMORY",
+          title: mc.title || "Memory Contradiction",
+          detail: mc.detail || "",
+        });
+      });
+
+      if (!(scan.darkPatterns || []).length) {
+        finePrints.forEach((fp, idx) => {
+          canvas.pinToElement({ left: 24, top: 72 + (memConflicts.length + idx) * 78, width: 160, height: 24 }, {
+            color: "amber",
+            badge: "FINE PRINT",
+            title: fp.title || "Fine-Print Trap",
+            detail: fp.detail || "",
+          });
+        });
+      }
+
+      const trapCount = (scan.traps || []).length;
+      const dpCount = (scan.darkPatterns || []).length + (!(scan.darkPatterns || []).length ? finePrints.length : 0);
+      const memCount = memConflicts.length;
+      const total = trapCount + dpCount + memCount;
+
+      const summaryText = total > 0
+        ? `X-Ray: ${trapCount} traps · ${dpCount} dark patterns · ${memCount} memory conflicts`
+        : "X-Ray Clear: 0 hidden traps detected";
+
+      canvas.showSummaryBanner({
+        text: summaryText,
+        tone: total > 0 ? (trapCount > 0 ? "red" : "amber") : "emerald",
+        onSpeak: total > 0
+          ? () => {
+              const spoken = `X-Ray found ${trapCount} hidden traps, ${dpCount} dark patterns, and ${memCount} memory conflicts.`;
+              if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+                chrome.runtime.sendMessage({ __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } }, () => {});
+              }
+            }
+          : undefined,
+      });
+
+      return { ok: true, traps: trapCount, darkPatterns: dpCount, memoryConflicts: memCount, total };
+    },
+
+    getXrayStatus: () => ({
+      mounted: Boolean(document.querySelector('[data-webx-lens-host="true"]')),
+      count: window.__webxLensCanvas ? window.__webxLensCanvas._debugCount() : 0,
+    }),
   };
+
+  if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.__webx && msg.type === "xray:run" && window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
+        window.__webxOverlay.runXrayLens();
+      }
+    });
+  }
 
   const isLocalTestHost = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost");
   if (isLocalTestHost) {

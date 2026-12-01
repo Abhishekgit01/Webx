@@ -1,0 +1,98 @@
+"""Unit tests for Live Adversarial X-Ray analyzer (`webx/xray_analyzer.py`)."""
+
+from __future__ import annotations
+
+import json
+import urllib.request
+
+from webx.bridge_server import create_bridge_server
+from webx.memory_store import LocalMemoryStore
+from webx.voice_router import route_voice_utterance
+from webx.xray_analyzer import analyze_xray
+
+
+def test_xray_cross_tab_contradiction_and_pii_redaction(tmp_path):
+    store = LocalMemoryStore(db_path=tmp_path / "mem.db")
+    store.record(
+        url="https://shop.example.com/plan-a",
+        title="Shop Example Pricing",
+        domain="shop.example.com",
+        kind="shopping",
+        summary="Standard plan is $19 with free cancellation anytime.",
+        prices=["$19"],
+    )
+
+    res = analyze_xray(
+        url="https://shop.example.com/checkout",
+        title="Shop Example Checkout",
+        text="Total $49 billed annually. Contact support@example.com or 4111-2222-3333-4444. Auto-renew applies.",
+        dom_findings=[{"id": "trap-1", "category": "trap"}],
+        memory_store=store,
+        chat_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("ollama offline")),
+    )
+
+    assert res["ok"] is True
+    assert res["fallback_used"] is True
+    assert res["memory_checked"] >= 1
+    assert len(res["memory_contradictions"]) >= 1
+    assert "$19" in res["memory_contradictions"][0]["detail"]
+    assert len(res["fine_print_traps"]) >= 1
+    serialized = json.dumps(res)
+    assert "4111-2222-3333-4444" not in serialized
+    assert "support@example.com" not in serialized
+
+
+def test_xray_llm_json_parsing_and_voice_route(tmp_path):
+    store = LocalMemoryStore(db_path=tmp_path / "mem2.db")
+    res = analyze_xray(
+        url="https://acme.test/terms",
+        title="Acme Terms",
+        text="Simple terms.",
+        memory_store=store,
+        chat_fn=lambda _p: json.dumps({
+            "memory_contradictions": [{"title": "Conflict", "detail": "Earlier tab said free"}],
+            "fine_print_traps": [{"title": "Hidden fee", "detail": "Non-refundable $15 fee"}],
+        }),
+    )
+    assert res["ok"] is True
+    assert res["fallback_used"] is False
+    assert res["memory_contradictions"][0]["title"] == "Conflict"
+    assert res["fine_print_traps"][0]["title"] == "Hidden fee"
+
+    routed = route_voice_utterance("x-ray this page")
+    assert routed["ok"] is True
+    assert routed["action"] == "page_action"
+    assert routed["params"]["command"] == "xray_page"
+
+    routed2 = route_voice_utterance("scan for traps")
+    assert routed2["ok"] is True
+    assert routed2["params"]["command"] == "xray_page"
+
+
+def test_bridge_xray_analyze_endpoint(tmp_path):
+    server = create_bridge_server(host="127.0.0.1", port=0, cache_dir=tmp_path / "cache")
+    port = server.server_address[1]
+    import threading
+
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/xray/analyze",
+            data=json.dumps({
+                "url": "https://demo.local/checkout",
+                "title": "Demo Checkout",
+                "text": "Subscription auto-renew applies and cancellation fee is $25.",
+                "dom_findings": [],
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            body = json.loads(resp.read().decode("utf-8"))
+        assert body["ok"] is True
+        assert isinstance(body["fine_print_traps"], list)
+    finally:
+        server.shutdown()
+        server.server_close()
