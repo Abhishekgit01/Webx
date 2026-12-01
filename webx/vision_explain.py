@@ -9,10 +9,12 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from typing import Any, Callable
 
 import httpx
 
+from webx.circle_grounding import clean_search_query, ground_entity
 from webx.voice_router import LANGUAGE_NAMES, resolve_lang_code
 
 DEFAULT_OLLAMA_BASE_URL = os.getenv("WEBX_OLLAMA_BASE_URL", "http://127.0.0.1:11434")
@@ -37,7 +39,9 @@ TEXT_ONLY_MODEL_PREFIXES: tuple[str, ...] = (
 GENERIC_QUERY_RE = re.compile(r"^(?:pin|image|photo|picture|thumbnail|avatar|icon|logo|graphic|untitled)$", re.I)
 
 VALID_KINDS = frozenset({"product", "chart", "text", "ui", "image"})
-MAX_IMAGE_WIDTH = 1024
+MAX_IMAGE_WIDTH = 640
+JPEG_QUALITY = 82
+UNLOAD_TEXT_MODEL = os.getenv("WEBX_TEXT_MODEL", "bonsai-2:4b")
 OFFLINE_MESSAGE = "Start local bridge & Ollama gemma3:4b for Circle to Search"
 NO_VISION_MODEL_MESSAGE = "No vision model found in Ollama — run: ollama pull gemma3:4b"
 
@@ -58,8 +62,8 @@ def strip_base64_prefix(image_base64: str | None) -> str:
     return re.sub(r"\s+", "", no_prefix)
 
 
-def downscale_base64_image(clean_b64: str, max_width: int = MAX_IMAGE_WIDTH) -> str:
-    """Downscale oversized image crops cleanly to max_width px so 4 GB VRAM GPUs never OOM."""
+def downscale_base64_image(clean_b64: str, max_width: int = MAX_IMAGE_WIDTH, jpeg_quality: int = JPEG_QUALITY) -> str:
+    """Downscale oversized image crops (>640px wide) cleanly to JPEG quality 82 so 4 GB VRAM GPUs never OOM."""
     if not clean_b64 or max_width <= 0:
         return clean_b64
     try:
@@ -78,15 +82,9 @@ def downscale_base64_image(clean_b64: str, max_width: int = MAX_IMAGE_WIDTH) -> 
             resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
             resized = img.resize((nw, nh), resample)
             out = io.BytesIO()
-            fmt = (img.format or "JPEG").upper()
-            if fmt not in ("JPEG", "PNG", "WEBP"):
-                fmt = "JPEG"
-            if fmt == "JPEG" and resized.mode not in ("RGB", "L"):
+            if resized.mode not in ("RGB", "L"):
                 resized = resized.convert("RGB")
-            save_kwargs: dict[str, Any] = {"format": fmt}
-            if fmt in ("JPEG", "WEBP"):
-                save_kwargs["quality"] = 85
-            resized.save(out, **save_kwargs)
+            resized.save(out, format="JPEG", quality=jpeg_quality)
             return base64.b64encode(out.getvalue()).decode("ascii")
     except Exception:
         return clean_b64
@@ -322,6 +320,8 @@ class VisionExplainEngine:
         model: str | None = None,
         chat_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         tags_fn: Callable[[], list[str] | None] | None = None,
+        unload_fn: Callable[[str], None] | None = None,
+        ground_fn: Callable[..., dict[str, Any]] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         # Never bind a text-only model like bonsai-2:4b to VisionExplainEngine
@@ -330,6 +330,27 @@ class VisionExplainEngine:
         self.model = self._explicit_model or (os.getenv("WEBX_VISION_MODEL", "").strip() or VISION_MODEL_PRIORITY[0])
         self._chat_fn = chat_fn
         self._tags_fn = tags_fn
+        self._unload_fn = unload_fn
+        self._ground_fn = ground_fn
+
+    def _unload_bonsai_vram(self) -> None:
+        """Unload pinned bonsai-2:4b (keep_alive: 0) so gemma3:4b fits cleanly in VRAM."""
+        if self._unload_fn is not None:
+            try:
+                self._unload_fn(UNLOAD_TEXT_MODEL)
+            except Exception:
+                pass
+            return
+        if self._chat_fn is not None:
+            return
+        try:
+            httpx.post(
+                f"{self.base_url}/api/generate",
+                json={"model": UNLOAD_TEXT_MODEL, "keep_alive": 0},
+                timeout=5.0,
+            )
+        except Exception:
+            pass
 
     def resolve_vision_model(self) -> tuple[str | None, str | None]:
         """Resolve a vision-capable Ollama model.
@@ -370,6 +391,8 @@ class VisionExplainEngine:
         prompt: str = "",
         selected_text: str = "",
         surrounding_context: str = "",
+        img_alt: str = "",
+        nearby_caption: str = "",
         lang: str = "en",
         model: str | None = None,
     ) -> dict[str, Any]:
@@ -378,7 +401,10 @@ class VisionExplainEngine:
         sel_text = re.sub(r"\s+", " ", str(selected_text or "")).strip()[:300]
         if GENERIC_QUERY_RE.match(sel_text):
             sel_text = ""
-        sel_text = sel_text or "none"
+        alt_clean = clean_search_query(img_alt)
+        cap_clean = re.sub(r"\s+", " ", str(nearby_caption or "")).strip()[:300]
+        meta_parts = [p for p in (sel_text, alt_clean, cap_clean) if p]
+        meta_text = " | ".join(meta_parts)[:350] or "none"
         ctx_text = re.sub(r"\s+", " ", str(surrounding_context or "")).strip()[:400] or "none"
         eff_lang = resolve_lang_code("", lang)
         lang_name = LANGUAGE_NAMES.get(eff_lang, "English")
@@ -389,38 +415,41 @@ class VisionExplainEngine:
 
         base_context = (
             "The attached image is ONLY the specific item the user circled on their screen. "
-            f"Selected text / image metadata: {sel_text}. "
+            f"Selected text / alt / nearby caption: {meta_text}. "
             f"Surrounding topic context: {ctx_text}. "
-            "1) Extract exact visible text inside the cropped region (meme captions, prices, equations, UI labels) into extracted_text. "
-            "2) Explain what/who is shown in 2-3 crisp, direct sentences into summary. "
-            "3) Produce a clean search_query with 3-8 concrete keywords based on the actual image content (NEVER generic words like 'Pin' or 'image'). "
+            "Do structured extraction ONLY — NEVER guess celebrity/actor/YouTuber names from memory. "
+            "1) visible_text: exact text readable inside the image (captions, prices, equations, UI labels). "
+            "2) visual_description: 1 concise sentence describing what is literally visible (expression, scene, object, chart, UI). "
+            "3) search_query: clean 4-8 word query fusing visible_text + non-generic metadata/caption (NEVER 'Pin', 'Image', 'Meme Template', 'Brave Search'). "
+            "4) summary: 1-2 crisp literal sentences describing what is shown. "
             "NEVER describe the browser, chat interface, website name, or say 'This screenshot displays...'. "
-            "Set title to the circled item itself (e.g. 'Apple Watch Series 9'), not the website UI."
+            "Set title to a concise literal label for the circled item."
             f"{lang_hint} "
         )
 
         if user_prompt:
             instruction = (
                 f"{base_context}"
-                f"Answer this specific follow-up question about the circled item: \"{user_prompt}\". "
+                f"Also note this user question: \"{user_prompt}\". "
                 "Respond ONLY with valid JSON matching: "
-                '{"title": "...", "summary": "direct 2-3 sentence answer", '
-                '"extracted_text": "exact visible text if any", "search_query": "3-8 concrete keywords", '
+                '{"title": "...", "visible_text": "...", "visual_description": "...", '
+                '"summary": "...", "search_query": "4-8 keywords", '
                 '"kind": "product|chart|text|ui|image"}.'
             )
         else:
             instruction = (
                 f"{base_context}"
                 "Respond ONLY with valid JSON matching: "
-                '{"title": "...", "summary": "...", "extracted_text": "...", '
-                '"search_query": "...", "kind": "product|chart|text|ui|image"}.'
+                '{"title": "...", "visible_text": "...", "visual_description": "...", '
+                '"summary": "...", "search_query": "...", '
+                '"kind": "product|chart|text|ui|image"}.'
             )
 
         return {
             "model": eff_model,
             "think": False,
             "stream": False,
-            "keep_alive": "5m",
+            "keep_alive": "2m",
             "format": "json",
             "messages": [
                 {
@@ -430,10 +459,82 @@ class VisionExplainEngine:
                 }
             ],
             "options": {
+                "num_ctx": 2048,
                 "num_predict": 160,
                 "temperature": 0.1,
             },
         }
+
+    def _synthesize_grounded_answer(
+        self,
+        *,
+        model: str,
+        visible_text: str,
+        visual_description: str,
+        snippets: list[str],
+        question: str = "",
+        lang: str = "en",
+        timeout: float = 20.0,
+    ) -> dict[str, str] | None:
+        """Synthesize a zero-hallucination 2-3 sentence answer from verified snippets + visible facts."""
+        eff_lang = resolve_lang_code("", lang)
+        lang_name = LANGUAGE_NAMES.get(eff_lang, "English")
+        lang_hint = f" Respond in natural {lang_name}." if eff_lang != "en" else ""
+        snippets_block = "\n".join(f"- {s[:320]}" for s in snippets[:5]) or "- none"
+        q_block = f"\nUser question: {question.strip()}" if question.strip() else ""
+
+        sys_rule = (
+            "Answer directly in 2-3 sentences naming who/what is shown and its origin ONLY if supported by "
+            "the verified snippets or visible text. Never invent actor/YouTuber names. "
+            "If no verified match exists, describe only what is visibly shown."
+            f"{lang_hint}"
+        )
+        user_msg = (
+            f"Visible text: {visible_text or 'none'}\n"
+            f"Visual description: {visual_description or 'none'}\n"
+            f"Verified snippets:\n{snippets_block}"
+            f"{q_block}\n\n"
+            'Respond ONLY with valid JSON: {"title": "short grounded title", "summary": "2-3 sentences"}'
+        )
+        payload = {
+            "model": model,
+            "think": False,
+            "stream": False,
+            "keep_alive": "2m",
+            "format": "json",
+            "messages": [
+                {"role": "system", "content": sys_rule},
+                {"role": "user", "content": user_msg},
+            ],
+            "options": {
+                "num_ctx": 2048,
+                "num_predict": 160,
+                "temperature": 0.1,
+            },
+        }
+        try:
+            if self._chat_fn is not None:
+                data = self._chat_fn(payload)
+            else:
+                r = httpx.post(f"{self.base_url}/api/chat", json=payload, timeout=timeout)
+                if r.status_code >= 400:
+                    return None
+                data = r.json()
+            raw = ""
+            if isinstance(data, dict):
+                msg = data.get("message")
+                if isinstance(msg, dict):
+                    raw = str(msg.get("content") or "")
+                elif "response" in data:
+                    raw = str(data.get("response") or "")
+            parsed = _extract_json_dict(raw)
+            summary = _cap_sentences(str(parsed.get("summary") or ""), max_sentences=3)
+            title = re.sub(r"\s+", " ", str(parsed.get("title") or "")).strip()[:80]
+            if summary:
+                return {"title": title, "summary": summary}
+        except Exception:
+            pass
+        return None
 
     def explain(
         self,
@@ -442,9 +543,14 @@ class VisionExplainEngine:
         prompt: str = "",
         selected_text: str = "",
         surrounding_context: str = "",
+        img_alt: str = "",
+        img_title: str = "",
+        nearby_caption: str = "",
+        page_title: str = "",
         page_url: str = "",
         lang: str = "en",
-        timeout: float = 28.0,
+        offline_only: bool = False,
+        timeout: float = 45.0,
     ) -> dict[str, Any]:
         _ = page_url  # Intentionally excluded from LLM prompt so model never fixates on chat/browser URL.
         clean_b64 = strip_base64_prefix(image_base64)
@@ -457,68 +563,82 @@ class VisionExplainEngine:
                 "summary": "Draw a circle around a region on the page to analyze it.",
                 "extracted_text": "",
                 "search_query": "",
+                "sources": [],
+                "engine": "none",
                 "kind": "image",
             }
 
-        clean_b64 = downscale_base64_image(clean_b64, max_width=MAX_IMAGE_WIDTH)
+        clean_b64 = downscale_base64_image(clean_b64, max_width=MAX_IMAGE_WIDTH, jpeg_quality=JPEG_QUALITY)
 
-        det_summary = re.sub(r"\s+", " ", str(selected_text or surrounding_context or "")).strip()[:220]
-        det_query = _sanitize_query(str(selected_text or ""))
+        hint_parts = [p for p in (selected_text, img_alt, img_title, nearby_caption) if str(p or "").strip()]
+        combined_hint = " | ".join(str(p).strip() for p in hint_parts)[:300]
+        det_summary = re.sub(r"\s+", " ", combined_hint or str(surrounding_context or "")).strip()[:220]
+        det_query = clean_search_query(combined_hint or page_title)
 
         resolved_model, model_err = self.resolve_vision_model()
         if resolved_model is None:
             ocr_txt = _run_local_ocr(clean_b64)
-            if ocr_txt:
+            fallback_q = clean_search_query(ocr_txt[:80] or det_query)
+            ground_res = (
+                self._ground_fn(fallback_q, offline_only=offline_only)
+                if self._ground_fn is not None
+                else ground_entity(fallback_q, offline_only=offline_only)
+            )
+            if ocr_txt or ground_res.get("grounded"):
+                snips = ground_res.get("snippets") or []
+                summary = (
+                    _cap_sentences(" ".join(snips[:2]), max_sentences=3)
+                    if snips
+                    else _cap_sentences(f"OCR text: {ocr_txt}", max_sentences=2)
+                )
                 return {
                     "ok": True,
                     "offline": True,
                     "error": model_err or NO_VISION_MODEL_MESSAGE,
                     "title": det_query[:60] or "Extracted Text",
-                    "summary": _cap_sentences(f"OCR text: {ocr_txt}", max_sentences=2),
+                    "summary": summary,
                     "extracted_text": ocr_txt,
-                    "search_query": det_query or _sanitize_query(ocr_txt[:80]),
+                    "search_query": fallback_q,
+                    "sources": ground_res.get("sources") or [],
+                    "grounding_skipped_reason": ground_res.get("grounding_skipped_reason"),
+                    "engine": "ocr + grounded" if snips else "ocr_fallback",
                     "kind": "text",
                     "provider": "ocr_fallback",
                     "model": "tesseract",
-                    "local": True,
-                }
-            if det_summary and not GENERIC_QUERY_RE.match(det_summary):
-                return {
-                    "ok": False,
-                    "offline": True,
-                    "error": model_err or NO_VISION_MODEL_MESSAGE,
-                    "title": det_query[:60] or "No Vision Model",
-                    "summary": f"{NO_VISION_MODEL_MESSAGE}. Context: {det_summary}",
-                    "extracted_text": "",
-                    "search_query": det_query,
-                    "kind": "ui",
-                    "provider": "dom_fallback",
-                    "model": "dom",
                     "local": True,
                 }
             return {
                 "ok": False,
                 "offline": True,
                 "error": model_err or NO_VISION_MODEL_MESSAGE,
-                "title": "No Vision Model",
-                "summary": model_err or NO_VISION_MODEL_MESSAGE,
+                "title": det_query[:60] or "No Vision Model",
+                "summary": f"{NO_VISION_MODEL_MESSAGE}. Context: {det_summary}" if det_summary else (model_err or NO_VISION_MODEL_MESSAGE),
                 "extracted_text": "",
-                "search_query": "",
+                "search_query": det_query,
+                "sources": [],
+                "grounding_skipped_reason": ground_res.get("grounding_skipped_reason"),
+                "engine": "none",
                 "kind": "ui",
                 "provider": "ollama",
                 "model": "none",
                 "local": True,
             }
 
+        # Step 1: Unload pinned bonsai-2:4b so gemma3:4b fits cleanly in VRAM, then call native /api/chat
+        self._unload_bonsai_vram()
         req_payload = self._build_ollama_request(
             image_base64=clean_b64,
             prompt=prompt,
             selected_text=selected_text,
-            surrounding_context=surrounding_context,
+            surrounding_context=surrounding_context or page_title,
+            img_alt=img_alt or img_title,
+            nearby_caption=nearby_caption,
             lang=lang,
             model=resolved_model,
         )
 
+        t0 = time.monotonic()
+        status_label = "ok"
         try:
             if self._chat_fn is not None:
                 data = self._chat_fn(req_payload)
@@ -528,6 +648,7 @@ class VisionExplainEngine:
                     json=req_payload,
                     timeout=timeout,
                 )
+                status_label = str(r.status_code)
                 if r.status_code >= 400:
                     err_body = (r.text or "").strip()[:300]
                     err_msg = f"Ollama HTTP {r.status_code} ({resolved_model}): {err_body or r.reason_phrase}"
@@ -535,23 +656,45 @@ class VisionExplainEngine:
                     raise RuntimeError(err_msg)
                 data = r.json()
         except Exception as exc:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
             err_str = str(exc)[:220]
-            print(f"[Webx :: Vision] {resolved_model} failed: {err_str}", flush=True)
+            print(f"[circle-vision] model={resolved_model} status=error elapsed_ms={elapsed_ms} query={det_query!r} err={err_str}", flush=True)
             ocr_txt = _run_local_ocr(clean_b64)
-            if ocr_txt or det_summary:
+            fallback_q = clean_search_query(ocr_txt[:80] or det_query)
+            ground_res = (
+                self._ground_fn(fallback_q, offline_only=offline_only)
+                if self._ground_fn is not None
+                else ground_entity(fallback_q, offline_only=offline_only)
+            )
+            snips = ground_res.get("snippets") or []
+            if snips or ocr_txt or det_summary:
+                synth = None
+                if snips and self._chat_fn is None:
+                    synth = self._synthesize_grounded_answer(
+                        model=UNLOAD_TEXT_MODEL,
+                        visible_text=ocr_txt,
+                        visual_description=det_summary,
+                        snippets=snips,
+                        question=prompt,
+                        lang=lang,
+                    )
                 fallback_sum = (
-                    _cap_sentences(f"OCR text: {ocr_txt}", max_sentences=2)
-                    if ocr_txt
-                    else f"Vision error ({err_str}). {det_summary}"
+                    (synth and synth.get("summary"))
+                    or (_cap_sentences(" ".join(snips[:2]), max_sentences=3) if snips else "")
+                    or (_cap_sentences(f"OCR text: {ocr_txt}", max_sentences=2) if ocr_txt else "")
+                    or f"Vision error ({err_str}). {det_summary}"
                 )
                 return {
-                    "ok": bool(ocr_txt),
-                    "offline": True,
+                    "ok": bool(snips or ocr_txt),
+                    "offline": not bool(snips),
                     "error": err_str,
-                    "title": det_query[:60] or ("Extracted Text" if ocr_txt else "Visual Selection"),
+                    "title": (synth and synth.get("title")) or det_query[:60] or ("Extracted Text" if ocr_txt else "Visual Selection"),
                     "summary": fallback_sum,
                     "extracted_text": ocr_txt,
-                    "search_query": det_query or _sanitize_query(ocr_txt[:80]),
+                    "search_query": fallback_q,
+                    "sources": ground_res.get("sources") or [],
+                    "grounding_skipped_reason": ground_res.get("grounding_skipped_reason"),
+                    "engine": "bonsai-2:4b + grounded" if snips else ("ocr_fallback" if ocr_txt else "dom_fallback"),
                     "kind": "text" if ocr_txt else "image",
                     "provider": "ocr_fallback" if ocr_txt else "dom_fallback",
                     "model": "tesseract" if ocr_txt else "dom",
@@ -565,12 +708,16 @@ class VisionExplainEngine:
                 "summary": OFFLINE_MESSAGE,
                 "extracted_text": "",
                 "search_query": "",
+                "sources": [],
+                "grounding_skipped_reason": ground_res.get("grounding_skipped_reason"),
+                "engine": f"{resolved_model} (offline)",
                 "kind": "ui",
                 "provider": "ollama",
                 "model": resolved_model,
                 "local": True,
             }
 
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
         raw_content = ""
         if isinstance(data, dict):
             msg = data.get("message")
@@ -588,6 +735,8 @@ class VisionExplainEngine:
                 return {
                     "ok": not normalized.get("empty_result", False),
                     "offline": False,
+                    "sources": [],
+                    "engine": f"{resolved_model} (offline)",
                     "provider": "ollama",
                     "model": resolved_model,
                     "local": True,
@@ -595,9 +744,54 @@ class VisionExplainEngine:
                 }
 
         parsed = _extract_json_dict(raw_content)
+        visible_text = str(parsed.get("visible_text") or parsed.get("extracted_text") or "").strip()
+        visual_desc = str(parsed.get("visual_description") or parsed.get("summary") or "").strip()
+        if visible_text and not parsed.get("extracted_text"):
+            parsed["extracted_text"] = visible_text
+        if visual_desc and not parsed.get("summary"):
+            parsed["summary"] = visual_desc
+
         ocr_fallback = ""
-        if not parsed.get("summary") and self._chat_fn is None:
+        if not parsed.get("summary") and not visible_text and self._chat_fn is None:
             ocr_fallback = _run_local_ocr(clean_b64)
+
+        raw_q = str(parsed.get("search_query") or "")
+        fused_query = clean_search_query(raw_q) or clean_search_query(f"{visible_text[:60]} {det_query}".strip())
+        if fused_query:
+            parsed["search_query"] = fused_query
+
+        print(
+            f"[circle-vision] model={resolved_model} status={status_label} elapsed_ms={elapsed_ms} query={fused_query!r}",
+            flush=True,
+        )
+
+        # Step 2: PII-gated zero-key Wikipedia/DDG grounding
+        ground_res: dict[str, Any] = {"grounded": False, "snippets": [], "sources": [], "grounding_skipped_reason": "not_run"}
+        if fused_query:
+            if self._ground_fn is not None:
+                ground_res = self._ground_fn(fused_query, offline_only=offline_only)
+            elif self._chat_fn is None:
+                ground_res = ground_entity(fused_query, offline_only=offline_only)
+
+        # Step 3: Grounded synthesis if snippets were retrieved
+        snips = ground_res.get("snippets") or []
+        sources = ground_res.get("sources") or []
+        engine_label = f"{resolved_model} + grounded" if snips else f"{resolved_model} (offline)"
+        if snips:
+            synth = self._synthesize_grounded_answer(
+                model=resolved_model,
+                visible_text=visible_text or ocr_fallback,
+                visual_description=visual_desc,
+                snippets=snips,
+                question=prompt,
+                lang=lang,
+            )
+            if synth:
+                if synth.get("summary"):
+                    parsed["summary"] = synth["summary"]
+                if synth.get("title"):
+                    parsed["title"] = synth["title"]
+
         normalized = _normalize_vision_payload(
             parsed,
             raw_fallback=raw_content,
@@ -608,6 +802,9 @@ class VisionExplainEngine:
         return {
             "ok": not normalized.get("empty_result", False),
             "offline": False,
+            "sources": sources,
+            "grounding_skipped_reason": ground_res.get("grounding_skipped_reason"),
+            "engine": engine_label,
             "provider": "ollama",
             "model": resolved_model,
             "local": True,

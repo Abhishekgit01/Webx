@@ -57,7 +57,7 @@ def test_vision_request_sets_think_false():
     )
     assert req["think"] is False
     assert req["stream"] is False
-    assert req["keep_alive"] == "5m"
+    assert req["keep_alive"] == "2m"
     assert req["model"] == "gemma3:4b"
     assert req["messages"][0]["images"] == ["AAAA"]
     assert "Kannada" in req["messages"][0]["content"]

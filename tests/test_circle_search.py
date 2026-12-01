@@ -73,7 +73,7 @@ def test_vision_explain_initial_and_followup_payloads():
     assert "₹26,990" in res1["summary"]
     assert res1["search_query"] == "Sony WH-1000XM5 price"
     assert captured_requests[0]["model"] == "gemma3:4b"
-    assert captured_requests[0]["keep_alive"] == "5m"
+    assert captured_requests[0]["keep_alive"] == "2m"
     assert captured_requests[0]["options"]["num_predict"] == 160
     assert captured_requests[0]["messages"][0]["images"] == ["iVBORw0KGgo="]
 

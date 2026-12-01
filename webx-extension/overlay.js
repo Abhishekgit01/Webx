@@ -1856,13 +1856,19 @@
     const linkLabels = [];
     let selectedLen = 0;
     let anchorEl = null;
+    let firstImgAlt = "";
+    let firstImgTitle = "";
 
     const isGenericAlt = (txt) => /^(?:pin|image|photo|picture|thumbnail|avatar|icon|logo|graphic|untitled|\d+)$/i.test(String(txt || "").trim());
     const pushImgMeta = (el) => {
       if (!el || el.nodeType !== 1) return;
       const img = el.tagName === "IMG" ? el : (el.querySelector && el.querySelector("img"));
       if (img) {
-        const alt = String(img.getAttribute("alt") || img.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+        const rawAlt = String(img.getAttribute("alt") || "").replace(/\s+/g, " ").trim();
+        const rawTitle = String(img.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+        if (rawAlt && !isGenericAlt(rawAlt) && !firstImgAlt) firstImgAlt = rawAlt.slice(0, 140);
+        if (rawTitle && !isGenericAlt(rawTitle) && !firstImgTitle) firstImgTitle = rawTitle.slice(0, 140);
+        const alt = rawAlt || rawTitle;
         if (alt && !isGenericAlt(alt) && !imgLabels.includes(alt)) imgLabels.push(alt.slice(0, 120));
       }
       const fig = el.closest ? el.closest("figure, .infobox, .thumb") : null;
@@ -1957,6 +1963,7 @@
     const docTitle = String(document.title || "").replace(/\s+/g, " ").trim();
     if (docTitle) ctxParts.push(`Page: ${docTitle.slice(0, 90)}`);
 
+    let nearbyCaption = "";
     if (anchorEl) {
       // Nearest heading
       let headingText = "";
@@ -1971,11 +1978,14 @@
       }
       if (headingText) ctxParts.push(`Heading: ${headingText}`);
 
-      // Enclosing table row or parent paragraph/block (excluding browser/chat chrome)
-      const block = anchorEl.closest("tr, p, li, td, th, dd, dt, blockquote, figcaption");
-      if (block && !block.closest("nav, header, aside, [role='navigation'], [role='banner'], [data-wxh]")) {
-        const blockTxt = (block.innerText || block.textContent || "").replace(/\s+/g, " ").trim().slice(0, 240);
-        if (blockTxt) ctxParts.push(`Context: ${blockTxt}`);
+      // Enclosing tile/card or paragraph/block (excluding browser/chat chrome)
+      const tile = anchorEl.closest("figure, article, [role='listitem'], [data-testid*='card'], [data-testid*='pin'], .result, .card, tr, p, li, td, th, dd, dt, blockquote, figcaption");
+      if (tile && !tile.closest("nav, header, aside, [role='navigation'], [role='banner'], [data-wxh]")) {
+        const tileTxt = (tile.innerText || tile.textContent || "").replace(/\s+/g, " ").trim().slice(0, 300);
+        if (tileTxt) {
+          nearbyCaption = tileTxt;
+          ctxParts.push(`Context: ${tileTxt.slice(0, 240)}`);
+        }
       }
     }
 
@@ -1989,6 +1999,10 @@
     return {
       selectedText: selCombined,
       surroundingContext: [...ctxParts, ...linkLabels.slice(0, 2)].join(" | ").slice(0, 400).trim(),
+      imgAlt: firstImgAlt,
+      imgTitle: firstImgTitle,
+      nearbyCaption,
+      pageTitle: docTitle.slice(0, 140),
       baselineSummary,
       baselineQuery,
     };
@@ -2010,6 +2024,10 @@
     const selCtx = extractCircleSelectionContext(rect);
     circleState.selectedText = selCtx.selectedText;
     circleState.surroundingContext = selCtx.surroundingContext;
+    circleState.imgAlt = selCtx.imgAlt || "";
+    circleState.imgTitle = selCtx.imgTitle || "";
+    circleState.nearbyCaption = selCtx.nearbyCaption || "";
+    circleState.pageTitle = selCtx.pageTitle || "";
 
     const onCapture = circleState.callbacks && circleState.callbacks.onCapture;
     let res = null;
@@ -2078,6 +2096,10 @@
                 imageBase64: circleState.imageBase64,
                 selectedText: circleState.selectedText,
                 surroundingContext: circleState.surroundingContext,
+                imgAlt: circleState.imgAlt || "",
+                imgTitle: circleState.imgTitle || "",
+                nearbyCaption: circleState.nearbyCaption || "",
+                pageTitle: circleState.pageTitle || "",
               },
             }, (reply) => {
               if (chrome.runtime && chrome.runtime.lastError) {
@@ -2154,6 +2176,10 @@
               imageBase64: circleState.imageBase64,
               selectedText: circleState.selectedText,
               surroundingContext: circleState.surroundingContext,
+              imgAlt: circleState.imgAlt || "",
+              imgTitle: circleState.imgTitle || "",
+              nearbyCaption: circleState.nearbyCaption || "",
+              pageTitle: circleState.pageTitle || "",
             },
           }, (reply) => {
             if (chrome.runtime && chrome.runtime.lastError) {
@@ -2421,7 +2447,7 @@
       spinner.setAttribute("aria-hidden", "true");
       const statusEl = document.createElement("div");
       statusEl.className = "circle-title";
-      statusEl.textContent = "Analyzing image…";
+      statusEl.textContent = "Analyzing & verifying…";
       loadRow.appendChild(spinner);
       loadRow.appendChild(statusEl);
       body.appendChild(loadRow);
@@ -2444,6 +2470,13 @@
       titleEl.className = "circle-title";
       titleEl.textContent = v.title || "Selection";
       meta.appendChild(kindPill);
+      if (Array.isArray(v.sources) && v.sources.length > 0) {
+        const srcChip = document.createElement("span");
+        srcChip.className = "circle-kind-pill";
+        const firstSrc = v.sources[0];
+        srcChip.textContent = `Grounded · ${(firstSrc && firstSrc.name) || "Web"}`;
+        meta.appendChild(srcChip);
+      }
       meta.appendChild(titleEl);
       body.appendChild(meta);
 

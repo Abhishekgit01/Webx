@@ -41,3 +41,6 @@ def redact_pii(text: str) -> str:
     )
     s = SECRET_ASSIGN_RE.sub("[REDACTED]", s)
     return s
+
+
+contains_pii = contains_sensitive_pii

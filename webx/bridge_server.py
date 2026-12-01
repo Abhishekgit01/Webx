@@ -512,10 +512,20 @@ def create_bridge_server(
                 }
                 try:
                     sig = inspect.signature(vision.explain)
-                    if "lang" in sig.parameters or any(
+                    has_kwargs = any(
                         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                    ):
-                        explain_kwargs["lang"] = str(data.get("lang") or "en")
+                    )
+                    optional_fields = {
+                        "lang": str(data.get("lang") or "en"),
+                        "img_alt": str(data.get("img_alt") or ""),
+                        "img_title": str(data.get("img_title") or ""),
+                        "nearby_caption": str(data.get("nearby_caption") or ""),
+                        "page_title": str(data.get("page_title") or ""),
+                        "offline_only": bool(data.get("offline_only", False)),
+                    }
+                    for k, v in optional_fields.items():
+                        if k in sig.parameters or has_kwargs:
+                            explain_kwargs[k] = v
                 except (TypeError, ValueError):
                     pass
                 res = vision.explain(**explain_kwargs)

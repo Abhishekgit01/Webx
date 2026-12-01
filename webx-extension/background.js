@@ -5321,7 +5321,7 @@ async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
     const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(rect.height * scaleY)));
 
     const maxEdge = Math.max(sw, sh);
-    const maxDim = 1024;
+    const maxDim = 640;
     // Upscale tiny selections (< 160px) cleanly so vision model / OCR can read small words/labels
     const scale = maxEdge < 160 ? Math.min(2.5, 224 / maxEdge) : Math.min(1, maxDim / maxEdge);
     const cw = Math.max(1, Math.round(sw * scale));
@@ -5332,7 +5332,7 @@ async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, cw, ch);
-    const outBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+    const outBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.82 });
     const buf = await outBlob.arrayBuffer();
     const base64 = arrayBufferToBase64(buf);
     return {
@@ -5367,7 +5367,16 @@ async function withKeepAlive(fn) {
   }
 }
 
-async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText = "", surroundingContext = "" }) {
+async function callBridgeVisionExplain({
+  imageBase64,
+  prompt = "",
+  selectedText = "",
+  surroundingContext = "",
+  imgAlt = "",
+  imgTitle = "",
+  nearbyCaption = "",
+  pageTitle = "",
+}) {
   const fallback = {
     ok: false,
     offline: true,
@@ -5376,6 +5385,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
     summary: "Start local bridge & Ollama gemma3:4b for Circle to Search",
     extracted_text: "",
     search_query: "",
+    sources: [],
     kind: "ui",
   };
   let out = null;
@@ -5383,7 +5393,10 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
   await withKeepAlive(async () => {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 38000);
+      const timer = setTimeout(() => ctrl.abort(), 50000);
+      const signal = (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function")
+        ? AbortSignal.any([ctrl.signal, AbortSignal.timeout(50000)])
+        : ctrl.signal;
       try {
         const res = await fetch("http://127.0.0.1:8766/vision_explain", {
           method: "POST",
@@ -5393,9 +5406,13 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
             prompt: prompt || "",
             selected_text: selectedText || "",
             surrounding_context: surroundingContext || "",
+            img_alt: imgAlt || "",
+            img_title: imgTitle || "",
+            nearby_caption: nearbyCaption || "",
+            page_title: pageTitle || "",
             lang: activeLang,
           }),
-          signal: ctrl.signal,
+          signal,
         });
         const data = await res.json().catch(() => null);
         if (data && typeof data === "object") {
@@ -5419,7 +5436,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
       }
     } catch (err) {
       const msg = err && err.name === "AbortError"
-        ? "Local vision timed out (> 38s). Try circling a smaller region."
+        ? "Local vision timed out (> 50s). Try circling a smaller region."
         : fallback.summary;
       out = { ...fallback, error: msg, summary: msg };
     }
@@ -5506,6 +5523,10 @@ async function followUpCircleExplain(payload = {}) {
     prompt,
     selectedText: payload.selectedText || "",
     surroundingContext: payload.surroundingContext || "",
+    imgAlt: payload.imgAlt || "",
+    imgTitle: payload.imgTitle || "",
+    nearbyCaption: payload.nearbyCaption || "",
+    pageTitle: payload.pageTitle || "",
   });
   const receipt = await logCircleToSearchReceipt({
     title: vision.title,
