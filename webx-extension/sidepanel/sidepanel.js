@@ -2583,8 +2583,8 @@ function bindEvents() {
         }
       }
       if (res && res.receipt && typeof window.__webxUpdateReceiptTicket === "function") {
-      window.__webxUpdateReceiptTicket(res.receipt);
-    }
+        window.__webxUpdateReceiptTicket(res.receipt);
+      }
       if (res && res.ok) {
         setStatusPill("done", "Done, verified", "✓");
         if (res.spokenText) await narrate(res.spokenText);
@@ -2865,11 +2865,6 @@ function bindEvents() {
     if (el) el.addEventListener("change", () => saveProfileVault(true));
   }
 
-  if ($("dryrun-toggle-btn")) {
-    $("dryrun-toggle-btn").addEventListener("click", async () => {
-      await send("dryrun:trigger", {}).catch(() => null);
-    });
-  }
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", async () => {
       if (!vaultState.unlocked) {
@@ -4994,9 +4989,7 @@ function bindEvents() {
       pri.textContent = "True-Cost X-Ray";
       sec.textContent = "Compare Tabs";
       pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", () => send("sp:unitPriceScan"));
-      sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () =>
-        send("tab:sendSafe", { messageType: "compare:openModal" })
-      );
+      sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () => handleBriefPillAction("compare_search"));
     } else if (ctx.kind === "article" || ctx.kind === "dense_article" || Number(ctx.word_count || 0) > 350) {
       const mins = Math.max(1, Math.round(Number(ctx.word_count || 400) / 220));
       badge.textContent = `~${mins} min read`;

@@ -26,6 +26,9 @@
             <span class="state-glyph" aria-hidden="true">●</span>
             <span id="state-label">Ready</span>
           </span>
+          <button class="btn-icon" id="lang-toggle-btn" type="button" aria-pressed="false"
+            aria-label="Toggle language EN or Kannada" title="Toggle English / Kannada (ಕನ್ನಡ)"
+            style="width:auto;padding:0 10px;font-size:12px;font-weight:700;">EN</button>
           <button class="btn-icon" id="theme-toggle-btn" type="button" aria-pressed="false"
             aria-label="Toggle dark theme" title="Toggle theme">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -193,7 +196,8 @@
               <span class="tools-dropdown-caret" aria-hidden="true">▾</span>
             </summary>
             <div class="tools-dropdown-menu">
-              <div class="brief-pills" id="more-tools-pills" role="group" aria-label="Additional page actions" hidden></div>
+              <div class="brief-pills" id="more-tools-pills" role="group" aria-label="Additional page actions" hidden>
+              </div>
               <div class="brief-pills" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers">
                 <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
                 <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
@@ -587,10 +591,7 @@
               <h2 id="form-autopilot-title">Form Autopilot</h2>
               <span class="tag" id="vault-lock-badge">Unlocked</span>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <button class="btn-secondary" id="dryrun-toggle-btn" type="button">Dry-Run</button>
-              <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
-            </div>
+            <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
           </div>
           <div class="action-row" style="margin-bottom:8px;">
             <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase (e.g. demo1234)"

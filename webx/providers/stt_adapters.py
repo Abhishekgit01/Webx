@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+import urllib.request
+import uuid
 from pathlib import Path
 
 from .base import ProviderError, STTProvider
@@ -37,6 +40,30 @@ def _find_whisper_model(model_size: str) -> Path | None:
     return None
 
 
+_SILENCE_HALLUCINATIONS = frozenset({
+    "you",
+    "you.",
+    "you!",
+    "thank you",
+    "thank you.",
+    "thanks for watching",
+    "thanks for watching.",
+    "bye",
+    "bye.",
+    "[blank_audio]",
+    "(blank audio)",
+    "...",
+    ".",
+})
+
+
+def _filter_stt_text(text: str) -> str:
+    clean = str(text or "").strip()
+    if clean.lower() in _SILENCE_HALLUCINATIONS:
+        return ""
+    return clean
+
+
 class WhisperLocalSTTProvider(STTProvider):
     """Local STT via faster-whisper (CPU or GPU per config) or whisper.cpp CLI."""
 
@@ -45,6 +72,7 @@ class WhisperLocalSTTProvider(STTProvider):
         self.scope = "local"
         self.model = model_size
         self.device = device
+        self._whisper_model: object | None = None
 
     def health(self) -> dict[str, object]:
         try:
@@ -84,7 +112,7 @@ class WhisperLocalSTTProvider(STTProvider):
             return path, False  # fall back to original
         return wav_path, True
 
-    def transcribe(self, audio: bytes | str) -> str:
+    def transcribe(self, audio: bytes | str, lang: str = "en") -> str:
         path = Path(audio) if isinstance(audio, str) else None
         tmp_path: Path | None = None
         wav_tmp: Path | None = None
@@ -108,10 +136,37 @@ class WhisperLocalSTTProvider(STTProvider):
                 from faster_whisper import WhisperModel
 
                 # faster-whisper handles webm natively via libav.
-                compute = "int8" if self.device == "cpu" else "float16"
-                model = WhisperModel(self.model, device=self.device, compute_type=compute)
-                segments, _ = model.transcribe(str(path), beam_size=1)
-                return " ".join(seg.text.strip() for seg in segments).strip()
+                if self._whisper_model is None:
+                    compute = "int8" if self.device == "cpu" else "float16"
+                    self._whisper_model = WhisperModel(self.model, device=self.device, compute_type=compute)
+                model = self._whisper_model
+                eff_lang = str(lang or "en").strip().lower().split("-", 1)[0] or "en"
+                try:
+                    kw: dict[str, object] = {
+                        "beam_size": 1,
+                        "vad_filter": True,
+                        "vad_parameters": {"min_silence_duration_ms": 400},
+                        "condition_on_previous_text": False,
+                        "no_speech_threshold": 0.6,
+                        "log_prob_threshold": -1.0,
+                    }
+                    if eff_lang == "kn":
+                        kw["language"] = "kn"
+                    segments, _ = model.transcribe(str(path), **kw)
+                except TypeError:
+                    segments, _ = model.transcribe(str(path), beam_size=1)
+                kept = []
+                for seg in segments:
+                    no_speech = getattr(seg, "no_speech_prob", 0.0)
+                    avg_lp = getattr(seg, "avg_logprob", 0.0)
+                    if isinstance(no_speech, (int, float)) and no_speech > 0.6:
+                        continue
+                    if isinstance(avg_lp, (int, float)) and avg_lp < -1.2:
+                        continue
+                    t = seg.text.strip()
+                    if t:
+                        kept.append(t)
+                return _filter_stt_text(" ".join(kept))
             except ImportError:
                 cli = shutil.which("whisper-cli") or shutil.which("whisper-cpp")
                 if not cli:
@@ -124,10 +179,14 @@ class WhisperLocalSTTProvider(STTProvider):
 
                 model_path = _find_whisper_model(self.model)
                 cmd = [cli, "-f", str(wav_path), "-nt"]
+                if str(lang or "").strip().lower().startswith("kn"):
+                    cmd += ["-l", "kn"]
+                elif not str(self.model or "").endswith(".en"):
+                    cmd += ["-l", "auto"]
                 if model_path:
                     cmd += ["-m", str(model_path)]
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=True)
-                return proc.stdout.strip()
+                return _filter_stt_text(proc.stdout)
         finally:
             if tmp_path and tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
@@ -146,5 +205,42 @@ class CloudSTTStubProvider(STTProvider):
     def health(self) -> dict[str, object]:
         return {"ok": False, "provider": self.name, "detail": "Cloud STT stub (not enabled)"}
 
-    def transcribe(self, audio: bytes | str) -> str:
+    def transcribe(self, audio: bytes | str, lang: str = "en") -> str:
         raise ProviderError("Cloud STT stub is not configured.")
+
+
+def elevenlabs_transcribe_kannada(audio_bytes: bytes, suffix: str = ".webm", lang: str = "kn") -> str | None:
+    """Transcribe Kannada speech via ElevenLabs scribe_v3 when ELEVENLABS_API_KEY is configured."""
+    key = str(os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+    if not key or not audio_bytes:
+        return None
+    eff_lang = str(lang or "kn").strip().lower().split("-", 1)[0] or "kn"
+    boundary = f"----WebxBoundary{uuid.uuid4().hex}"
+    ext = suffix.lstrip(".") or "webm"
+    mime = "audio/wav" if ext == "wav" else "audio/webm"
+    parts = [
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"model_id\"\r\n\r\nscribe_v3\r\n".encode("utf-8"),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"language_code\"\r\n\r\n{eff_lang}\r\n".encode("utf-8"),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.{ext}\"\r\nContent-Type: {mime}\r\n\r\n".encode("utf-8"),
+        audio_bytes,
+        f"\r\n--{boundary}--\r\n".encode("utf-8"),
+    ]
+    body = b"".join(parts)
+    req = urllib.request.Request(
+        "https://api.elevenlabs.io/v1/speech-to-text",
+        data=body,
+        headers={
+            "xi-api-key": key,
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            if getattr(resp, "status", 200) >= 400:
+                return None
+            data = json.loads(resp.read().decode("utf-8"))
+            txt = str((data or {}).get("text") or "").strip()
+            return txt or None
+    except Exception:
+        return None

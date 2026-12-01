@@ -235,24 +235,31 @@ def explain_prerequisite(
     parent_topic: str = "",
     context_snippet: str = "",
     *,
+    lang: str = "en",
     generate_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Explain a prerequisite term in plain English with an analogy and deeper_prereqs (cached)."""
+    """Explain a prerequisite term in plain English (or Kannada) with an analogy and deeper_prereqs (cached)."""
     clean_term = strip_think_blocks(str(term or "")).strip()[:100]
     clean_parent = strip_think_blocks(str(parent_topic or "")).strip()[:140]
     clean_snippet = re.sub(r"\s+", " ", str(context_snippet or "")).strip()[:600]
+    eff_lang = "kn" if str(lang or "en").strip().lower().startswith("kn") else "en"
 
     if not clean_term:
         return {"ok": False, "error": "Missing term."}
 
-    cache_key = (clean_term.lower(), clean_parent.lower())
+    cache_key = (clean_term.lower(), clean_parent.lower(), eff_lang)
     cached_entry = _EXPLAIN_CACHE.get(cache_key)
     if cached_entry is not None:
         return {**cached_entry, "cached": True}
 
     model_name = resolve_default_ollama_model(OLLAMA_URL)
+    lang_note = (
+        "Write 'explanation' and 'analogy' in clear, natural everyday spoken Kannada (ಕನ್ನಡ script) with NO markdown.\n"
+        if eff_lang == "kn" else ""
+    )
     prompt = (
         f"Explain '{clean_term}' for someone reading about '{clean_parent or 'this topic'}'.\n"
+        f"{lang_note}"
         f"Context: {clean_snippet}\n"
         "Return ONLY valid JSON with:\n"
         '- "term": string\n'

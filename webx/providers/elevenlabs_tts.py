@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Any, Callable, Iterator
 import urllib.request
@@ -20,6 +21,19 @@ DEFAULT_JUNO_VOICE = "21m00Tcm4TlvDq8ikWAM"  # Rachel
 DEFAULT_MIRA_VOICE = "pNInz6obpgDQGcFmaJgB"  # Adam
 DEFAULT_MODEL_ID = "eleven_flash_v2_5"
 FALLBACK_MULTILINGUAL_MODEL = "eleven_v4_turbo"
+KANNADA_FALLBACK_MODEL = "eleven_v3"
+_KANNADA_RE = re.compile(r"[\u0C80-\u0CFF]")
+
+
+def contains_kannada(text: str) -> bool:
+    return bool(_KANNADA_RE.search(str(text or "")))
+
+
+def resolve_tts_lang(text: str, lang: str = "en") -> str:
+    raw_lang = str(lang or "en").strip().lower()
+    if raw_lang.startswith("kn") or contains_kannada(text):
+        return "kn"
+    return raw_lang.split("-", 1)[0] or "en"
 FLASH_V2_5_LANGUAGES = frozenset({
     "en", "ja", "zh", "de", "hi", "fr", "ko", "pt", "it", "es", "id", "nl", "tr",
     "fil", "pl", "sv", "bg", "ro", "ar", "cs", "el", "fi", "hr", "ms", "sk",
@@ -37,7 +51,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         *,
         api_key: str | None = None,
         model_id: str = DEFAULT_MODEL_ID,
-        timeout: float = 3.0,
+        timeout: float = 3.5,
         request_fn: Callable[[urllib.request.Request, float], bytes] | None = None,
         stream_fn: Callable[[str, dict[str, Any], dict[str, str], float], Iterator[bytes]] | None = None,
     ) -> None:
@@ -77,7 +91,19 @@ class ElevenLabsTTSProvider(TTSProvider):
         base = lang.split("-", 1)[0]
         if base and base not in FLASH_V2_5_LANGUAGES:
             return FALLBACK_MULTILINGUAL_MODEL
+        if base == "kn":
+            return FALLBACK_MULTILINGUAL_MODEL
         return self.model_id
+
+    @staticmethod
+    def build_voice_settings(model_id: str, speed: float | None = None) -> dict[str, Any]:
+        """v4/v3 models reject speed/style with HTTP 422; only pass stability & similarity_boost."""
+        if str(model_id or "").startswith(("eleven_v4", "eleven_v3")):
+            return {"stability": 0.5, "similarity_boost": 0.75}
+        settings: dict[str, Any] = {"stability": 0.45, "similarity_boost": 0.75}
+        if speed is not None:
+            settings["speed"] = ElevenLabsTTSProvider.clamp_speed(speed)
+        return settings
 
     def synthesize(self, text: str, voice: str = "Juno", language: str = "en") -> bytes:
         key = self.api_key
@@ -92,17 +118,17 @@ class ElevenLabsTTSProvider(TTSProvider):
         if contains_sensitive_pii(clean):
             raise ProviderError("Refusing cloud TTS: normalized text contains PII or secrets")
         vid = self.voice_id_for(voice)
-        chosen_model = self.model_for_language(language)
+        eff_lang = resolve_tts_lang(clean, language)
+        chosen_model = self.model_for_language(eff_lang)
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}"
         payload_dict: dict[str, Any] = {
             "text": clean,
             "model_id": chosen_model,
             "output_format": "mp3_44100_128",
-            "voice_settings": {"stability": 0.48, "similarity_boost": 0.78},
+            "voice_settings": self.build_voice_settings(chosen_model),
         }
-        lang_clean = str(language or "en").strip().lower()
-        if lang_clean and lang_clean != "en":
-            payload_dict["language_code"] = lang_clean
+        if eff_lang and eff_lang != "en":
+            payload_dict["language_code"] = eff_lang
         body = json.dumps(payload_dict).encode("utf-8")
         req = urllib.request.Request(
             url,
@@ -143,7 +169,7 @@ class ElevenLabsTTSProvider(TTSProvider):
         text: str,
         voice: str = "Juno",
         language: str = "en",
-        speed: float = 1.15,
+        speed: float = 1.14,
     ) -> Iterator[bytes]:
         """Stream raw mp3_22050_32 chunks over a persistent keep-alive HTTPS connection."""
         key = self.api_key
@@ -157,22 +183,23 @@ class ElevenLabsTTSProvider(TTSProvider):
             raise ProviderError("Refusing cloud TTS: normalized text contains PII or secrets")
 
         vid = self.voice_id_for(voice)
-        chosen_model = self.model_for_language(language)
+        eff_lang = resolve_tts_lang(clean, language)
+        chosen_model = self.model_for_language(eff_lang)
         clamped_speed = self.clamp_speed(speed)
-        path = f"/v1/text-to-speech/{vid}/stream?output_format=mp3_22050_32&optimize_streaming_latency=3"
+        path = f"/v1/text-to-speech/{vid}/stream?output_format=mp3_22050_32"
         url = f"https://api.elevenlabs.io{path}"
-        payload_dict: dict[str, Any] = {
-            "text": clean,
-            "model_id": chosen_model,
-            "voice_settings": {
-                "stability": 0.45,
-                "similarity_boost": 0.75,
-                "speed": clamped_speed,
-            },
-        }
-        lang_clean = str(language or "en").strip().lower()
-        if lang_clean and lang_clean != "en":
-            payload_dict["language_code"] = lang_clean
+
+        def _make_payload(model_id: str) -> dict[str, Any]:
+            d: dict[str, Any] = {
+                "text": clean,
+                "model_id": model_id,
+                "voice_settings": self.build_voice_settings(model_id, speed=clamped_speed),
+            }
+            if eff_lang and eff_lang != "en":
+                d["language_code"] = eff_lang
+            return d
+
+        payload_dict = _make_payload(chosen_model)
 
         headers = {
             "xi-api-key": key,
@@ -185,38 +212,52 @@ class ElevenLabsTTSProvider(TTSProvider):
             yield from self._stream_fn(url, payload_dict, headers, self.timeout)
             return
 
-        body = json.dumps(payload_dict).encode("utf-8")
+        candidate_models = [chosen_model]
+        if eff_lang == "kn" and chosen_model == FALLBACK_MULTILINGUAL_MODEL:
+            candidate_models.append(KANNADA_FALLBACK_MODEL)
+
         with self._conn_lock:
-            for attempt in range(2):
-                try:
-                    if self._https_conn is None:
-                        self._https_conn = http.client.HTTPSConnection("api.elevenlabs.io", timeout=self.timeout)
-                    self._https_conn.request("POST", path, body=body, headers=headers)
-                    resp = self._https_conn.getresponse()
-                    if resp.status >= 400:
-                        resp.read()
-                        raise ProviderError(f"ElevenLabs stream HTTP {resp.status}")
-                    got_any = False
-                    while True:
-                        chunk = resp.read(4096)
-                        if not chunk:
-                            break
-                        got_any = True
-                        yield chunk
-                    if not got_any:
-                        raise ProviderError("ElevenLabs stream returned empty audio")
-                    return
-                except ProviderError:
-                    raise
-                except Exception as exc:
+            for model_candidate in candidate_models:
+                body = json.dumps(_make_payload(model_candidate)).encode("utf-8")
+                rejected_model = False
+                for attempt in range(2):
                     try:
-                        if self._https_conn is not None:
-                            self._https_conn.close()
-                    except Exception:
-                        pass
-                    self._https_conn = None
-                    if attempt == 1:
-                        raise ProviderError(f"ElevenLabs stream failed: {exc}") from exc
+                        if self._https_conn is None:
+                            self._https_conn = http.client.HTTPSConnection("api.elevenlabs.io", timeout=self.timeout)
+                        self._https_conn.request("POST", path, body=body, headers=headers)
+                        resp = self._https_conn.getresponse()
+                        if resp.status >= 400:
+                            resp.read()
+                            if resp.status in (400, 404, 422) and model_candidate != candidate_models[-1]:
+                                rejected_model = True
+                                break
+                            raise ProviderError(f"ElevenLabs stream HTTP {resp.status}")
+                        got_any = False
+                        while True:
+                            chunk = resp.read(4096)
+                            if not chunk:
+                                break
+                            got_any = True
+                            yield chunk
+                        if not got_any:
+                            raise ProviderError("ElevenLabs stream returned empty audio")
+                        return
+                    except ProviderError:
+                        raise
+                    except Exception as exc:
+                        try:
+                            if self._https_conn is not None:
+                                self._https_conn.close()
+                        except Exception:
+                            pass
+                        self._https_conn = None
+                        if attempt == 1:
+                            if model_candidate != candidate_models[-1]:
+                                rejected_model = True
+                                break
+                            raise ProviderError(f"ElevenLabs stream failed: {exc}") from exc
+                if not rejected_model:
+                    break
 
 
 class HybridTTSProvider(TTSProvider):
@@ -319,23 +360,25 @@ class HybridTTSProvider(TTSProvider):
         text: str,
         *,
         voice: str = "Juno",
-        speed: float = 1.15,
+        speed: float = 1.14,
         tts_mode: str | None = None,
         language: str = "en",
     ) -> tuple[str, Iterator[bytes]]:
         """Return (mime_type, chunk_iterator) using cache -> ElevenLabs keep-alive stream -> local Woof."""
         mode = (tts_mode or self.tts_mode or "auto").strip().lower()
         clean = format_for_speech(text) or str(text or "").strip() or "Done."
+        eff_lang = resolve_tts_lang(clean, language)
 
-        # Instant <15ms disk cache hit for warmed micro-acknowledgements
-        cached_wav = self._cache_path(clean, voice, "wav")
-        if cached_wav.exists():
-            data = cached_wav.read_bytes()
-            return "audio/wav", iter([data])
+        # Instant <15ms disk cache hit for warmed micro-acknowledgements (English only)
+        if eff_lang == "en":
+            cached_wav = self._cache_path(clean, voice, "wav")
+            if cached_wav.exists():
+                data = cached_wav.read_bytes()
+                return "audio/wav", iter([data])
 
         if mode != "local_only" and self.elevenlabs.api_key and not contains_sensitive_pii(text):
             try:
-                it = self.elevenlabs.stream_synthesize(clean, voice=voice, language=language, speed=speed)
+                it = self.elevenlabs.stream_synthesize(clean, voice=voice, language=eff_lang, speed=speed)
                 first_chunk = next(it)
 
                 def _gen() -> Iterator[bytes]:

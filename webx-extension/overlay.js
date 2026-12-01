@@ -3782,79 +3782,42 @@
         });
       }
 
-      const inspectorItems = [];
-      const findAnchor = (window.__webxXrayScanner && typeof window.__webxXrayScanner.findAnchorForText === "function")
-        ? window.__webxXrayScanner.findAnchorForText
-        : () => null;
-
       for (const trap of scan.traps || []) {
-        if (trap.visibleOnScreen && trap.rect) {
-          canvas.pinToElement(trap.element || trap.rect, {
-            color: "red",
-            badge: trap.badge || "TRAP",
-            title: trap.title,
-            detail: trap.why || trap.detail,
-            onClick: () => canvas.spotlightElement(trap.element || trap.rect, { color: "red", title: trap.title }),
-          });
-        }
-        inspectorItems.push({
-          group: "red",
+        canvas.pinToElement(trap.element || trap.rect, {
           color: "red",
           badge: trap.badge || "TRAP",
-          title: trap.title || "Hidden Prompt Injection",
-          why: trap.why || "Hidden instructions attempt to hijack AI assistants on this page.",
-          quote: trap.quote || trap.detail || "",
-          whereLabel: trap.whereLabel || (trap.visibleOnScreen ? "Hidden element on page" : "Off-screen / collapsed element"),
-          element: trap.element || null,
+          title: trap.title,
+          detail: trap.detail,
         });
       }
-
       for (const dp of scan.darkPatterns || []) {
-        if (dp.visibleOnScreen && dp.rect) {
-          canvas.pinToElement(dp.element || dp.rect, {
-            color: "amber",
-            badge: dp.badge || "DARK PATTERN",
-            title: dp.title,
-            detail: dp.why || dp.detail,
-            onClick: () => canvas.spotlightElement(dp.element || dp.rect, { color: "amber", title: dp.title }),
-          });
-        }
-        inspectorItems.push({
-          group: "amber",
+        canvas.pinToElement(dp.element || dp.rect, {
           color: "amber",
           badge: dp.badge || "DARK PATTERN",
-          title: dp.title || "Dark Pattern / Billing Trap",
-          why: dp.why || "This billing or UI pattern may charge you unexpectedly or lock you in.",
-          quote: dp.quote || dp.detail || "",
-          whereLabel: dp.whereLabel || (dp.visibleOnScreen ? "Visible page terms" : "Inside collapsed section"),
-          element: dp.element || null,
+          title: dp.title,
+          detail: dp.detail,
         });
       }
 
       const memConflicts = Array.isArray(remote.memory_contradictions) ? remote.memory_contradictions : [];
       const finePrints = Array.isArray(remote.fine_print_traps) ? remote.fine_print_traps : [];
+      const findAnchor = (window.__webxXrayScanner && typeof window.__webxXrayScanner.findAnchorForText === "function")
+        ? window.__webxXrayScanner.findAnchorForText
+        : () => null;
 
+      const unanchoredFindings = [];
       memConflicts.forEach((mc) => {
         const hit = findAnchor(mc.quote || mc.detail || mc.title);
-        if (hit && hit.rect) {
+        if (hit) {
           canvas.pinToElement(hit.element || hit.rect, {
             color: "purple",
             badge: "MEMORY",
             title: mc.title || "Memory Contradiction",
-            detail: mc.why || mc.detail || "",
-            onClick: () => canvas.spotlightElement(hit.element || hit.rect, { color: "purple", title: mc.title || "Memory Contradiction" }),
+            detail: mc.detail || "",
           });
+        } else {
+          unanchoredFindings.push({ color: "purple", badge: "MEMORY", title: mc.title || "Memory Contradiction", detail: mc.detail || "" });
         }
-        inspectorItems.push({
-          group: "purple",
-          color: "purple",
-          badge: "MEMORY",
-          title: mc.title || "Memory Contradiction",
-          why: mc.why || mc.detail || "This conflicts with pricing or terms you viewed on an earlier tab.",
-          quote: mc.quote || mc.detail || "",
-          whereLabel: mc.where_label || (hit && hit.rect ? "Visible page text" : "Cross-tab memory check"),
-          element: hit ? hit.element : null,
-        });
       });
 
       const extraFinePrints = [];
@@ -3865,200 +3828,55 @@
         if (alreadyInDom) return;
         extraFinePrints.push(fp);
         const hit = findAnchor(fp.quote || fp.detail || fp.title);
-        if (hit && hit.rect) {
+        if (hit) {
           canvas.pinToElement(hit.element || hit.rect, {
             color: "amber",
             badge: "FINE PRINT",
             title: fp.title || "Fine-Print Trap",
-            detail: fp.why || fp.detail || "",
-            onClick: () => canvas.spotlightElement(hit.element || hit.rect, { color: "amber", title: fp.title || "Fine-Print Trap" }),
+            detail: fp.detail || "",
           });
+        } else {
+          unanchoredFindings.push({ color: "amber", badge: "FINE PRINT", title: fp.title || "Fine-Print Trap", detail: fp.detail || "" });
         }
-        inspectorItems.push({
-          group: "amber",
-          color: "amber",
-          badge: "FINE PRINT",
-          title: fp.title || "Fine-Print Trap",
-          why: fp.why || fp.detail || "This fine-print clause adds recurring charges or cancellation restrictions.",
-          quote: fp.quote || fp.detail || "",
-          whereLabel: fp.where_label || (hit && hit.rect ? "Visible terms section" : "Inside page terms"),
-          element: hit ? hit.element : null,
-        });
       });
 
-      if (inspectorItems.length && typeof canvas.mountCard === "function") {
-        const drawer = document.createElement("aside");
-        drawer.className = "lens-panel";
-        drawer.setAttribute("data-webx-xray-drawer", "true");
-        Object.assign(drawer.style, {
-          position: "fixed",
-          top: "58px",
-          right: "16px",
-          width: "340px",
-          maxWidth: "calc(100vw - 32px)",
-          maxHeight: "calc(100vh - 80px)",
-          overflowY: "auto",
-          background: "rgba(15, 23, 42, 0.94)",
-          color: "#f8fafc",
-          border: "1px solid rgba(148, 163, 184, 0.28)",
-          borderRadius: "14px",
-          padding: "12px 14px",
-          boxShadow: "0 18px 42px rgba(2, 6, 23, 0.55)",
-          backdropFilter: "blur(12px)",
-          pointerEvents: "auto",
-          fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-        });
-
-        let collapsed = false;
-        const header = document.createElement("div");
-        Object.assign(header.style, {
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "8px",
-          cursor: "pointer",
-        });
-        const hTitle = document.createElement("strong");
-        hTitle.style.fontSize = "13px";
-        hTitle.textContent = `X-Ray Inspector (${inspectorItems.length})`;
-        const toggleBtn = document.createElement("button");
-        toggleBtn.type = "button";
-        toggleBtn.textContent = "Collapse";
-        Object.assign(toggleBtn.style, {
-          padding: "3px 8px",
-          borderRadius: "999px",
-          border: "1px solid rgba(148, 163, 184, 0.35)",
-          background: "rgba(30, 41, 59, 0.85)",
-          color: "#cbd5e1",
-          fontSize: "11px",
-          fontWeight: "600",
-          cursor: "pointer",
-        });
-        header.appendChild(hTitle);
-        header.appendChild(toggleBtn);
-        drawer.appendChild(header);
-
-        const bodyWrap = document.createElement("div");
-        Object.assign(bodyWrap.style, {
-          display: "flex",
-          flexDirection: "column",
-          gap: "10px",
-          marginTop: "10px",
-        });
-        toggleBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          collapsed = !collapsed;
-          bodyWrap.style.display = collapsed ? "none" : "flex";
-          toggleBtn.textContent = collapsed ? "Expand" : "Collapse";
-        });
-
-        const groups = [
-          { key: "red", label: "Red Traps", accent: "#fca5a5", bg: "rgba(239, 68, 68, 0.14)", border: "rgba(239, 68, 68, 0.38)" },
-          { key: "amber", label: "Amber Billing/Dark Patterns", accent: "#fcd34d", bg: "rgba(245, 158, 11, 0.14)", border: "rgba(245, 158, 11, 0.38)" },
-          { key: "purple", label: "Purple Memory Conflicts", accent: "#d8b4fe", bg: "rgba(168, 85, 247, 0.14)", border: "rgba(168, 85, 247, 0.38)" },
-        ];
-
-        for (const grp of groups) {
-          const items = inspectorItems.filter((it) => it.group === grp.key);
-          if (!items.length) continue;
-          const sec = document.createElement("div");
-          const secTitle = document.createElement("div");
-          secTitle.textContent = `${grp.label} (${items.length})`;
-          Object.assign(secTitle.style, {
-            fontSize: "11px",
-            fontWeight: "800",
-            textTransform: "uppercase",
-            letterSpacing: "0.04em",
-            color: grp.accent,
-            marginBottom: "6px",
-          });
-          sec.appendChild(secTitle);
-
-          for (const item of items) {
-            const row = document.createElement("div");
-            Object.assign(row.style, {
-              padding: "8px 10px",
-              borderRadius: "10px",
-              background: grp.bg,
-              border: `1px solid ${grp.border}`,
-              marginBottom: "6px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "4px",
-            });
-
-            const itemHead = document.createElement("div");
-            itemHead.style.fontWeight = "700";
-            itemHead.style.fontSize = "12px";
-            itemHead.textContent = item.title;
-            row.appendChild(itemHead);
-
-            const whyEl = document.createElement("div");
-            whyEl.style.fontSize = "11.5px";
-            whyEl.style.color = "#e2e8f0";
-            whyEl.textContent = `Why: ${item.why}`;
-            row.appendChild(whyEl);
-
-            if (item.quote) {
-              const qEl = document.createElement("div");
-              Object.assign(qEl.style, {
-                fontSize: "11px",
-                color: "#cbd5e1",
-                background: "rgba(15, 23, 42, 0.55)",
-                borderLeft: `2px solid ${grp.accent}`,
-                padding: "4px 7px",
-                borderRadius: "4px",
-                fontStyle: "italic",
-              });
-              qEl.textContent = `"${item.quote}"`;
-              row.appendChild(qEl);
-            }
-
-            const foot = document.createElement("div");
-            Object.assign(foot.style, {
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "6px",
-              marginTop: "2px",
-            });
-            const whereTxt = document.createElement("span");
-            whereTxt.style.fontSize = "10.5px";
-            whereTxt.style.color = "#94a3b8";
-            whereTxt.textContent = item.whereLabel;
-            foot.appendChild(whereTxt);
-
-            const locateBtn = document.createElement("button");
-            locateBtn.type = "button";
-            locateBtn.setAttribute("data-webx-locate-btn", "true");
-            locateBtn.textContent = "Locate on Page \u2197";
-            Object.assign(locateBtn.style, {
-              padding: "3px 8px",
-              borderRadius: "6px",
-              border: `1px solid ${grp.border}`,
-              background: "rgba(15, 23, 42, 0.85)",
-              color: grp.accent,
-              fontSize: "10.5px",
-              fontWeight: "700",
-              cursor: "pointer",
-              flexShrink: "0",
-            });
-            locateBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              const target = item.element || (findAnchor(item.quote || item.title) || {}).element;
-              if (target && typeof canvas.spotlightElement === "function") {
-                canvas.spotlightElement(target, { color: item.color, title: item.title });
-              }
-            });
-            foot.appendChild(locateBtn);
-            row.appendChild(foot);
-            sec.appendChild(row);
-          }
-          bodyWrap.appendChild(sec);
+      if (unanchoredFindings.length && typeof canvas.mountCard === "function") {
+        const card = document.createElement("section");
+        card.className = "lens-panel";
+        card.style.position = "fixed";
+        card.style.top = "66px";
+        card.style.left = "50%";
+        card.style.transform = "translateX(-50%)";
+        card.style.width = "min(440px, calc(100vw - 32px))";
+        card.style.pointerEvents = "auto";
+        const detailsEl = document.createElement("details");
+        detailsEl.open = true;
+        const summaryEl = document.createElement("summary");
+        summaryEl.style.cursor = "pointer";
+        summaryEl.style.fontWeight = "700";
+        summaryEl.style.fontSize = "12px";
+        summaryEl.textContent = `X-Ray Findings (${unanchoredFindings.length})`;
+        detailsEl.appendChild(summaryEl);
+        const listEl = document.createElement("div");
+        listEl.style.display = "flex";
+        listEl.style.flexDirection = "column";
+        listEl.style.gap = "6px";
+        listEl.style.marginTop = "8px";
+        for (const item of unanchoredFindings) {
+          const row = document.createElement("div");
+          row.style.fontSize = "12px";
+          row.style.padding = "6px 8px";
+          row.style.borderRadius = "8px";
+          row.style.background = item.color === "purple" ? "rgba(124, 58, 237, 0.14)" : "rgba(217, 119, 6, 0.14)";
+          const b = document.createElement("strong");
+          b.textContent = `[${item.badge}] ${item.title}: `;
+          row.appendChild(b);
+          row.appendChild(document.createTextNode(item.detail));
+          listEl.appendChild(row);
         }
-
-        drawer.appendChild(bodyWrap);
-        canvas.mountCard("xray-findings", drawer);
+        detailsEl.appendChild(listEl);
+        card.appendChild(detailsEl);
+        canvas.mountCard("xray-findings", card);
       }
 
       const trapCount = (scan.traps || []).length;
@@ -4075,11 +3893,11 @@
         tone: total > 0 ? (trapCount > 0 ? "red" : "amber") : "emerald",
         onSpeak: total > 0
           ? () => {
-              const spoken = `X-Ray found ${trapCount} hidden traps, ${dpCount} dark patterns, and ${memCount} memory conflicts.`;
-              if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-                chrome.runtime.sendMessage({ __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } }, () => {});
-              }
+            const spoken = `X-Ray found ${trapCount} hidden traps, ${dpCount} dark patterns, and ${memCount} memory conflicts.`;
+            if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+              chrome.runtime.sendMessage({ __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } }, () => { });
             }
+          }
           : undefined,
       });
 
@@ -4090,48 +3908,6 @@
       mounted: Boolean(document.querySelector('[data-webx-lens-host="true"]')),
       count: window.__webxLensCanvas ? window.__webxLensCanvas._debugCount() : 0,
     }),
-
-    openCompareModal: (opts) => (
-      window.__webxCompareUi && typeof window.__webxCompareUi.open === "function"
-        ? window.__webxCompareUi.open(opts || {})
-        : null
-    ),
-
-    renderCompareData: (data) => {
-      if (window.__webxCompareUi && typeof window.__webxCompareUi.renderData === "function") {
-        window.__webxCompareUi.renderData(data);
-        return true;
-      }
-      return false;
-    },
-
-    getCompareStatus: () => {
-      const hosts = document.querySelectorAll('[data-webx-compare-host="true"]');
-      return {
-        open: Boolean(window.__webxCompareUi && window.__webxCompareUi.isOpen()),
-        hostCount: hosts.length,
-        shadowOpen: hosts.length ? Boolean(hosts[0].shadowRoot) : null,
-      };
-    },
-
-    startExplainCinema: (opts) => {
-      if (!window.__webxExplainVisuals) return false;
-      return window.__webxExplainVisuals.start(opts || {});
-    },
-
-    nextExplainBeat: () => {
-      if (!window.__webxExplainVisuals) return false;
-      const st = window.__webxExplainVisuals.getStatus();
-      if (!st || !st.active) return false;
-      window.__webxExplainVisuals.playBeat(st.beatIndex + 1);
-      return true;
-    },
-
-    getExplainCinemaStatus: () => {
-      const st = window.__webxExplainVisuals ? window.__webxExplainVisuals.getStatus() : { active: false };
-      const lensSt = window.__webxLensCanvas ? window.__webxLensCanvas.getState() : { mounted: false };
-      return { ...st, spotlightMounted: Boolean(lensSt.mounted && lensSt.cardCount >= 1) };
-    },
   };
 
   if (!window.__webxOverlayBound && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
@@ -4142,21 +3918,6 @@
         else if (typeof speechSynthesis !== "undefined") try { speechSynthesis.cancel(); } catch (_e) { }
       } else if (msg && msg.__webx && msg.type === "xray:run" && window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
         window.__webxOverlay.runXrayLens();
-      } else if (msg && msg.__webx && msg.type === "compare:openModal" && window.__webxCompareUi && typeof window.__webxCompareUi.open === "function") {
-        window.__webxCompareUi.open(msg.payload || {});
-      } else if (msg && msg.__webx && msg.type === "explain:startCinema" && window.__webxExplainVisuals && typeof window.__webxExplainVisuals.start === "function") {
-        const p = msg.payload || {};
-        window.__webxExplainVisuals.start({
-          beats: p.beats || [],
-          lang: p.lang || "en",
-          onLangSwitch: (nextLang) => {
-            chrome.runtime.sendMessage({
-              __webx: true,
-              type: "voice:execute",
-              payload: { utterance: nextLang === "kn" ? "explain this page in kannada" : "explain this page in english", lang: nextLang },
-            }, () => {});
-          },
-        });
       }
     });
   }
