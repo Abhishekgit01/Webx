@@ -723,6 +723,178 @@
       background: #059669;
       color: #FFFFFF;
     }
+
+    /* --- Minimal On-Screen Listening HUD (Closed Shadow DOM) --- */
+    .voice-aura {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 28px;
+      pointer-events: none;
+      z-index: 2147483646;
+      background: radial-gradient(ellipse 65% 100% at 50% 100%, rgba(5, 150, 105, 0.32) 0%, transparent 78%);
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+    .voice-aura::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: linear-gradient(90deg, transparent 5%, #059669 35%, #10b981 50%, #059669 65%, transparent 95%);
+    }
+    .voice-aura[data-state="listening"] {
+      opacity: 0.85;
+      animation: voiceAuraBreathe 2.1s ease-in-out infinite;
+    }
+    .voice-aura[data-state="thinking"] {
+      opacity: 0.65;
+    }
+    .voice-aura[data-state="speaking"] {
+      opacity: 0.45;
+    }
+    @keyframes voiceAuraBreathe {
+      0%, 100% { opacity: 0.65; }
+      50% { opacity: 0.92; }
+    }
+
+    .voice-pill {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      height: 44px;
+      min-height: 44px;
+      padding: 0 16px 0 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.88);
+      color: #F8FAFC;
+      border: 1px solid rgba(5, 150, 105, 0.45);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+      cursor: pointer;
+      z-index: 2147483647;
+      box-sizing: border-box;
+      animation: voicePillIn 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      transition: opacity 150ms ease, box-shadow 180ms ease;
+    }
+    @media (prefers-color-scheme: light) {
+      .voice-pill {
+        background: rgba(255, 255, 255, 0.92);
+        color: #0F172A;
+        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+      }
+    }
+    @keyframes voicePillIn {
+      from { opacity: 0; transform: translateX(-50%) translateY(14px) scale(0.94); }
+      to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    }
+    .voice-pill.closing {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .voice-pill.barge-flash {
+      box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.55), 0 12px 32px rgba(5, 150, 105, 0.45);
+    }
+    .voice-dot-wrap {
+      position: relative;
+      width: 14px;
+      height: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .voice-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #059669;
+    }
+    .voice-ripple {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1.5px solid #10b981;
+      animation: voiceRipple 1.4s ease-out infinite;
+    }
+    @keyframes voiceRipple {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(1.75); opacity: 0; }
+    }
+    .voice-eq {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+    .voice-eq-bar {
+      width: 3px;
+      height: 8px;
+      border-radius: 999px;
+      background: #10b981;
+      transition: height 75ms ease;
+    }
+    .voice-pill[data-state="listening"]:not([data-live-rms="true"]) .voice-eq-bar {
+      animation: voiceSine 0.9s ease-in-out infinite;
+    }
+    .voice-pill[data-state="listening"]:not([data-live-rms="true"]) .voice-eq-bar:nth-child(2) { animation-delay: 0.14s; }
+    .voice-pill[data-state="listening"]:not([data-live-rms="true"]) .voice-eq-bar:nth-child(3) { animation-delay: 0.28s; }
+    .voice-pill[data-state="listening"]:not([data-live-rms="true"]) .voice-eq-bar:nth-child(4) { animation-delay: 0.42s; }
+    .voice-pill[data-state="listening"]:not([data-live-rms="true"]) .voice-eq-bar:nth-child(5) { animation-delay: 0.56s; }
+    @keyframes voiceSine {
+      0%, 100% { height: 6px; }
+      50% { height: 19px; }
+    }
+    .voice-pill[data-state="speaking"] .voice-eq-bar {
+      animation: voiceSpeakBar 1.1s ease-in-out infinite;
+    }
+    .voice-pill[data-state="speaking"] .voice-eq-bar:nth-child(2) { animation-delay: 0.18s; }
+    .voice-pill[data-state="speaking"] .voice-eq-bar:nth-child(3) { animation-delay: 0.36s; }
+    .voice-pill[data-state="speaking"] .voice-eq-bar:nth-child(4) { animation-delay: 0.54s; }
+    .voice-pill[data-state="speaking"] .voice-eq-bar:nth-child(5) { animation-delay: 0.72s; }
+    @keyframes voiceSpeakBar {
+      0%, 100% { height: 7px; opacity: 0.65; }
+      50% { height: 14px; opacity: 1; }
+    }
+    .voice-think-dots {
+      display: none;
+      align-items: center;
+      gap: 4px;
+    }
+    .voice-pill[data-state="thinking"] .voice-eq { display: none; }
+    .voice-pill[data-state="thinking"] .voice-think-dots { display: inline-flex; }
+    .voice-think-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #10b981;
+      animation: voiceThinkPulse 0.9s ease-in-out infinite;
+    }
+    .voice-think-dot:nth-child(2) { animation-delay: 0.18s; }
+    .voice-think-dot:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes voiceThinkPulse {
+      0%, 100% { opacity: 0.3; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.2); }
+    }
+    .voice-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      max-width: 240px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: opacity 120ms ease;
+    }
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; animation: none !important; }
     }
@@ -738,6 +910,9 @@
   let liveEl = null;
   let ambientEl = null;
   let selEl = null;
+  let voiceHudEl = null;
+  let voiceAuraEl = null;
+  let voiceHudState = { state: "idle", transcript: "", level: 0 };
   let ambientState = {
     ctx: null,
     collapsed: false,
@@ -2270,7 +2445,10 @@
       liveEl = null;
       ambientEl = null;
       selEl = null;
+      voiceHudEl = null;
+      voiceAuraEl = null;
     }
+    voiceHudState = { state: "idle", transcript: "", level: 0 };
     if (ambientState.recognition) {
       try { ambientState.recognition.stop(); } catch (_e) { }
       ambientState.recognition = null;
@@ -2714,6 +2892,12 @@
       });
 
       // Interrupt any active speech immediately when user presses the voice button / Shift+PageUp
+      const wasActive = Boolean(
+        ambientState.listening ||
+        voiceHudState.state === "speaking" ||
+        voiceHudState.state === "thinking" ||
+        (typeof speechSynthesis !== "undefined" && speechSynthesis.speaking)
+      );
       try {
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       } catch (_e) { }
@@ -2722,6 +2906,7 @@
 
       // If already recording via MediaRecorder -> stop now & transcribe immediately
       if (ambientState.listening && ambientState.mediaRecorder && ambientState.mediaRecorder.state === "recording") {
+        window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Processing…", bargeIn: true });
         try { ambientState.mediaRecorder.stop(); } catch (_e) { }
         return true;
       }
@@ -2729,16 +2914,22 @@
         try { ambientState.recognition.stop(); } catch (_e) { }
         ambientState.listening = false;
         if (activeMic) activeMic.setAttribute("data-listening", "false");
+        window.__webxOverlay.renderVoiceHud({ state: "idle" });
         setProg(100, "Voice paused");
         return false;
       }
 
+      // Immediately show sleek listening pill (with barge-in flash if interrupting)
+      window.__webxOverlay.renderVoiceHud({ state: "listening", transcript: "Listening…", bargeIn: wasActive });
+
       const executeSpoken = (utt) => {
         if (!utt) {
+          window.__webxOverlay.renderVoiceHud({ state: "idle" });
           setProg(100, "No speech detected — tap 🎙️ or Shift+PgUp to try again");
           return;
         }
         const mySeq = ++ambientState.turnSeq;
+        window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: `“${utt}”` });
         setProg(70, `Running: “${utt}”`);
         chrome.runtime.sendMessage(
           { __webx: true, type: "voice:execute", payload: { utterance: utt, history: ambientState.history.slice(-6) } },
@@ -2760,8 +2951,16 @@
             if (spoken && "speechSynthesis" in window) {
               try {
                 window.speechSynthesis.cancel();
-                window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
-              } catch (_e) { }
+                const u = new SpeechSynthesisUtterance(spoken);
+                window.__webxOverlay.renderVoiceHud({ state: "speaking", transcript: pill });
+                u.onend = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                u.onerror = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                window.speechSynthesis.speak(u);
+              } catch (_e) {
+                window.__webxOverlay.renderVoiceHud({ state: "idle" });
+              }
+            } else {
+              window.__webxOverlay.renderVoiceHud({ state: "idle" });
             }
           }
         );
@@ -2847,6 +3046,11 @@
                 sum += v * v;
               }
               const rms = Math.sqrt(sum / buf.length);
+              window.__webxOverlay.renderVoiceHud({
+                state: "listening",
+                transcript: heardSpeech ? "Listening…" : "Listening…",
+                level: Math.min(1, rms * 5),
+              });
               const now = Date.now();
               if (rms > 0.025) {
                 heardSpeech = true;
@@ -2935,6 +3139,137 @@
       collapsed: ambientState.collapsed,
       kind: ambientState.ctx ? ambientState.ctx.kind : "",
       listening: ambientState.listening,
+      hostConnected: Boolean(host && host.isConnected),
+    }),
+
+    renderVoiceHud: (opts = {}) => {
+      const state = String((opts && opts.state) || "idle");
+      const transcript = String((opts && opts.transcript) || "").trim();
+      const level = typeof opts.level === "number" ? Math.max(0, Math.min(1, opts.level)) : null;
+      const bargeIn = Boolean(opts && opts.bargeIn);
+      voiceHudState = { state, transcript, level: level || 0 };
+
+      if (state === "idle") {
+        if (voiceHudEl) {
+          const el = voiceHudEl;
+          el.classList.add("closing");
+          setTimeout(() => {
+            if (voiceHudEl === el) {
+              el.remove();
+              voiceHudEl = null;
+            }
+          }, 150);
+        }
+        if (voiceAuraEl) {
+          voiceAuraEl.remove();
+          voiceAuraEl = null;
+        }
+        return true;
+      }
+
+      ensureHost();
+      attachObservers();
+
+      if (!voiceAuraEl) {
+        voiceAuraEl = document.createElement("div");
+        voiceAuraEl.className = "voice-aura";
+        shadow.appendChild(voiceAuraEl);
+      }
+      voiceAuraEl.setAttribute("data-state", state);
+
+      if (!voiceHudEl) {
+        voiceHudEl = document.createElement("button");
+        voiceHudEl.type = "button";
+        voiceHudEl.className = "voice-pill";
+        voiceHudEl.setAttribute("aria-label", "Webx Voice Co-Pilot");
+
+        const dotWrap = document.createElement("span");
+        dotWrap.className = "voice-dot-wrap";
+        dotWrap.setAttribute("aria-hidden", "true");
+        const dot = document.createElement("span");
+        dot.className = "voice-dot";
+        const ripple = document.createElement("span");
+        ripple.className = "voice-ripple";
+        dotWrap.appendChild(dot);
+        dotWrap.appendChild(ripple);
+
+        const eq = document.createElement("span");
+        eq.className = "voice-eq";
+        eq.setAttribute("aria-hidden", "true");
+        for (let b = 0; b < 5; b += 1) {
+          const bar = document.createElement("span");
+          bar.className = "voice-eq-bar";
+          eq.appendChild(bar);
+        }
+
+        const thinkDots = document.createElement("span");
+        thinkDots.className = "voice-think-dots";
+        thinkDots.setAttribute("aria-hidden", "true");
+        for (let d = 0; d < 3; d += 1) {
+          const td = document.createElement("span");
+          td.className = "voice-think-dot";
+          thinkDots.appendChild(td);
+        }
+
+        const lbl = document.createElement("span");
+        lbl.className = "voice-label";
+
+        voiceHudEl.appendChild(dotWrap);
+        voiceHudEl.appendChild(eq);
+        voiceHudEl.appendChild(thinkDots);
+        voiceHudEl.appendChild(lbl);
+
+        voiceHudEl.addEventListener("click", () => {
+          if (ambientState.listening && ambientState.mediaRecorder && ambientState.mediaRecorder.state === "recording") {
+            try { ambientState.mediaRecorder.stop(); } catch (_e) { }
+          } else {
+            try {
+              if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+            } catch (_e) { }
+            window.__webxOverlay.renderVoiceHud({ state: "idle" });
+            chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
+          }
+        });
+
+        shadow.appendChild(voiceHudEl);
+      }
+
+      voiceHudEl.setAttribute("data-state", state);
+      const lblEl = voiceHudEl.querySelector(".voice-label");
+      if (lblEl) {
+        lblEl.textContent = transcript || (
+          state === "thinking" ? "Thinking…" : (state === "speaking" ? "Speaking" : "Listening…")
+        );
+      }
+
+      if (level !== null && state === "listening") {
+        voiceHudEl.setAttribute("data-live-rms", "true");
+        const bars = voiceHudEl.querySelectorAll(".voice-eq-bar");
+        const weights = [0.65, 0.9, 1.0, 0.85, 0.6];
+        bars.forEach((bar, idx) => {
+          const h = Math.round(5 + Math.min(1, level * 4.5 * (weights[idx] || 0.8)) * 15);
+          bar.style.height = `${h}px`;
+        });
+      } else {
+        voiceHudEl.removeAttribute("data-live-rms");
+      }
+
+      if (bargeIn) {
+        voiceHudEl.classList.remove("barge-flash");
+        void voiceHudEl.offsetWidth;
+        voiceHudEl.classList.add("barge-flash");
+        setTimeout(() => {
+          if (voiceHudEl) voiceHudEl.classList.remove("barge-flash");
+        }, 220);
+      }
+
+      return true;
+    },
+
+    getVoiceHudState: () => ({
+      mounted: Boolean(host && host.isConnected && voiceHudEl && voiceHudEl.isConnected && !voiceHudEl.classList.contains("closing")),
+      state: voiceHudState.state,
+      transcript: voiceHudState.transcript,
       hostConnected: Boolean(host && host.isConnected),
     }),
 

@@ -5092,6 +5092,7 @@ async function init() {
     if (badge) badge.textContent = labels[state] || "Idle";
     if (cap && caption !== undefined) cap.textContent = caption;
     if (stopBtn) stopBtn.hidden = !jarvis.active;
+    send("voice:hud_state", { state, transcript: caption || "" }).catch(() => { });
   }
 
   function stopJarvisAudio() {

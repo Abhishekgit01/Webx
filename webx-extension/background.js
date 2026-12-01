@@ -1766,6 +1766,7 @@ async function handleMessage(message, sender) {
     "video:seek",
     "hopper:push",
     "context:runPrimary",
+    "voice:stopAll",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1866,6 +1867,16 @@ async function handleMessage(message, sender) {
       return runAmbientSuggestion(payload || {}, sender);
     case "voice:transcribe":
       return transcribeAudioBase64(payload || {});
+    case "voice:hud_state": {
+      const tab = await resolveActiveHttpTab().catch(() => null);
+      if (!tab || !tab.id) return { ok: false };
+      await ensureContentScript(tab.id).catch(() => { });
+      return sendToTab(tab.id, "voice:hud_state", payload || {}, 1500).catch(() => ({ ok: false }));
+    }
+    case "voice:stopAll": {
+      chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
+      return { ok: true };
+    }
     case "voice:execute":
       return executeVoiceCommand(payload || {});
     case "context:runPrimary": {

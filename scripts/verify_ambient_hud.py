@@ -107,6 +107,13 @@ def main() -> int:
                 assert video_state.get("mounted") is True, f"Video Ambient HUD not mounted: {video_state}"
                 assert video_state.get("kind") == "video_lecture", f"Unexpected video kind: {video_state}"
 
+                # 2b. Press Shift+PageUp -> mounts Shadow DOM Listening Pill
+                page.keyboard.press("Shift+PageUp")
+                page.wait_for_timeout(180)
+                voice_hud = _overlay_call(page, "getVoiceHudState") or {}
+                assert voice_hud.get("mounted") is True, f"Listening pill not mounted: {voice_hud}"
+                assert voice_hud.get("state") == "listening", f"Unexpected listening state: {voice_hud}"
+
                 # 3. Press Esc -> cleanly dismisses pill with zero host DOM leftovers
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(200)
@@ -122,6 +129,7 @@ def main() -> int:
                     "passed": True,
                     "gauntlet_state": gauntlet_state,
                     "video_state": video_state,
+                    "voice_hud_mounted": voice_hud.get("mounted"),
                     "dom_untouched": True,
                     "zero_leftover_after_esc": after_esc == 0,
                     "console_errors": console_errors,

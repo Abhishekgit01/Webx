@@ -2688,6 +2688,12 @@
         }
         return { ok: false, error: "Overlay not ready" };
       }
+      case "voice:hud_state": {
+        if (window.__webxOverlay && typeof window.__webxOverlay.renderVoiceHud === "function") {
+          return { ok: true, mounted: window.__webxOverlay.renderVoiceHud(payload || {}) };
+        }
+        return { ok: false, error: "Overlay not ready" };
+      }
       case "context:showChapters": {
         if (!window.__webxOverlay || typeof window.__webxOverlay.renderChapterOverlay !== "function") {
           return { ok: false, error: "Overlay not ready" };
@@ -4043,7 +4049,7 @@
     }
     window.addEventListener("popstate", () => scheduleAmbientDetect(400), { passive: true });
     window.addEventListener("keydown", (e) => {
-      if (e.shiftKey && e.key === "PageUp" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (e.shiftKey && e.key === "PageUp" && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
           window.__webxOverlay.toggleAmbientVoice();
