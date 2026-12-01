@@ -35,7 +35,9 @@
     // Score blueprints by intent words + observed actions/effects
     const textBlob = [
       narration,
-      ...evs.map((e) => `${e.kind} ${(e.target && e.target.name) || ""} ${(e.target && e.target.option) || ""} ${e.value || ""}`),
+      site,
+      String(opts.startUrl || ""),
+      ...evs.map((e) => `${e.kind} ${e.url || ""} ${(e.target && e.target.name) || ""} ${(e.target && e.target.option) || ""} ${e.value || ""}`),
     ].join(" ").toLowerCase();
 
     const scores = {};
@@ -47,6 +49,12 @@
         if (evs.some((e) => e.kind === "change" || (e.target && e.target.option))) s += 2;
         if (evs.some((e) => e.after && isAsc(e.after.prices))) s += 3;
         if (evs.some((e) => e.kind === "click" && e.target && e.target.role === "link")) s += 2;
+      } else if (bpName === "video_search_play") {
+        if (/youtube\.com|\/watch\b|ytd-/.test(textBlob)) s += 4;
+        if (evs.some((e) => e.kind === "navigate" && /\/watch\b/.test(String(e.url || "")))) s += 4;
+      } else if (bpName === "form_fill") {
+        const distinctInputs = new Set(evs.filter((e) => e.kind === "input" && e.target).map((e) => e.target.name || "")).size;
+        if (distinctInputs >= 2) s += 4;
       }
       scores[bpName] = s;
     }
@@ -63,6 +71,16 @@
     const budgetMatch = narration.match(/(?:under|below|max|budget)\s*(?:₹|rs\.?|inr|\$)?\s*(\d[\d,]*)/i);
     if (budgetMatch) {
       budget = Number(budgetMatch[1].replace(/,/g, ""));
+    }
+
+    const formFields = [];
+    const seenFields = new Set();
+    for (let idx = inputs.length - 1; idx >= 0; idx -= 1) {
+      const ev = inputs[idx];
+      const fname = String((ev.target && ev.target.name) || "").trim();
+      if (!fname || seenFields.has(fname.toLowerCase())) continue;
+      seenFields.add(fname.toLowerCase());
+      formFields.unshift({ name: fname, role: ev.target.role || "textbox", value: String(ev.value || "") });
     }
 
     // Build initial site adapter from recorded semantic targets
@@ -89,8 +107,12 @@
       blueprint,
       skillKey: bpMeta.skillKey,
       abstract: bpMeta.abstract,
-      params: blueprint === "shopping_search_sort_open" ? { item, budget } : { query: item },
+      params: blueprint === "shopping_search_sort_open"
+        ? { item, budget }
+        : (blueprint === "video_search_play" ? { query: item } : { fields: formFields }),
       site,
+      startUrl: String(opts.startUrl || ""),
+      origin: String(opts.origin || ""),
       adapter,
       narration,
       createdAt: new Date().toISOString(),

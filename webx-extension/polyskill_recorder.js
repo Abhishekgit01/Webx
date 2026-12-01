@@ -9,6 +9,7 @@
   let narration = "";
   let mo = null;
   let pendingMutations = 0;
+  let onEventCb = null;
 
   function norm(s) {
     return String(s || "").replace(/\s+/g, " ").trim();
@@ -72,6 +73,9 @@
       ...extra,
     };
     events.push(entry);
+    if (typeof onEventCb === "function") {
+      try { onEventCb(entry); } catch (_e) {}
+    }
     setTimeout(() => {
       entry.after = snapshotSummary();
       entry.domChanged = pendingMutations > mutBefore || entry.after.url !== before.url || entry.after.resultCount !== before.resultCount;
@@ -84,14 +88,22 @@
   function onSubmit(ev) { recordEvent("submit", ev.target); }
   function onKeydown(ev) { if (ev.key === "Enter") recordEvent("key", ev.target, { key: "Enter" }); }
 
-  function start(initialNarration = "") {
+  function start(initialNarration = "", opts = {}) {
+    if (typeof opts.onEvent === "function") onEventCb = opts.onEvent;
+    if (opts.resume && Array.isArray(opts.events) && !events.length) {
+      events = opts.events.slice();
+    }
     if (recording) return { ok: true, recording: true };
     recording = true;
-    events = [];
-    narration = String(initialNarration || "");
+    if (!opts.resume) {
+      events = [];
+    }
+    narration = String(initialNarration || narration || "");
     pendingMutations = 0;
     mo = new MutationObserver((list) => { pendingMutations += list.length; });
-    mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+    if (document.documentElement) {
+      mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+    }
     document.addEventListener("click", onClick, true);
     document.addEventListener("input", onInput, true);
     document.addEventListener("change", onChange, true);
