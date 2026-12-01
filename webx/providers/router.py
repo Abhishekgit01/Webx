@@ -45,7 +45,7 @@ def _build_llm(entry: dict[str, Any], settings: Settings, num_ctx: int) -> LLMPr
         return OllamaLLMProvider(
             name=entry.get("name", "ollama"),
             base_url=os.getenv("OLLAMA_HOST", entry.get("base_url", "http://localhost:11434/v1")),
-            model=os.getenv("OLLAMA_MODEL", entry.get("model", "qwen2.5:1.5b")),
+            model=os.getenv("WEBX_OLLAMA_MODEL") or os.getenv("OLLAMA_MODEL", entry.get("model", "bonsai-2:4b")),
             num_ctx=num_ctx,
         )
     if kind == "openai":

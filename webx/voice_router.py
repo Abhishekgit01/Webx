@@ -7,6 +7,7 @@ freeform phrasing and conversational replies.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -15,9 +16,68 @@ from typing import Any
 import httpx
 
 from webx.memory_store import LocalMemoryStore
+from webx.providers.tts_woof import strip_think_blocks
 
 OLLAMA_URL = os.getenv("WEBX_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+PREFERRED_OLLAMA_MODEL = "bonsai-2:4b"
+FALLBACK_OLLAMA_MODEL = "gemma3:4b"
+
+
+@functools.lru_cache(maxsize=4)
+def _detect_installed_ollama_model(base_url: str) -> str:
+    """Startup check (cached) against /api/tags: prefer bonsai-2:4b if installed, else gemma3:4b."""
+    try:
+        r = httpx.get(f"{base_url.rstrip('/')}/api/tags", timeout=1.5)
+        if r.status_code == 200:
+            models = r.json().get("models") or []
+            names = {
+                str(m.get("name") or m.get("model") or "").strip()
+                for m in models
+                if isinstance(m, dict)
+            }
+            if PREFERRED_OLLAMA_MODEL in names:
+                return PREFERRED_OLLAMA_MODEL
+    except Exception:
+        pass
+    return FALLBACK_OLLAMA_MODEL
+
+
+def resolve_default_ollama_model(ollama_url: str | None = None) -> str:
+    """Return WEBX_OLLAMA_MODEL override if set, else cached /api/tags check (bonsai-2:4b -> gemma3:4b)."""
+    override = (os.getenv("WEBX_OLLAMA_MODEL") or os.getenv("WEBX_EXPLAIN_MODEL") or "").strip()
+    if override:
+        return override
+    return _detect_installed_ollama_model((ollama_url or OLLAMA_URL).rstrip("/"))
+
+
+def unload_other_ollama_models(active_model: str, ollama_url: str | None = None) -> list[str]:
+    """Query GET /api/ps and unload any non-active Ollama model (keep_alive: 0) from VRAM."""
+    base = (ollama_url or OLLAMA_URL).rstrip("/")
+    unloaded: list[str] = []
+    try:
+        r = httpx.get(f"{base}/api/ps", timeout=3.0)
+        if r.status_code != 200:
+            return unloaded
+        for m in r.json().get("models") or []:
+            if not isinstance(m, dict):
+                continue
+            name = str(m.get("name") or m.get("model") or "").strip()
+            if name and name != active_model:
+                try:
+                    httpx.post(
+                        f"{base}/api/generate",
+                        json={"model": name, "keep_alive": 0},
+                        timeout=5.0,
+                    )
+                    unloaded.append(name)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return unloaded
+
+
+DEFAULT_MODEL = resolve_default_ollama_model(OLLAMA_URL)
 
 KNOWN_SITES = {
     "youtube": "https://www.youtube.com",
@@ -379,34 +439,36 @@ def route_voice_utterance(
         f"User said: {utterance!r}"
     )
 
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
     try:
         resp = httpx.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": DEFAULT_MODEL,
+                "model": model_name,
                 "prompt": prompt,
                 "format": "json",
                 "stream": False,
+                "think": False,
                 "keep_alive": "15m",
-                "options": {"temperature": 0.3, "num_predict": 90},
+                "options": {"num_ctx": 4096, "temperature": 0.3, "num_predict": 90},
             },
             timeout=5.0,
         )
         if resp.status_code == 200:
-            raw_txt = (resp.json().get("response") or "").strip()
+            raw_txt = strip_think_blocks(resp.json().get("response") or "")
             parsed = json.loads(raw_txt)
             action = str(parsed.get("action") or "chat_reply")
             if action not in ALLOWED_ACTIONS:
                 action = "chat_reply"
             params = parsed.get("params") if isinstance(parsed.get("params"), dict) else {}
-            spoken = str(parsed.get("spoken_reply") or "On it.").strip()
+            spoken = strip_think_blocks(str(parsed.get("spoken_reply") or "On it.")) or "On it."
             return {
                 "ok": True,
                 "action": action,
                 "params": params,
                 "spoken_reply": spoken,
                 "spoken_sentences": split_spoken_sentences(spoken),
-                "route_source": DEFAULT_MODEL,
+                "route_source": model_name,
             }
     except Exception:
         pass
@@ -506,31 +568,39 @@ def generate_spoken_page_brief(
             'Return ONLY JSON: {"summary": "..."}'
         )
 
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
     try:
         resp = httpx.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": DEFAULT_MODEL,
+                "model": model_name,
                 "prompt": prompt,
                 "format": "json",
                 "stream": False,
+                "think": False,
                 "keep_alive": "15m",
-                "options": {"temperature": 0.2, "num_predict": 520 if is_deep else 180},
+                "options": {"num_ctx": 4096, "temperature": 0.2, "num_predict": 520 if is_deep else 180},
             },
             timeout=25.0 if is_deep else 12.0,
         )
         if resp.status_code == 200:
-            parsed = json.loads((resp.json().get("response") or "").strip())
-            turns = parsed.get("turns") if isinstance(parsed.get("turns"), list) else []
-            summary = str(parsed.get("summary") or "").strip()
+            raw_resp = strip_think_blocks(resp.json().get("response") or "")
+            parsed = json.loads(raw_resp)
+            raw_turns = parsed.get("turns") if isinstance(parsed.get("turns"), list) else []
+            turns = [
+                {**t, "line": strip_think_blocks(str(t.get("line") or ""))}
+                for t in raw_turns
+                if isinstance(t, dict)
+            ]
+            summary = strip_think_blocks(str(parsed.get("summary") or ""))
             if turns and not summary:
-                summary = " ".join(str(t.get("line") or "") for t in turns if isinstance(t, dict)).strip()
+                summary = " ".join(str(t.get("line") or "") for t in turns).strip()
             if summary:
                 return {
                     "ok": True,
                     "spoken_text": summary,
                     "turns": turns,
-                    "model": DEFAULT_MODEL,
+                    "model": model_name,
                     "local": True,
                 }
     except Exception:
@@ -623,7 +693,8 @@ def generate_jarvis_briefing(
     parts.append(offer)
     fallback_reply = " ".join(parts)
 
-    # Try warm local gemma3:4b polish with strict 1.2s timeout so it NEVER stalls > 1.5s
+    # Try warm local Ollama polish with strict 1.2s timeout so it NEVER stalls > 1.5s
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
     try:
         mem_note = highlights[0]["title"] if highlights else "none"
         prompt = (
@@ -633,22 +704,26 @@ def generate_jarvis_briefing(
         resp = httpx.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": DEFAULT_MODEL,
+                "model": model_name,
                 "prompt": prompt,
                 "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 110},
+                "think": False,
+                "keep_alive": "15m",
+                "options": {"num_ctx": 4096, "temperature": 0.2, "num_predict": 110},
             },
             timeout=1.2,
         )
         if resp.status_code == 200:
-            txt = re.sub(r"\s+", " ", (resp.json().get("response") or "")).strip()
+            txt = strip_think_blocks(resp.json().get("response") or "")
             if txt and txt.lower().startswith(("welcome back, sir", "hey sir")):
+                reply_txt = txt[:380]
                 return {
                     "ok": True,
-                    "spoken_reply": txt[:380],
+                    "spoken_reply": reply_txt,
+                    "spoken_sentences": split_spoken_sentences(reply_txt),
                     "highlights": highlights,
                     "suggested_action": suggested_action,
-                    "model": DEFAULT_MODEL,
+                    "model": model_name,
                 }
     except Exception:
         pass

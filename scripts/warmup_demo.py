@@ -2,13 +2,14 @@
 
 Checks:
 1. Local bridge health (http://127.0.0.1:8766/health)
-2. Ollama gemma3:4b warmup (keep_alive: "15m") + latency
+2. Unload any non-active Ollama models from VRAM, then warm active model (bonsai-2:4b, keep_alive: "15m") + latency
 3. Underdog Woof TTS synthesis for Juno and Mira + latency
 4. Wikipedia REST summary fetch reachability (graceful offline fallback notice)
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -20,9 +21,10 @@ sys.path.insert(0, str(ROOT))
 
 from webx.providers.elevenlabs_tts import HybridTTSProvider
 from webx.visual_explainer import WIKI_USER_AGENT
+from webx.voice_router import resolve_default_ollama_model, unload_other_ollama_models
 
 BRIDGE_URL = "http://127.0.0.1:8766"
-OLLAMA_URL = "http://127.0.0.1:11434"
+OLLAMA_URL = os.getenv("WEBX_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
 def _row(name: str, ok: bool, detail: str) -> None:
@@ -50,25 +52,31 @@ def main() -> int:
         _row("Bridge /health", False, f"Unreachable ({exc}) — run: python3 scripts/start_bridge.py")
         all_core_ok = False
 
-    # 2. Ollama gemma3:4b warmup (keep_alive: "15m")
+    # 2. Unload any non-active Ollama models from VRAM, then warm active model (keep_alive: "15m")
+    active_model = resolve_default_ollama_model(OLLAMA_URL)
+    unloaded = unload_other_ollama_models(active_model, OLLAMA_URL)
+    if unloaded:
+        _row("VRAM Unload", True, f"Unloaded: {', '.join(unloaded)}")
+
     t0 = time.perf_counter()
     try:
         r = httpx.post(
             f"{OLLAMA_URL}/api/chat",
             json={
-                "model": "gemma3:4b",
+                "model": active_model,
                 "stream": False,
+                "think": False,
                 "keep_alive": "15m",
                 "messages": [{"role": "user", "content": "Reply with OK."}],
-                "options": {"num_predict": 8, "temperature": 0},
+                "options": {"num_ctx": 4096, "num_predict": 8, "temperature": 0},
             },
             timeout=30.0,
         )
         r.raise_for_status()
         ms = int((time.perf_counter() - t0) * 1000)
-        _row("Ollama gemma3:4b", True, f"{ms} ms (keep_alive=15m)")
+        _row(f"Ollama {active_model}", True, f"{ms} ms (keep_alive=15m, num_ctx=4096)")
     except Exception as exc:
-        _row("Ollama gemma3:4b", False, f"Offline/error ({exc})")
+        _row(f"Ollama {active_model}", False, f"Offline/error ({exc})")
         all_core_ok = False
 
     # 3. Underdog Woof Juno & Mira

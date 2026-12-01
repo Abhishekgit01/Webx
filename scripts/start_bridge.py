@@ -10,7 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from webx.bridge_server import DEFAULT_BRIDGE_HOST, DEFAULT_BRIDGE_PORT, create_bridge_server
+from webx.bridge_server import (
+    DEFAULT_BRIDGE_HOST,
+    DEFAULT_BRIDGE_PORT,
+    DEFAULT_OLLAMA_MODEL,
+    create_bridge_server,
+)
+from webx.voice_router import unload_other_ollama_models
 
 
 def main() -> int:
@@ -19,6 +25,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_BRIDGE_PORT)
     args = parser.parse_args()
 
+    unload_other_ollama_models(DEFAULT_OLLAMA_MODEL)
     server = create_bridge_server(host=args.host, port=args.port)
     services = getattr(server, "bridge_services", {})
     llm_h = services["llm"].health() if "llm" in services else {}

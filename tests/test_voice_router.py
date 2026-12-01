@@ -145,3 +145,102 @@ def test_spoken_brief_strips_wikipedia_chrome_and_ends_cleanly():
     assert "Create account" not in spoken
     assert spoken.endswith((".", "!", "?"))
     assert "black hole" in spoken.lower()
+
+
+def test_resolve_default_ollama_model_tags_and_env_override(monkeypatch):
+    from webx import voice_router
+    from webx.providers.tts_woof import format_for_speech, strip_think_blocks
+
+    voice_router._detect_installed_ollama_model.cache_clear()
+    monkeypatch.delenv("WEBX_OLLAMA_MODEL", raising=False)
+    monkeypatch.delenv("WEBX_EXPLAIN_MODEL", raising=False)
+
+    class _Resp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    monkeypatch.setattr(
+        voice_router.httpx,
+        "get",
+        lambda url, timeout=1.5: _Resp(200, {"models": [{"name": "bonsai-2:4b"}, {"name": "gemma3:4b"}]}),
+    )
+    assert voice_router.resolve_default_ollama_model("http://127.0.0.1:11434") == "bonsai-2:4b"
+
+    voice_router._detect_installed_ollama_model.cache_clear()
+    monkeypatch.setattr(
+        voice_router.httpx,
+        "get",
+        lambda url, timeout=1.5: _Resp(200, {"models": [{"name": "gemma3:4b"}]}),
+    )
+    assert voice_router.resolve_default_ollama_model("http://127.0.0.1:11434") == "gemma3:4b"
+
+    monkeypatch.setenv("WEBX_OLLAMA_MODEL", "custom-model:latest")
+    assert voice_router.resolve_default_ollama_model("http://127.0.0.1:11434") == "custom-model:latest"
+
+    assert strip_think_blocks("<think>internal</think> Hello world") == "Hello world"
+    assert format_for_speech("<think>secret</think> Pay $10") == "Pay 10 dollars"
+
+
+def test_ollama_payloads_have_think_false_num_ctx_and_strip_think(monkeypatch):
+    from webx import voice_router
+
+    captured = []
+
+    class _PostResp:
+        status_code = 200
+
+        def __init__(self, txt):
+            self._txt = txt
+
+        def json(self):
+            return {"response": self._txt}
+
+    def fake_post(url, json=None, timeout=5.0):
+        captured.append((url, json))
+        if "Rewrite this" in (json or {}).get("prompt", ""):
+            return _PostResp("<think>reasoning</think> Welcome back, sir. Tabs are ready.")
+        if "Summarize this article" in (json or {}).get("prompt", ""):
+            return _PostResp('<think>reasoning</think>{"summary": "<think>x</think> Clean brief."}')
+        return _PostResp('<think>reasoning</think>{"action": "chat_reply", "params": {}, "spoken_reply": "<think>hmm</think> Ready to help."}')
+
+    monkeypatch.setenv("WEBX_OLLAMA_MODEL", "bonsai-2:4b")
+    monkeypatch.setattr(voice_router.httpx, "post", fake_post)
+
+    r1 = route_voice_utterance("can you tell me a quick joke?")
+    assert r1["spoken_reply"] == "Ready to help."
+    r2 = generate_spoken_page_brief("A black hole is a region of spacetime where gravity is very strong and nothing escapes.", title="Black hole")
+    assert r2["spoken_text"] == "Clean brief."
+    r3 = generate_jarvis_briefing({"open_tab_count": 3, "active_title": "Docs"})
+    assert r3["spoken_reply"].startswith("Welcome back, sir.")
+    assert "<think>" not in r3["spoken_reply"]
+
+    assert len(captured) == 3
+    for _url, payload in captured:
+        assert payload["model"] == "bonsai-2:4b"
+        assert payload["think"] is False
+        assert "think" not in payload["options"]
+        assert payload["options"]["num_ctx"] == 4096
+        assert payload["keep_alive"] == "15m"
+
+
+def test_unload_other_ollama_models(monkeypatch):
+    from webx import voice_router
+
+    posts = []
+
+    class _PsResp:
+        status_code = 200
+
+        def json(self):
+            return {"models": [{"name": "bonsai-2:4b"}, {"name": "gemma3:4b"}]}
+
+    monkeypatch.setattr(voice_router.httpx, "get", lambda url, timeout=3.0: _PsResp())
+    monkeypatch.setattr(voice_router.httpx, "post", lambda url, json=None, timeout=5.0: posts.append((url, json)))
+
+    unloaded = voice_router.unload_other_ollama_models("bonsai-2:4b", "http://127.0.0.1:11434")
+    assert unloaded == ["gemma3:4b"]
+    assert posts == [("http://127.0.0.1:11434/api/generate", {"model": "gemma3:4b", "keep_alive": 0})]

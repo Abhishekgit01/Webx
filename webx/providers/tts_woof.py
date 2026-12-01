@@ -18,11 +18,20 @@ DEFAULT_WOOF_DIR = ROOT / "models" / "underdog-woof"
 
 _HEX_HASH_RE = re.compile(r"\b(?:sha256:)?[0-9a-f]{24,}\b", re.I)
 _URL_RE = re.compile(r"https?://\S+", re.I)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.I)
+_UNCLOSED_THINK_RE = re.compile(r"<think>.*$", re.DOTALL | re.I)
+
+
+def strip_think_blocks(text: str) -> str:
+    """Defensively strip any <think>...</think> reasoning blocks before TTS or speech output."""
+    s = _THINK_BLOCK_RE.sub("", str(text or ""))
+    s = _UNCLOSED_THINK_RE.sub("", s)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def format_for_speech(text: str) -> str:
     """Normalize prices, units, URLs, and hex hashes into clean spoken English for Underdog Woof."""
-    s = str(text or "").strip()
+    s = strip_think_blocks(text)
     if not s:
         return ""
 

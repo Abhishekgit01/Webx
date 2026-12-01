@@ -106,8 +106,8 @@ class OllamaLLMProvider(OpenAICompatibleLLMProvider):
         *,
         name: str = "ollama",
         base_url: str = "http://localhost:11434/v1",
-        model: str = "qwen2.5:1.5b",
-        num_ctx: int = 2048,
+        model: str = "bonsai-2:4b",
+        num_ctx: int = 4096,
     ) -> None:
         super().__init__(
             name=name,
@@ -146,6 +146,8 @@ class OllamaLLMProvider(OpenAICompatibleLLMProvider):
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "think": False,
+            "keep_alive": "15m",
             "format": json_schema,
             "options": {
                 "num_ctx": self.num_ctx,
@@ -156,6 +158,7 @@ class OllamaLLMProvider(OpenAICompatibleLLMProvider):
         r = httpx.post(f"{self._native_base}/api/chat", json=payload, timeout=timeout)
         r.raise_for_status()
         content = (r.json().get("message") or {}).get("content") or ""
+        content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL | re.I).strip()
         return validate_against_schema(_extract_json_object(content), json_schema)
 
 

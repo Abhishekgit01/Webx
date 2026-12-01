@@ -33,20 +33,25 @@ from webx.pocket_export import PocketBundleStore
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
 from webx.providers.stt_adapters import WhisperLocalSTTProvider
 from webx.providers.elevenlabs_tts import HybridTTSProvider
-from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech
+from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech, strip_think_blocks
 from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
-from webx.voice_router import generate_jarvis_briefing, generate_spoken_page_brief, route_voice_utterance
+from webx.voice_router import (
+    generate_jarvis_briefing,
+    generate_spoken_page_brief,
+    resolve_default_ollama_model,
+    route_voice_utterance,
+)
 import httpx
 
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = int(os.getenv("WEBX_BRIDGE_PORT", "8766"))
 DEFAULT_OLLAMA_OPENAI_URL = os.getenv("WEBX_OLLAMA_V1_URL", "http://127.0.0.1:11434/v1")
-DEFAULT_OLLAMA_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
+DEFAULT_OLLAMA_MODEL = resolve_default_ollama_model()
 DEFAULT_CACHE_DIR = Path(os.getenv("WEBX_CACHE_DIR") or (Path(__file__).resolve().parent.parent / ".webx_cache"))
 
 
@@ -222,6 +227,7 @@ def create_bridge_server(
         base_url=DEFAULT_OLLAMA_OPENAI_URL,
         model=DEFAULT_OLLAMA_MODEL,
         scope="local",
+        num_ctx=4096,
     )
     resolved_cache_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
     raw_tts = tts_provider or HybridTTSProvider()
@@ -757,7 +763,7 @@ def create_bridge_server(
                     data = json.loads(raw.decode("utf-8") or "{}")
                 except Exception:
                     data = {}
-                text = str(data.get("text") or "").strip()
+                text = strip_think_blocks(str(data.get("text") or ""))
                 if not text:
                     self._send_json(400, {"ok": False, "error": "Missing text field"})
                     return
