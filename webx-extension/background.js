@@ -6494,13 +6494,27 @@ async function executeVoiceCommand(payload = {}) {
   });
 
   if (!routed) {
-    routed = {
-      ok: true,
-      action: "chat_reply",
-      params: {},
-      spoken_reply: `Heard: ${utterance}. Local bridge is offline — start bridge_server.py to route voice actions.`,
-      route_source: "offline_fallback",
-    };
+    // Fast client-side fallback when local bridge is offline
+    const low = utterance.toLowerCase();
+    if (/youtube/.test(low) && /\b(play|watch|latest|video|search)\b/.test(low)) {
+      const q = utterance.replace(/^(?:open\s+youtube\s+(?:and\s+)?|play\s+|watch\s+)/i, "").replace(/\b(?:latest|video|on youtube|youtube)\b/gi, "").trim() || utterance;
+      routed = { ok: true, action: "youtube_play", params: { query: q, latest: /\blatest\b/i.test(low) }, spoken_reply: `Opening YouTube and playing ${q}.`, route_source: "local_fallback" };
+    } else if (/\b(explain|summarize)\b.*\b(this|page|article|video)\b/.test(low)) {
+      const dm = low.match(/\b(\d+)\s*(?:min|mins|minute|minutes)\b/);
+      routed = { ok: true, action: "explain_page", params: { duration_mins: dm ? Number(dm[1]) : null, focus: utterance }, spoken_reply: "Explaining this page now.", route_source: "local_fallback" };
+    } else if (/\b(organize|clean|group)\b.*\btabs?\b/.test(low)) {
+      routed = { ok: true, action: "organize_tabs", params: { hibernate: /hibernate/i.test(low) }, spoken_reply: `Organizing your ${openTabCount} open tabs.`, route_source: "local_fallback" };
+    } else if (/\b(disarm|traps?)\b/.test(low)) {
+      routed = { ok: true, action: "page_action", params: { command: "disarm_traps" }, spoken_reply: "Disarming traps on this page.", route_source: "local_fallback" };
+    } else {
+      routed = {
+        ok: true,
+        action: "chat_reply",
+        params: {},
+        spoken_reply: `Heard: ${utterance}. Start bridge_server.py for full AI routing.`,
+        route_source: "offline_fallback",
+      };
+    }
   }
 
   const action = routed.action || "chat_reply";
@@ -6652,7 +6666,7 @@ async function executeVoiceCommand(payload = {}) {
         }
       }
     } else {
-      actionPill = "💬 Jarvis";
+      actionPill = "💬 Webx";
     }
   } catch (err) {
     spokenReply = String((err && err.message) || err || "Action failed.");

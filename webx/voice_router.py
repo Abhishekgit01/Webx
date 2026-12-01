@@ -287,7 +287,7 @@ def route_voice_utterance(
         return fast
 
     prompt = (
-        "You are Webx Jarvis, a concise browser co-pilot voice router. "
+        "You are Webx, a concise browser co-pilot voice router. "
         "Return ONLY valid JSON with keys: action, params, spoken_reply.\n"
         f"Context: url={active_url!r}, title={active_title!r}, open_tabs={open_tab_count}.\n"
         "Allowed actions:\n"
