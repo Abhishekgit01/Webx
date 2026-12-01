@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import shutil
+import subprocess
 from typing import Any, Callable
 
 import httpx
+
+from webx.voice_router import LANGUAGE_NAMES, resolve_lang_code
 
 DEFAULT_OLLAMA_BASE_URL = os.getenv("WEBX_OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 DEFAULT_VISION_MODEL = os.getenv("WEBX_VISION_MODEL", "gemma3:4b")
@@ -59,6 +64,60 @@ def clamp_crop_rect(
     }
 
 
+def compute_crop_box(
+    rect: dict[str, Any] | None,
+    bitmap_width: int,
+    bitmap_height: int,
+    dpr: float = 1.0,
+) -> dict[str, int] | None:
+    """Convert a viewport-relative CSS rect into clamped physical pixel crop coordinates."""
+    if not isinstance(rect, dict) or bitmap_width <= 0 or bitmap_height <= 0:
+        return None
+    try:
+        rx = float(rect.get("x", 0))
+        ry = float(rect.get("y", 0))
+        rw = float(rect.get("width", 0))
+        rh = float(rect.get("height", 0))
+        vw = float(rect.get("viewportWidth") or 0)
+        vh = float(rect.get("viewportHeight") or 0)
+        eff_dpr = max(0.5, float(dpr or 1.0))
+    except (TypeError, ValueError):
+        return None
+    if rw <= 0 or rh <= 0:
+        return None
+
+    scale_x = (bitmap_width / vw) if vw > 0 else eff_dpr
+    scale_y = (bitmap_height / vh) if vh > 0 else eff_dpr
+    sx = max(0, min(bitmap_width - 1, int(round(rx * scale_x))))
+    sy = max(0, min(bitmap_height - 1, int(round(ry * scale_y))))
+    sw = max(1, min(bitmap_width - sx, int(round(rw * scale_x))))
+    sh = max(1, min(bitmap_height - sy, int(round(rh * scale_y))))
+    return {"sx": sx, "sy": sy, "sw": sw, "sh": sh}
+
+
+def _run_local_ocr(clean_b64: str) -> str:
+    """Run local tesseract OCR on base64 image bytes if tesseract is installed."""
+    tess = shutil.which("tesseract")
+    if not tess or not clean_b64:
+        return ""
+    try:
+        img_bytes = base64.b64decode(clean_b64, validate=False)
+        if not img_bytes:
+            return ""
+        proc = subprocess.run(
+            [tess, "stdin", "stdout", "--psm", "6"],
+            input=img_bytes,
+            capture_output=True,
+            timeout=5.0,
+        )
+        if proc.returncode != 0:
+            return ""
+        txt = re.sub(r"\s+", " ", proc.stdout.decode("utf-8", errors="ignore")).strip()
+        return txt[:600]
+    except Exception:
+        return ""
+
+
 def _extract_json_dict(raw_text: str) -> dict[str, Any]:
     text = (raw_text or "").strip()
     if text.startswith("```"):
@@ -86,18 +145,40 @@ def _cap_sentences(text: str, max_sentences: int = 3) -> str:
     return joined[:420]
 
 
-def _normalize_vision_payload(parsed: dict[str, Any], raw_fallback: str = "") -> dict[str, Any]:
+def _normalize_vision_payload(
+    parsed: dict[str, Any],
+    raw_fallback: str = "",
+    *,
+    ocr_text: str = "",
+    deterministic_summary: str = "",
+    deterministic_query: str = "",
+) -> dict[str, Any]:
     kind = str(parsed.get("kind") or "image").strip().lower()
     if kind not in VALID_KINDS:
         kind = "image"
 
     title = re.sub(r"\s+", " ", str(parsed.get("title") or "")).strip()[:80]
     summary = _cap_sentences(str(parsed.get("summary") or ""), max_sentences=3)
-    extracted_text = str(parsed.get("extracted_text") or "").strip()[:800]
-    search_query = re.sub(r"\s+", " ", str(parsed.get("search_query") or "")).strip()[:120]
+    if summary.lower() == "analyzed the selected region.":
+        summary = ""
+    extracted_text = str(parsed.get("extracted_text") or ocr_text or "").strip()[:800]
+    search_query = re.sub(r"\s+", " ", str(parsed.get("search_query") or deterministic_query or "")).strip()[:120]
 
     if not summary and raw_fallback:
-        summary = _cap_sentences(raw_fallback, max_sentences=3)
+        # Only use raw_fallback if it wasn't empty JSON "{}"
+        cleaned_raw = re.sub(r"^\{.*\}$", "", raw_fallback.strip(), flags=re.S).strip()
+        if cleaned_raw:
+            summary = _cap_sentences(cleaned_raw, max_sentences=3)
+    if not summary and ocr_text:
+        summary = _cap_sentences(f"OCR text: {ocr_text}", max_sentences=2)
+    empty_result = False
+    if not summary:
+        empty_result = True
+        summary = (
+            f"Couldn't read this region. {deterministic_summary}".strip()
+            if deterministic_summary
+            else "Couldn't read this region."
+        )
     if not title:
         title = {
             "product": "Product Highlight",
@@ -109,10 +190,11 @@ def _normalize_vision_payload(parsed: dict[str, Any], raw_fallback: str = "") ->
 
     return {
         "title": title,
-        "summary": summary or "Analyzed the selected region.",
+        "summary": summary,
         "extracted_text": extracted_text,
         "search_query": search_query,
         "kind": kind,
+        "empty_result": empty_result,
     }
 
 
@@ -137,20 +219,25 @@ class VisionExplainEngine:
         prompt: str = "",
         selected_text: str = "",
         surrounding_context: str = "",
+        lang: str = "en",
     ) -> dict[str, Any]:
         clean_b64 = re.sub(r"^data:image/[^;]+;base64,", "", (image_base64 or "").strip())
         user_prompt = (prompt or "").strip()
         sel_text = re.sub(r"\s+", " ", str(selected_text or "")).strip()[:300] or "none"
         ctx_text = re.sub(r"\s+", " ", str(surrounding_context or "")).strip()[:400] or "none"
+        eff_lang = resolve_lang_code("", lang)
+        lang_name = LANGUAGE_NAMES.get(eff_lang, "English")
+        lang_hint = f" Write title and summary in natural {lang_name}." if eff_lang != "en" else ""
 
         base_context = (
             "The attached image is ONLY the specific item the user circled on their screen. "
-            f"Selected text (if any): {sel_text}. "
+            f"Selected text / image metadata: {sel_text}. "
             f"Surrounding topic context: {ctx_text}. "
             "Explain ONLY the circled item in 2-3 concise sentences, using the surrounding context solely to give "
             "the right meaning for what the user is studying/viewing. "
             "NEVER describe the browser, chat interface, website name, or say 'This screenshot displays...'. "
-            "Set title to the circled item itself (e.g. 'Leaf (Tree Data Structure)'), not the website UI. "
+            "Set title to the circled item itself (e.g. 'Apple Watch Series 9'), not the website UI."
+            f"{lang_hint} "
         )
 
         if user_prompt:
@@ -174,6 +261,7 @@ class VisionExplainEngine:
 
         return {
             "model": self.model,
+            "think": False,
             "stream": False,
             "keep_alive": "10m",
             "format": "json",
@@ -185,7 +273,7 @@ class VisionExplainEngine:
                 }
             ],
             "options": {
-                "num_predict": 160,
+                "num_predict": 180,
                 "temperature": 0.1,
             },
         }
@@ -198,6 +286,7 @@ class VisionExplainEngine:
         selected_text: str = "",
         surrounding_context: str = "",
         page_url: str = "",
+        lang: str = "en",
         timeout: float = 32.0,
     ) -> dict[str, Any]:
         _ = page_url  # Intentionally excluded from LLM prompt so model never fixates on chat/browser URL.
@@ -214,11 +303,14 @@ class VisionExplainEngine:
                 "kind": "image",
             }
 
+        det_summary = re.sub(r"\s+", " ", str(selected_text or surrounding_context or "")).strip()[:220]
+        det_query = re.sub(r"\s+", " ", str(selected_text or "")).strip()[:80]
         req_payload = self._build_ollama_request(
             image_base64=clean_b64,
             prompt=prompt,
             selected_text=selected_text,
             surrounding_context=surrounding_context,
+            lang=lang,
         )
 
         try:
@@ -233,11 +325,31 @@ class VisionExplainEngine:
                 r.raise_for_status()
                 data = r.json()
         except Exception as exc:
+            ocr_txt = _run_local_ocr(clean_b64)
+            if ocr_txt or det_summary:
+                fallback_sum = (
+                    _cap_sentences(f"OCR text: {ocr_txt}", max_sentences=2)
+                    if ocr_txt
+                    else f"Couldn't reach vision model. {det_summary}"
+                )
+                return {
+                    "ok": bool(ocr_txt),
+                    "offline": True,
+                    "error": str(exc)[:180],
+                    "title": det_query[:60] or "Visual Selection",
+                    "summary": fallback_sum,
+                    "extracted_text": ocr_txt,
+                    "search_query": det_query or ocr_txt[:80],
+                    "kind": "text" if ocr_txt else "image",
+                    "provider": "ocr_fallback" if ocr_txt else "dom_fallback",
+                    "model": "tesseract" if ocr_txt else "dom",
+                    "local": True,
+                }
             return {
                 "ok": False,
                 "offline": True,
                 "error": str(exc)[:180],
-                "title": "Local Vision Offline",
+                "title": "Couldn't read this region",
                 "summary": OFFLINE_MESSAGE,
                 "extracted_text": "",
                 "search_query": "",
@@ -256,9 +368,13 @@ class VisionExplainEngine:
                 raw_content = str(data.get("response") or "")
             elif "summary" in data:
                 # Direct dict returned by a test stub
-                normalized = _normalize_vision_payload(data)
+                normalized = _normalize_vision_payload(
+                    data,
+                    deterministic_summary=det_summary,
+                    deterministic_query=det_query,
+                )
                 return {
-                    "ok": True,
+                    "ok": not normalized.get("empty_result", False),
                     "offline": False,
                     "provider": "ollama",
                     "model": self.model,
@@ -267,9 +383,18 @@ class VisionExplainEngine:
                 }
 
         parsed = _extract_json_dict(raw_content)
-        normalized = _normalize_vision_payload(parsed, raw_fallback=raw_content)
+        ocr_fallback = ""
+        if not parsed.get("summary") and self._chat_fn is None:
+            ocr_fallback = _run_local_ocr(clean_b64)
+        normalized = _normalize_vision_payload(
+            parsed,
+            raw_fallback=raw_content,
+            ocr_text=ocr_fallback,
+            deterministic_summary=det_summary,
+            deterministic_query=det_query,
+        )
         return {
-            "ok": True,
+            "ok": not normalized.get("empty_result", False),
             "offline": False,
             "provider": "ollama",
             "model": self.model,

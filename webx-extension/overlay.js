@@ -1819,8 +1819,70 @@
     const rBottom = rect.y + rect.height;
 
     const selectedParts = [];
+    const imgLabels = [];
+    const linkLabels = [];
     let selectedLen = 0;
     let anchorEl = null;
+
+    const pushImgMeta = (el) => {
+      if (!el || el.nodeType !== 1) return;
+      const img = el.tagName === "IMG" ? el : (el.querySelector && el.querySelector("img"));
+      if (img) {
+        const alt = String(img.getAttribute("alt") || img.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+        if (alt && !imgLabels.includes(alt)) imgLabels.push(alt.slice(0, 120));
+      }
+      const fig = el.closest ? el.closest("figure, .infobox, .thumb") : null;
+      if (fig) {
+        const cap = fig.querySelector("figcaption, .thumbcaption, .infobox-caption");
+        const capTxt = cap ? String(cap.innerText || cap.textContent || "").replace(/\s+/g, " ").trim() : "";
+        if (capTxt && !imgLabels.includes(capTxt)) imgLabels.push(capTxt.slice(0, 140));
+      }
+      const aria = String(el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+      if (aria && !imgLabels.includes(aria)) imgLabels.push(aria.slice(0, 120));
+    };
+
+    const pushLinkMeta = (el) => {
+      const a = el && el.closest ? el.closest("a[href]") : null;
+      if (!a) return;
+      const lt = String(a.innerText || a.textContent || "").replace(/\s+/g, " ").trim();
+      const href = String(a.getAttribute("href") || "").trim();
+      if (lt && !linkLabels.includes(lt)) linkLabels.push(`${lt.slice(0, 80)}${href ? ` (${href.slice(0, 80)})` : ""}`);
+    };
+
+    // Sample center + 4 corners via elementsFromPoint to catch images, figures, and links
+    try {
+      const pts = [
+        [rLeft + rect.width / 2, rTop + rect.height / 2],
+        [rLeft + 6, rTop + 6],
+        [rRight - 6, rTop + 6],
+        [rLeft + 6, rBottom - 6],
+        [rRight - 6, rBottom - 6],
+      ];
+      for (const [px, py] of pts) {
+        const cx = Math.min(window.innerWidth - 1, Math.max(0, Math.round(px)));
+        const cy = Math.min(window.innerHeight - 1, Math.max(0, Math.round(py)));
+        const hits = document.elementsFromPoint ? document.elementsFromPoint(cx, cy) : [document.elementFromPoint(cx, cy)];
+        for (const hit of hits) {
+          if (!hit || (hit.closest && hit.closest("[data-wxh],[data-webx-lens-host]"))) continue;
+          if (!anchorEl) anchorEl = hit;
+          pushImgMeta(hit);
+          pushLinkMeta(hit);
+        }
+      }
+    } catch (_e) { }
+
+    try {
+      const imgs = Array.from(document.querySelectorAll("img"));
+      for (const img of imgs) {
+        if (img.closest("[data-wxh],[data-webx-lens-host]")) continue;
+        const ir = img.getBoundingClientRect();
+        if (ir.width <= 0 || ir.height <= 0) continue;
+        if (ir.right >= rLeft && ir.left <= rRight && ir.bottom >= rTop && ir.top <= rBottom) {
+          if (!anchorEl) anchorEl = img;
+          pushImgMeta(img);
+        }
+      }
+    } catch (_e) { }
 
     try {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -1883,9 +1945,18 @@
       }
     }
 
+    const docTitleClean = String(document.title || "").replace(/\s+-\s+Wikipedia$/i, "").replace(/\s+/g, " ").trim();
+    const selCombined = [...imgLabels, ...selectedParts].filter(Boolean).join(" | ").slice(0, 300).trim();
+    const baselineQuery = (imgLabels[0] || selectedParts[0] || docTitleClean || "").slice(0, 90).trim();
+    const baselineSummary = imgLabels.length
+      ? `Image: ${imgLabels[0]}${docTitleClean ? `, from ${docTitleClean}` : ""}`
+      : (selectedParts.length ? selectedParts.join(" ").slice(0, 220) : (docTitleClean ? `From ${docTitleClean}` : ""));
+
     return {
-      selectedText: selectedParts.join(" ").slice(0, 300).trim(),
-      surroundingContext: ctxParts.join(" | ").slice(0, 400).trim(),
+      selectedText: selCombined,
+      surroundingContext: [...ctxParts, ...linkLabels.slice(0, 2)].join(" | ").slice(0, 400).trim(),
+      baselineSummary,
+      baselineQuery,
     };
   }
 
@@ -1898,8 +1969,8 @@
     circleState.imageBase64 = "";
     circleState.followUpDraft = "";
 
-    // Hide scrim/canvas for 1 frame so captureVisibleTab gets a clean frame with zero green lasso/border
-    if (rootEl) rootEl.style.display = "none";
+    // Hide scrim/canvas (visibility only, no DOM mutation) for 1 frame so captureVisibleTab gets a clean frame
+    if (rootEl) rootEl.style.visibility = "hidden";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
     const selCtx = extractCircleSelectionContext(rect);
@@ -1909,7 +1980,7 @@
     const onCapture = circleState.callbacks && circleState.callbacks.onCapture;
     let res = null;
     if (typeof onCapture === "function") {
-      if (rootEl) rootEl.style.display = "block";
+      if (rootEl) rootEl.style.visibility = "visible";
       renderContent();
       res = await Promise.resolve(onCapture(rect));
     } else {
@@ -1918,7 +1989,19 @@
           chrome.runtime.sendMessage({
             __webx: true,
             type: "circle:captureCrop",
-            payload: { rect, dpr: window.devicePixelRatio || 1 },
+            payload: {
+              rect: {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                viewportWidth: window.innerWidth || 1,
+                viewportHeight: window.innerHeight || 1,
+                scrollX: window.scrollX || 0,
+                scrollY: window.scrollY || 0,
+              },
+              dpr: window.devicePixelRatio || 1,
+            },
           }, (reply) => {
             if (chrome.runtime && chrome.runtime.lastError) {
               console.warn("[Webx :: Overlay] circle:captureCrop err:", chrome.runtime.lastError.message);
@@ -1934,8 +2017,8 @@
       if (cropRes && cropRes.cropDataUrl) circleState.cropDataUrl = cropRes.cropDataUrl;
       if (cropRes && cropRes.imageBase64) circleState.imageBase64 = cropRes.imageBase64;
 
-      // Immediately show spotlight + target-lock brackets + shimmer scan + thumbnail + Answering...
-      if (rootEl) rootEl.style.display = "block";
+      // Restore visibility immediately after capture
+      if (rootEl) rootEl.style.visibility = "visible";
       renderContent();
 
       if (!circleState.imageBase64) {
@@ -1982,18 +2065,28 @@
     if (res && res.cropDataUrl) circleState.cropDataUrl = res.cropDataUrl;
     if (res && res.imageBase64) circleState.imageBase64 = res.imageBase64;
     const rawVision = res && res.vision;
+    let finalSummary = rawVision ? String(rawVision.summary || rawVision.error || "").trim() : "";
+    if (!finalSummary || finalSummary === "Analyzed the selected region.") {
+      finalSummary = selCtx.baselineSummary
+        ? `Couldn't read this region. ${selCtx.baselineSummary}`
+        : "Couldn't read this region.";
+    }
+    const finalQuery = (rawVision && rawVision.search_query) || selCtx.baselineQuery || "";
     circleState.vision = rawVision && typeof rawVision === "object"
       ? {
         ...rawVision,
-        summary: String(rawVision.summary || rawVision.error || "Analyzed the selected region.").trim(),
+        summary: finalSummary,
+        search_query: finalQuery,
       }
       : {
         ok: false,
-        title: "Local Vision Offline",
-        summary: (res && res.error) || "Start local bridge & Ollama gemma3:4b for Circle to Search",
+        title: selCtx.baselineQuery || "Couldn't read this region",
+        summary: selCtx.baselineSummary
+          ? `Couldn't read this region. ${selCtx.baselineSummary}`
+          : ((res && res.error) || "Start local bridge & Ollama gemma3:4b for Circle to Search"),
         extracted_text: "",
-        search_query: "",
-        kind: "ui",
+        search_query: finalQuery,
+        kind: "image",
       };
     renderContent();
     announce(`${circleState.vision.title || "Circle to Search"}. ${circleState.vision.summary || ""}`);
@@ -2338,10 +2431,14 @@
       }
       speakBtn.addEventListener("click", () => {
         const spoken = [v.title, v.summary].filter(Boolean).join(". ");
+        if (!spoken) return;
         circleState.speaking = true;
         renderContent();
+        const effLang = (window.__webxI18n && typeof window.__webxI18n.getLang === "function")
+          ? window.__webxI18n.getLang()
+          : (ambientState.lang || "en");
         try {
-          chrome.runtime.sendMessage({ __webx: true, type: "explain:speak", payload: { text: spoken } }, () => {
+          chrome.runtime.sendMessage({ __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno", lang: effLang } }, () => {
             setTimeout(() => {
               if (circleState.active) {
                 circleState.speaking = false;
@@ -2354,16 +2451,16 @@
       actions.appendChild(speakBtn);
 
       if (v.search_query) {
-        const cmpBtn = document.createElement("button");
-        cmpBtn.type = "button";
-        cmpBtn.className = "circle-action-btn circle-action-btn-primary circle-act-compare";
-        cmpBtn.textContent = "Search & compare";
-        cmpBtn.addEventListener("click", () => {
+        const searchBtn = document.createElement("button");
+        searchBtn.type = "button";
+        searchBtn.className = "circle-action-btn circle-action-btn-primary circle-act-compare";
+        searchBtn.textContent = "Search this";
+        searchBtn.addEventListener("click", () => {
           try {
-            chrome.runtime.sendMessage({ __webx: true, type: "circle:searchCompare", payload: { query: v.search_query } });
+            chrome.runtime.sendMessage({ __webx: true, type: "circle:webSearch", payload: { query: v.search_query } });
           } catch (_e) { }
         });
-        actions.appendChild(cmpBtn);
+        actions.appendChild(searchBtn);
       }
 
       const veBtn = document.createElement("button");
