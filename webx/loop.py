@@ -522,8 +522,33 @@ class LoopExecutor:
             )
             self.cursor += 1
 
-        self.status = "completed"
-        return {"status": "completed", "receipt": self.receipt.finalize()}
+        did: list[str] = []
+        could_not: list[str] = []
+        for s in self.plan.steps:
+            lbl = s.target_name or s.description or s.action
+            if s.status == "verified":
+                did.append(f"{s.action} {lbl} (verified)")
+            elif s.status in ("failed", "blocked", "skipped"):
+                reason = s.error or s.verification or s.status
+                could_not.append(f"{s.action} {lbl} ({s.status}: {reason})")
+
+        all_ok = len(could_not) == 0 and len(did) > 0
+        parts: list[str] = []
+        if did:
+            parts.append(f"Did: {'; '.join(did)}.")
+        if could_not:
+            parts.append(f"Could not: {'; '.join(could_not)}.")
+        summary = " ".join(parts) if parts else "Could not: no verified steps executed."
+
+        self.status = "completed" if all_ok else "failed"
+        return {
+            "ok": all_ok,
+            "status": self.status,
+            "summary": summary,
+            "did": did,
+            "could_not": could_not,
+            "receipt": self.receipt.finalize(),
+        }
 
     def resume(self, approved: bool) -> dict[str, Any]:
         """Resume after a Policy Gate pause."""

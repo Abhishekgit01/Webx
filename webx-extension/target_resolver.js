@@ -61,13 +61,18 @@
     return map;
   }
 
-  function scoreCandidate(entry, { targetRole = "", targetName = "", nearbyText = "" } = {}) {
+  function scoreCandidate(entry, { targetRole = "", targetName = "", nearbyText = "", instruction = "" } = {}) {
     const rWant = normText(targetRole).toLowerCase();
     const nWant = normText(targetName).toLowerCase();
     const nbWant = normText(nearbyText).toLowerCase();
+    const instr = normText(instruction || nWant).toLowerCase();
     const eRole = normText(entry.role).toLowerCase();
     const eName = normText(entry.name).toLowerCase();
     const eNear = normText(entry.nearbyText).toLowerCase();
+    const tag = entry.el && entry.el.tagName ? String(entry.el.tagName).toLowerCase() : "";
+    const inputType = entry.el && typeof entry.el.getAttribute === "function"
+      ? String(entry.el.getAttribute("type") || "").toLowerCase()
+      : "";
 
     let score = 0;
     if (rWant && eRole === rWant) score += 0.2;
@@ -86,6 +91,16 @@
         const words = nbWant.split(/\s+/).filter((w) => w.length >= 3);
         const hits = words.filter((w) => eNear.includes(w)).length;
         if (words.length && hits > 0) score += 0.3 * (hits / words.length);
+      }
+    }
+    // Prefer actionable buttons/submits over product-page links when instruction implies an action
+    if (/\b(?:add|checkout|check out|buy|submit|continue|login|log in|remove|finish)\b/i.test(instr)) {
+      const isNativeBtn = tag === "button" || (tag === "input" && (inputType === "submit" || inputType === "button"));
+      if (tag === "a") {
+        score -= 0.45;
+      } else if (isNativeBtn || eRole === "button") {
+        score += 0.35;
+        if (/\badd\b/i.test(instr) && /\badd\b/i.test(eName)) score += 0.35;
       }
     }
     return score;
@@ -108,11 +123,12 @@
     const wantName = normText(query.targetName || query.label || "");
     const wantRole = normText(query.targetRole || "");
     const wantNear = normText(query.nearbyText || "");
+    const wantInstr = normText(query.instruction || "");
 
     // 1. Explicit 0-based index check (never falsy!)
     if (Number.isInteger(idx) && idx >= 0 && idx < entries.length) {
       const candidate = entries[idx];
-      const nameOk = !wantName || scoreCandidate(candidate, { targetRole: wantRole, targetName: wantName }) >= 0.4;
+      const nameOk = !wantName || scoreCandidate(candidate, { targetRole: wantRole, targetName: wantName, instruction: wantInstr }) >= 0.4;
       const nearOk = !wantNear || normText(candidate.nearbyText).toLowerCase().includes(wantNear.toLowerCase());
       if (nameOk && nearOk) {
         return { ok: true, el: candidate.el, entry: candidate, healed: false, method: "index" };
@@ -122,7 +138,7 @@
     // 2. Ref lookup (e.g. "e1")
     if (query.ref && typeof query.ref === "string" && !/^\d+$/.test(query.ref.trim())) {
       const byRef = entries.find((e) => e.ref === query.ref);
-      const nameOk = byRef && (!wantName || scoreCandidate(byRef, { targetRole: wantRole, targetName: wantName }) >= 0.4);
+      const nameOk = byRef && (!wantName || scoreCandidate(byRef, { targetRole: wantRole, targetName: wantName, instruction: wantInstr }) >= 0.4);
       const nearOk = byRef && (!wantNear || normText(byRef.nearbyText).toLowerCase().includes(wantNear.toLowerCase()));
       if (byRef && nameOk && nearOk) {
         return { ok: true, el: byRef.el, entry: byRef, healed: false, method: "ref" };
@@ -134,7 +150,7 @@
       let best = null;
       let bestScore = 0;
       for (const entry of entries) {
-        const sc = scoreCandidate(entry, { targetRole: wantRole, targetName: wantName, nearbyText: wantNear });
+        const sc = scoreCandidate(entry, { targetRole: wantRole, targetName: wantName, nearbyText: wantNear, instruction: wantInstr });
         if (sc > bestScore) {
           bestScore = sc;
           best = entry;
@@ -164,8 +180,56 @@
     };
   }
 
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = { buildElementMap, resolveElementFromMap, scoreCandidate, extractNearbyText };
+  function summarizeStepResults(steps, opts = {}) {
+    const list = Array.isArray(steps) ? steps : [];
+    const did = [];
+    const couldNot = [];
+    for (const s of list) {
+      const label = normText(s.target_name || s.description || s.action || "step");
+      const st = String(s.status || "pending").toLowerCase();
+      if (st === "verified") {
+        did.push(`${s.action || "step"} ${label} (verified)`);
+      } else if (st === "failed" || st === "blocked" || st === "skipped") {
+        const reason = normText(s.error || s.verification || st);
+        couldNot.push(`${s.action || "step"} ${label} (${st}: ${reason})`);
+      }
+    }
+
+    const goal = normText(opts.goal || "");
+    const url = String(opts.url || "");
+    const cartCount = Number(opts.cartCount || 0);
+    const isCommerce = /\b(?:add\b.*\b(?:cart|bag|backpack)|check\s*out|checkout)\b/i.test(goal);
+    let commerceFailed = false;
+    let commerceReason = "";
+    if (isCommerce) {
+      const hasCartOrCheckoutUrl = /\/(?:cart|checkout)/i.test(url);
+      if (cartCount < 1 && !hasCartOrCheckoutUrl) {
+        commerceFailed = true;
+        commerceReason = `cartCount=${cartCount}, url=${url || "unknown"}`;
+      }
+    }
+
+    const allVerified = couldNot.length === 0 && !commerceFailed && did.length > 0;
+    const parts = [];
+    if (commerceFailed) {
+      const lastFail = couldNot.length ? couldNot[couldNot.length - 1] : "expected cart/checkout state not reached";
+      parts.push(`Not completed: ${lastFail}; page showed ${commerceReason}.`);
+    }
+    if (did.length) parts.push(`Did: ${did.join("; ")}.`);
+    if (couldNot.length) parts.push(`Could not: ${couldNot.join("; ")}.`);
+    if (!parts.length) parts.push("Could not: no verified steps executed.");
+
+    return {
+      ok: allVerified,
+      status: allVerified ? "completed" : (commerceFailed ? "not_completed" : "failed"),
+      summary: parts.join(" "),
+      did,
+      couldNot,
+    };
   }
-  root.__webxTargetResolver = { buildElementMap, resolveElementFromMap, scoreCandidate, extractNearbyText };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { buildElementMap, resolveElementFromMap, scoreCandidate, extractNearbyText, summarizeStepResults };
+  }
+  root.__webxTargetResolver = { buildElementMap, resolveElementFromMap, scoreCandidate, extractNearbyText, summarizeStepResults };
 })(typeof window !== "undefined" ? window : globalThis);

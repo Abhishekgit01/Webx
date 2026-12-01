@@ -2735,11 +2735,14 @@ async function executeLoopFromCursor(approvedStepId = null) {
         targetRole: step.target_role,
         targetName: step.target_name,
         nearbyText: step.nearby_text || step.description || "",
+        instruction: plan.goal || "",
         value: resolvedVal,
-      }, 5000);
+      }, 8000);
       verified = Boolean(actRes && actRes.ok && actRes.verified);
       healed = Boolean(actRes && actRes.healed);
       detail = verified ? "read-back verified" : (actRes && actRes.error) || "read-back failed";
+      if (actRes && typeof actRes.afterBadge === "number") loopState.lastCartCount = actRes.afterBadge;
+      if (actRes && actRes.url) loopState.lastUrl = actRes.url;
       if (actRes && actRes.urlChanged) {
         await waitForTabLoad(tabId, 4000).catch(() => { });
         await ensureContentScript(tabId).catch(() => { });
@@ -2749,6 +2752,7 @@ async function executeLoopFromCursor(approvedStepId = null) {
 
     step.status = verified ? "verified" : "failed";
     step.verification = detail;
+    if (!verified) step.error = detail;
     await loopState.receiptBuilder.addEvent({
       action: step.action,
       targetRole: step.target_role,
@@ -2763,7 +2767,40 @@ async function executeLoopFromCursor(approvedStepId = null) {
 
   const receipt = await loopState.receiptBuilder.finalize();
   loopState.lastReceipt = receipt;
-  return { ok: true, status: "completed", receipt, plan };
+
+  const did = [];
+  const couldNot = [];
+  for (const s of plan.steps || []) {
+    const lbl = String(s.target_name || s.description || s.action || "step").trim();
+    if (s.status === "verified") did.push(`${s.action} ${lbl} (verified)`);
+    else if (s.status === "failed" || s.status === "blocked" || s.status === "skipped") {
+      couldNot.push(`${s.action} ${lbl} (${s.status}: ${s.error || s.verification || s.status})`);
+    }
+  }
+  const goalStr = String(plan.goal || "");
+  const isCommerce = /\b(?:add\b.*\b(?:cart|bag|backpack)|check\s*out|checkout)\b/i.test(goalStr);
+  const finalUrl = String(loopState.lastUrl || "");
+  const cartCount = Number(loopState.lastCartCount || 0);
+  const commerceFailed = isCommerce && cartCount < 1 && !/\/(?:cart|checkout)/i.test(finalUrl);
+  const allVerified = couldNot.length === 0 && !commerceFailed && did.length > 0;
+  const parts = [];
+  if (commerceFailed) {
+    const lastFail = couldNot.length ? couldNot[couldNot.length - 1] : "expected cart/checkout state not reached";
+    parts.push(`Not completed: ${lastFail}; page showed cartCount=${cartCount}, url=${finalUrl || "unknown"}.`);
+  }
+  if (did.length) parts.push(`Did: ${did.join("; ")}.`);
+  if (couldNot.length) parts.push(`Could not: ${couldNot.join("; ")}.`);
+  const summary = parts.join(" ") || "Could not: no verified steps executed.";
+
+  return {
+    ok: allVerified,
+    status: allVerified ? "completed" : (commerceFailed ? "not_completed" : "failed"),
+    summary,
+    did,
+    couldNot,
+    receipt,
+    plan,
+  };
 }
 
 const SEARCH_ACCESSORY_KW = [
