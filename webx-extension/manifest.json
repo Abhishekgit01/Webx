@@ -79,6 +79,7 @@
         "lens_canvas.js",
         "xray_scanner.js",
         "compare_ui.js",
+        "explain_visuals.js",
         "dry_run.js",
         "prereq_graph.js",
         "overlay.js",

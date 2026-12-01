@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "compare_ui.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1956,9 +1956,8 @@ async function handleMessage(message, sender) {
       return sendToTab(tab.id, "voice:hud_state", payload || {}, 1500).catch(() => ({ ok: false }));
     }
     case "voice:stopAll": {
-      stopOffscreenAudio().catch(() => { });
-      chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
-      return { ok: true };
+      const gen = await broadcastTtsStopAll();
+      return { ok: true, speechGenerationId: gen };
     }
     case "offscreen:ended": {
       const tab = await resolveActiveHttpTab().catch(() => null);
@@ -2049,6 +2048,13 @@ async function handleMessage(message, sender) {
         return { ok: true, tabId: tid };
       }
       return { ok: false, error: "Invalid tabId" };
+    }
+    case "voice:stopAll": {
+      await stopOffscreenAudio();
+      return { ok: true };
+    }
+    case "voice:synthesize": {
+      return synthesizeBeatAudioBase64(payload || {});
     }
     case "tab:sendSafe": {
       const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
@@ -6652,6 +6658,7 @@ async function executeVoiceCommand(payload = {}) {
   const activeTitle = (activeTab && activeTab.title) || "";
 
   const history = Array.isArray(payload.history) ? payload.history.slice(-6) : [];
+  const activeLang = String(payload.lang || (await getActiveLang()) || "en").trim().toLowerCase();
   let routed = null;
   await withKeepAlive(async () => {
     try {
@@ -6667,6 +6674,7 @@ async function executeVoiceCommand(payload = {}) {
             active_title: activeTitle,
             open_tab_count: openTabCount || 1,
             history,
+            lang: activeLang,
           }),
           signal: ctrl.signal,
         });
@@ -6772,6 +6780,7 @@ async function executeVoiceCommand(payload = {}) {
                 title: activeTitle,
                 url: activeUrl,
                 duration_mins: params.duration_mins || null,
+                lang: String(params.lang || activeLang || "en"),
               }),
               signal: ctrl.signal,
             });
@@ -6782,8 +6791,17 @@ async function executeVoiceCommand(payload = {}) {
           }
         });
         if (briefRes && briefRes.ok && briefRes.spoken_text) {
-          spokenReply = briefRes.spoken_text;
-          extra = { turns: briefRes.turns || [] };
+          if (Array.isArray(briefRes.beats) && briefRes.beats.length > 0) {
+            await sendToActiveTabSafe(activeTab.id, {
+              type: "explain:startCinema",
+              payload: { beats: briefRes.beats, lang: briefRes.lang || "en" },
+            }).catch(() => { });
+            spokenReply = "";
+            extra = { turns: briefRes.turns || [], beats: briefRes.beats, cinemaStarted: true };
+          } else {
+            spokenReply = briefRes.spoken_text;
+            extra = { turns: briefRes.turns || [] };
+          }
         } else if (pageText) {
           const sents = String(pageText)
             .replace(/\s+/g, " ")
@@ -7048,10 +7066,11 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
       summary = `✓ Organized ${(res && res.totalScanned) || 0} tabs`;
     } else if (intent === "explain_selection") {
       const text = String(payload.text || "").slice(0, 600);
+      const activeLang = await getActiveLang();
       const brief = await fetch("http://127.0.0.1:8766/voice_explain_page", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ page_text: text, title: "Selected text", url: tab.url || "" }),
+        body: JSON.stringify({ page_text: text, title: "Selected text", url: tab.url || "", lang: activeLang }),
       }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       spokenReply = (brief && brief.spoken_text) || text.slice(0, 140);
       summary = "✓ Explained selection";
@@ -7089,9 +7108,10 @@ async function transcribeAudioBase64(payload = {}) {
     for (let i = 0; i < bin.length; i += 1) {
       bytes[i] = bin.charCodeAt(i);
     }
-    const resp = await fetch("http://127.0.0.1:8766/stt", {
+    const activeLang = String(payload.lang || (await getActiveLang()) || "en").trim().toLowerCase();
+    const resp = await fetch(`http://127.0.0.1:8766/stt?lang=${encodeURIComponent(activeLang)}`, {
       method: "POST",
-      headers: { "content-type": String(payload.mimeType || "audio/webm") },
+      headers: { "content-type": String(payload.mimeType || "audio/webm"), "X-Webx-Lang": activeLang },
       body: bytes,
     });
     const data = await resp.json().catch(() => null);
@@ -7174,10 +7194,42 @@ async function fetchElevenLabsDataUri(sentence, settings, speed) {
   }
 }
 
+let speechGenerationId = 0;
+
+async function getActiveLang() {
+  try {
+    const st = await chrome.storage.local.get("webx_lang");
+    const raw = String((st && st.webx_lang) || "en").trim().toLowerCase();
+    return raw.startsWith("kn") ? "kn" : "en";
+  } catch (_e) {
+    return "en";
+  }
+}
+
+async function broadcastTtsStopAll() {
+  speechGenerationId += 1;
+  const gen = speechGenerationId;
+  stopOffscreenAudio().catch(() => { });
+  chrome.runtime.sendMessage({ __webx: true, type: "webx:tts_stop_all", speechGenerationId: gen }).catch(() => { });
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const t of tabs || []) {
+      if (t && t.id && isHttpUrl(t.url)) {
+        chrome.tabs.sendMessage(t.id, { __webx: true, type: "webx:tts_stop_all", speechGenerationId: gen }).catch(() => { });
+      }
+    }
+  } catch (_e) { }
+  return gen;
+}
+
 async function synthesizeVoiceBase64(payload = {}) {
   const text = String(payload.text || "").trim();
   if (!text) return { ok: false, error: "Empty text" };
+  const myGen = await broadcastTtsStopAll();
   const settings = await getSettings().catch(() => ({}));
+  const lang = String(payload.lang || (await getActiveLang()) || "en").trim().toLowerCase();
+  const hasKannada = /[\u0C80-\u0CFF]/.test(text);
+  const effLang = (lang.startsWith("kn") || hasKannada) ? "kn" : "en";
   const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.15)));
   const ttsMode = String(settings.ttsMode || "auto");
   const voice = String(payload.voice || "Juno");
@@ -7186,10 +7238,11 @@ async function synthesizeVoiceBase64(payload = {}) {
 
   // 1. Try offscreen playback directly (bypasses strict page CSP like GitHub/Wikipedia!)
   const offscreenReady = await ensureOffscreenAudio();
-  if (offscreenReady) {
-    const elFirst = await fetchElevenLabsDataUri(firstSentence, settings, speed);
-    const localRate = speed >= 1.0 ? 1.14 : 1.0;
-    const src = elFirst || `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(firstSentence)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+  if (offscreenReady && myGen === speechGenerationId) {
+    const elFirst = effLang === "en" ? await fetchElevenLabsDataUri(firstSentence, settings, speed) : null;
+    if (myGen !== speechGenerationId) return { ok: false, cancelled: true, speechGenerationId: myGen };
+    const localRate = effLang === "kn" ? 1.12 : (speed >= 1.0 ? 1.14 : 1.0);
+    const src = elFirst || `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(firstSentence)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}&lang=${encodeURIComponent(effLang)}`;
     const playbackRate = elFirst ? 1.0 : localRate;
     try {
       const playRes = await chrome.runtime.sendMessage({
@@ -7204,13 +7257,15 @@ async function synthesizeVoiceBase64(payload = {}) {
           // Prefetch & queue remaining sentences sequentially in the background so Sentence 1 starts immediately
           (async () => {
             for (let i = 1; i < sentences.length; i += 1) {
+              if (myGen !== speechGenerationId) break;
               const s = sentences[i];
-              const elNext = await fetchElevenLabsDataUri(s, settings, speed);
+              const elNext = effLang === "en" ? await fetchElevenLabsDataUri(s, settings, speed) : null;
+              if (myGen !== speechGenerationId) break;
               let nextSrc = elNext;
               let nextRate = 1.0;
               if (!nextSrc) {
                 nextRate = localRate;
-                const streamUrl = `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+                const streamUrl = `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=${encodeURIComponent(voice)}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}&lang=${encodeURIComponent(effLang)}`;
                 try {
                   const r = await fetch(streamUrl);
                   if (r.ok) {
@@ -7223,7 +7278,7 @@ async function synthesizeVoiceBase64(payload = {}) {
                   }
                 } catch (_e) { }
               }
-              if (!nextSrc) continue;
+              if (!nextSrc || myGen !== speechGenerationId) break;
               const qRes = await chrome.runtime.sendMessage({
                 __webxOffscreen: true,
                 type: "offscreen:queueAudio",
@@ -7235,19 +7290,21 @@ async function synthesizeVoiceBase64(payload = {}) {
             }
           })();
         }
-        return { ok: true, playedOffscreen: true };
+        return { ok: true, playedOffscreen: true, speechGenerationId: myGen, lang: effLang };
       }
     } catch (_e) { }
   }
+
+  if (myGen !== speechGenerationId) return { ok: false, cancelled: true, speechGenerationId: myGen };
 
   // 2. Fallback: return base64 audio to content script
   try {
     const resp = await fetch("http://127.0.0.1:8766/tts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: firstSentence, voice, tts_mode: ttsMode }),
+      body: JSON.stringify({ text: firstSentence, voice, tts_mode: ttsMode, lang: effLang }),
     });
-    if (!resp.ok) return { ok: false, error: `TTS HTTP ${resp.status}` };
+    if (!resp.ok) return { ok: false, error: `TTS HTTP ${resp.status}`, lang: effLang };
     const buf = await resp.arrayBuffer();
     const bytes = new Uint8Array(buf);
     let bin = "";
@@ -7259,9 +7316,11 @@ async function synthesizeVoiceBase64(payload = {}) {
       ok: true,
       audioBase64: btoa(bin),
       mimeType: resp.headers.get("content-type") || "audio/wav",
+      speechGenerationId: myGen,
+      lang: effLang,
     };
   } catch (err) {
-    return { ok: false, error: String((err && err.message) || err || "TTS bridge unavailable") };
+    return { ok: false, error: String((err && err.message) || err || "TTS bridge unavailable"), lang: effLang };
   }
 }
 
@@ -7394,6 +7453,62 @@ async function runSmartCompareTabs(payload = {}) {
     ...analysis,
     tabCandidates: candidates,
   };
+}
+
+async function synthesizeBeatAudioBase64(payload = {}) {
+  const text = String(payload.text || "").trim();
+  if (!text) return { ok: false, error: "Empty text" };
+  const settings = await getSettings().catch(() => ({}));
+  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.14)));
+  const elKey = String(settings.elevenLabsApiKey || "").trim();
+  const ttsMode = String(settings.ttsMode || "auto");
+  if (elKey && ttsMode !== "local_only") {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const vid = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+      const elResp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}/stream?output_format=mp3_22050_32`, {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { "xi-api-key": elKey, "content-type": "application/json", accept: "audio/mpeg" },
+        body: JSON.stringify({
+          text: text.slice(0, 600),
+          model_id: "eleven_flash_v2_5",
+          voice_settings: { stability: 0.45, similarity_boost: 0.75, speed },
+        }),
+      });
+      if (elResp.ok) {
+        const buf = await elResp.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return { ok: true, audioBase64: btoa(bin), mimeType: "audio/mpeg" };
+      }
+    } catch (_e) {
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  try {
+    const resp = await fetch("http://127.0.0.1:8766/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        text: text.slice(0, 600),
+        voice: String(payload.voice || "Juno"),
+        tts_mode: ttsMode,
+        language: String(payload.lang || "en"),
+      }),
+    });
+    if (!resp.ok) return { ok: false, error: `TTS HTTP ${resp.status}` };
+    const buf = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return { ok: true, audioBase64: btoa(bin), mimeType: resp.headers.get("content-type") || "audio/wav" };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "TTS unavailable") };
+  }
 }
 
 log("info", "Service worker ready");

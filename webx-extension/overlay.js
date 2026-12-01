@@ -2780,6 +2780,35 @@
       obs.className = "ambient-obs";
       obs.textContent = obsText;
 
+      if (!ambientState.lang) ambientState.lang = "en";
+      const langBtn = document.createElement("button");
+      langBtn.type = "button";
+      langBtn.className = "ambient-collapse-btn";
+      langBtn.style.width = "auto";
+      langBtn.style.padding = "0 8px";
+      langBtn.style.fontSize = "11px";
+      langBtn.style.fontWeight = "700";
+      langBtn.setAttribute("aria-label", "Toggle language EN or Kannada");
+      const syncLangBtn = () => {
+        langBtn.textContent = ambientState.lang === "kn" ? "ಕನ್ನಡ" : "EN";
+        langBtn.title = ambientState.lang === "kn" ? "Switch to English" : "Switch to Kannada (ಕನ್ನಡ)";
+      };
+      syncLangBtn();
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get("webx_lang", (st) => {
+          const saved = String((st && st.webx_lang) || "en").trim().toLowerCase();
+          ambientState.lang = saved.startsWith("kn") ? "kn" : "en";
+          syncLangBtn();
+        });
+      }
+      langBtn.addEventListener("click", () => {
+        ambientState.lang = ambientState.lang === "kn" ? "en" : "kn";
+        syncLangBtn();
+        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ webx_lang: ambientState.lang }).catch(() => { });
+        }
+      });
+
       const collapseBtn = document.createElement("button");
       collapseBtn.type = "button";
       collapseBtn.className = "ambient-collapse-btn";
@@ -2788,6 +2817,9 @@
       collapseBtn.addEventListener("click", renderCollapsedOrb);
 
       topRow.appendChild(dot);
+      topRow.appendChild(obs);
+      topRow.appendChild(langBtn);
+      topRow.appendChild(collapseBtn);
       topRow.appendChild(obs);
       topRow.appendChild(collapseBtn);
       pill.appendChild(topRow);
@@ -2819,7 +2851,43 @@
         }
       };
 
-      const runIntent = async (intent, label) => {
+      const stopAllOverlayAudio = () => {
+        ambientState.turnSeq = (ambientState.turnSeq || 0) + 1;
+        ambientState.ttsQueue = [];
+        ambientState.intentRunning = false;
+        if (ambientState.ttsAbortController) {
+          try { ambientState.ttsAbortController.abort(); } catch (_e) { }
+          ambientState.ttsAbortController = null;
+        }
+        if (ambientState.currentAudio) {
+          try {
+            ambientState.currentAudio.pause();
+            ambientState.currentAudio.removeAttribute("src");
+            ambientState.currentAudio.load();
+          } catch (_e) { }
+          ambientState.currentAudio = null;
+        }
+        try {
+          if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        } catch (_e) { }
+      };
+      window.__webxStopOverlayAudio = stopAllOverlayAudio;
+
+      const runIntent = async (intent, label, btnRef = null) => {
+        if (ambientState.intentRunning && (intent === "explain_page" || intent === "explain_page_3m")) {
+          stopAllOverlayAudio();
+          chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
+          setProgress(100, "Stopped.", "");
+          if (btnRef) btnRef.textContent = label;
+          return;
+        }
+        stopAllOverlayAudio();
+        const mySeq = ambientState.turnSeq;
+        const effLang = ambientState.lang === "kn" ? "kn" : "en";
+        ambientState.intentRunning = true;
+        if (btnRef && (intent === "explain_page" || intent === "explain_page_3m")) {
+          btnRef.textContent = "Speaking… (Stop)";
+        }
         // Unlock audio immediately inside user click gesture so Brave autoplay never blocks playback
         try {
           const u = new Audio();
@@ -2833,11 +2901,12 @@
               {
                 __webx: true,
                 type: "ambient:runSuggestion",
-                payload: { intent, context_kind: kind, url: location.href, title: document.title },
+                payload: { intent, context_kind: kind, url: location.href, title: document.title, lang: effLang },
               },
               (reply) => resolve(reply || { ok: true, summary: `✓ ${label} done` })
             );
           });
+          if (mySeq !== ambientState.turnSeq) return;
           if (res && res.ok === false) {
             setProgress(100, res.error || "Action blocked", "");
           } else {
@@ -2846,35 +2915,52 @@
             setProgress(100, `100% · ${doneText}`, spoken);
             if (spoken) {
               chrome.runtime.sendMessage(
-                { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } },
+                { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno", lang: effLang } },
                 (ttsRes) => {
-                  if (ttsRes && ttsRes.playedOffscreen) return;
+                  if (mySeq !== ambientState.turnSeq) return;
+                  if (ttsRes && (ttsRes.playedOffscreen || ttsRes.cancelled)) return;
                   if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                     try {
                       const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
-                      audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? 1.0 : 1.14;
+                      audio.playbackRate = ttsRes.mimeType === "audio/mpeg" ? (effLang === "kn" ? 1.12 : 1.0) : 1.14;
                       ambientState.currentAudio = audio;
+                      audio.addEventListener("ended", () => {
+                        ambientState.intentRunning = false;
+                        if (btnRef) btnRef.textContent = label;
+                      }, { once: true });
                       audio.play().catch((err) => console.warn("[Webx] Audio playback fallback:", err));
                       return;
                     } catch (err) {
                       console.warn("[Webx] Base64 audio error:", err);
                     }
                   }
-                  if ("speechSynthesis" in window) {
-                    try {
-                      window.speechSynthesis.cancel();
-                      const u = new SpeechSynthesisUtterance(spoken);
-                      u.rate = 1.18;
-                      window.speechSynthesis.speak(u);
-                    } catch (err) {
-                      console.warn("[Webx] speechSynthesis fallback error:", err);
+                  if (!ttsRes || (!ttsRes.ok && !ttsRes.playedOffscreen && !ttsRes.cancelled)) {
+                    if ("speechSynthesis" in window && mySeq === ambientState.turnSeq) {
+                      try {
+                        window.speechSynthesis.cancel();
+                        const u = new SpeechSynthesisUtterance(spoken);
+                        u.lang = effLang === "kn" ? "kn-IN" : "en-US";
+                        u.rate = 1.18;
+                        u.onend = () => {
+                          ambientState.intentRunning = false;
+                          if (btnRef) btnRef.textContent = label;
+                        };
+                        window.speechSynthesis.speak(u);
+                      } catch (err) {
+                        console.warn("[Webx] speechSynthesis fallback error:", err);
+                      }
                     }
                   }
                 }
               );
+            } else {
+              ambientState.intentRunning = false;
+              if (btnRef) btnRef.textContent = label;
             }
           }
         } catch (_e) {
+          ambientState.intentRunning = false;
+          if (btnRef) btnRef.textContent = label;
           setProgress(100, "100% · Done ✓", "");
         }
       };
@@ -2887,7 +2973,7 @@
         btn.type = "button";
         btn.className = c.primary ? "ambient-chip primary" : "ambient-chip";
         btn.textContent = c.label;
-        btn.addEventListener("click", () => runIntent(c.intent, c.label));
+        btn.addEventListener("click", () => runIntent(c.intent, c.label, btn));
         actionsRow.appendChild(btn);
       }
 
@@ -4027,14 +4113,50 @@
         shadowOpen: hosts.length ? Boolean(hosts[0].shadowRoot) : null,
       };
     },
+
+    startExplainCinema: (opts) => {
+      if (!window.__webxExplainVisuals) return false;
+      return window.__webxExplainVisuals.start(opts || {});
+    },
+
+    nextExplainBeat: () => {
+      if (!window.__webxExplainVisuals) return false;
+      const st = window.__webxExplainVisuals.getStatus();
+      if (!st || !st.active) return false;
+      window.__webxExplainVisuals.playBeat(st.beatIndex + 1);
+      return true;
+    },
+
+    getExplainCinemaStatus: () => {
+      const st = window.__webxExplainVisuals ? window.__webxExplainVisuals.getStatus() : { active: false };
+      const lensSt = window.__webxLensCanvas ? window.__webxLensCanvas.getState() : { mounted: false };
+      return { ...st, spotlightMounted: Boolean(lensSt.mounted && lensSt.cardCount >= 1) };
+    },
   };
 
-  if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+  if (!window.__webxOverlayBound && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+    window.__webxOverlayBound = true;
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.__webx && msg.type === "xray:run" && window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
+      if (msg && msg.__webx && msg.type === "webx:tts_stop_all") {
+        if (typeof window.__webxStopOverlayAudio === "function") window.__webxStopOverlayAudio();
+        else if (typeof speechSynthesis !== "undefined") try { speechSynthesis.cancel(); } catch (_e) { }
+      } else if (msg && msg.__webx && msg.type === "xray:run" && window.__webxOverlay && typeof window.__webxOverlay.runXrayLens === "function") {
         window.__webxOverlay.runXrayLens();
       } else if (msg && msg.__webx && msg.type === "compare:openModal" && window.__webxCompareUi && typeof window.__webxCompareUi.open === "function") {
         window.__webxCompareUi.open(msg.payload || {});
+      } else if (msg && msg.__webx && msg.type === "explain:startCinema" && window.__webxExplainVisuals && typeof window.__webxExplainVisuals.start === "function") {
+        const p = msg.payload || {};
+        window.__webxExplainVisuals.start({
+          beats: p.beats || [],
+          lang: p.lang || "en",
+          onLangSwitch: (nextLang) => {
+            chrome.runtime.sendMessage({
+              __webx: true,
+              type: "voice:execute",
+              payload: { utterance: nextLang === "kn" ? "explain this page in kannada" : "explain this page in english", lang: nextLang },
+            }, () => {});
+          },
+        });
       }
     });
   }

@@ -28,6 +28,7 @@ from webx.canvas_gen import CanvasComposer
 from webx.community_lists import validate_community_trap_list
 from webx.cursor_explain import CursorExplainEngine
 from webx.doc_dropzone import DocDropzoneEngine
+from webx.explain_beats import generate_explain_beats
 from webx.dryrun_audit import (
     audit_dryrun_plan,
     mint_dryrun_receipt,
@@ -38,8 +39,8 @@ from webx.mindmap_gen import MindmapGenerator
 from webx.pocket_export import PocketBundleStore
 from webx.prereq_learning import explain_prerequisite, extract_prereq_graph, extract_prerequisites
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
-from webx.providers.stt_adapters import WhisperLocalSTTProvider
-from webx.providers.elevenlabs_tts import HybridTTSProvider
+from webx.providers.stt_adapters import WhisperLocalSTTProvider, elevenlabs_transcribe_kannada
+from webx.providers.elevenlabs_tts import HybridTTSProvider, resolve_tts_lang
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech, strip_think_blocks
 from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
@@ -318,15 +319,18 @@ def create_bridge_server(
             voice: str = "Juno",
             speed: float = 1.15,
             tts_mode: str | None = None,
+            lang: str = "en",
         ) -> None:
             t0 = time.perf_counter()
             try:
+                eff_lang = resolve_tts_lang(text, lang)
                 if hasattr(raw_tts, "stream_synthesize_chunks"):
                     mime, chunk_iter = raw_tts.stream_synthesize_chunks(
                         text,
                         voice=voice,
                         speed=speed,
                         tts_mode=tts_mode,
+                        language=eff_lang,
                     )
                 else:
                     wav = tts.synthesize(text, voice=voice)
@@ -334,9 +338,10 @@ def create_bridge_server(
 
                 is_el = mime == "audio/mpeg"
                 provider_used = "elevenlabs" if is_el else "woof"
-                el_model = getattr(getattr(raw_tts, "elevenlabs", None), "model_id", "eleven_flash_v2_5")
+                el_prov = getattr(raw_tts, "elevenlabs", None)
+                el_model = el_prov.model_for_language(eff_lang) if el_prov and hasattr(el_prov, "model_for_language") else "eleven_flash_v2_5"
                 model_used = f"elevenlabs/{el_model}" if is_el else f"Underdog-Woof-{(voice or 'Juno').strip().capitalize()}"
-                el_configured = bool(getattr(getattr(raw_tts, "elevenlabs", None), "api_key", ""))
+                el_configured = bool(getattr(el_prov, "api_key", ""))
                 mode_norm = (tts_mode or getattr(raw_tts, "tts_mode", "auto") or "auto").strip().lower()
                 fallback_used = (not is_el) and (mode_norm != "local_only") and el_configured
 
@@ -384,10 +389,11 @@ def create_bridge_server(
                 except Exception:
                     speed = 1.15
                 tts_mode = str((qs.get("tts_mode") or [""])[0]).strip() or None
+                lang = str((qs.get("lang") or qs.get("language") or ["en"])[0]).strip() or "en"
                 if not text:
                     self._send_json(400, {"ok": False, "error": "Missing text parameter"})
                     return
-                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode)
+                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode, lang=lang)
                 return
 
             if path == "/health":
@@ -457,9 +463,11 @@ def create_bridge_server(
                 if not page_url and hostname:
                     page_url = f"https://{hostname}/"
                 t0 = time.perf_counter()
+                explain_text = str(data.get("text") or "")
+                explain_lang = str(data.get("lang") or "en")
                 res = explain_engine.explain(
                     tag=str(data.get("tag") or "p"),
-                    text=str(data.get("text") or ""),
+                    text=explain_text,
                     role=str(data.get("role") or ""),
                     href=str(data.get("href") or ""),
                     page_url=page_url,
@@ -467,12 +475,26 @@ def create_bridge_server(
                     title_attr=str(data.get("titleAttr") or ""),
                     input_type=str(data.get("inputType") or ""),
                 )
+                beats_res = generate_explain_beats(
+                    text=explain_text or str(res.get("line1") or ""),
+                    title=str(data.get("title") or ""),
+                    url=page_url,
+                    lang=explain_lang,
+                )
                 llm_ms = round((time.perf_counter() - t0) * 1000, 1)
                 print(
                     f"[Webx Timing] /explain llm_ms={llm_ms} provider_used={res.get('provider', 'local')}",
                     flush=True,
                 )
-                self._send_json(200, {"ok": True, "explanation": res})
+                summary_text = f"{res.get('line1', '')} {res.get('line2', '')}".strip()
+                self._send_json(200, {
+                    "ok": True,
+                    "explanation": res,
+                    "text": summary_text,
+                    "summary": summary_text,
+                    "lang": beats_res["lang"],
+                    "beats": beats_res["beats"],
+                })
                 return
 
             if path == "/vision_explain":
@@ -829,7 +851,8 @@ def create_bridge_server(
                 except Exception:
                     speed = 1.08
                 tts_mode = str(data.get("tts_mode") or "").strip() or None
-                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode)
+                lang = str(data.get("lang") or data.get("language") or "en").strip() or "en"
+                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode, lang=lang)
                 return
 
             if path == "/tts":
@@ -840,7 +863,7 @@ def create_bridge_server(
                 text = format_for_speech(str(data.get("text") or ""))
                 voice = str(data.get("voice") or "Juno")
                 tts_mode = data.get("tts_mode")
-                language = str(data.get("language") or "en")
+                language = str(data.get("lang") or data.get("language") or "en")
                 if not text:
                     text = "Done."
                 try:
@@ -896,17 +919,27 @@ def create_bridge_server(
                 return
 
             if path == "/stt":
+                qs_stt = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                stt_lang = str((qs_stt.get("lang") or [self.headers.get("X-Webx-Lang") or "en"])[0]).strip().lower() or "en"
                 audio_bytes, suffix = _extract_audio_bytes(raw, self.headers.get("Content-Type") or "")
                 if not audio_bytes:
                     self._send_json(400, {"ok": False, "error": "Empty audio payload"})
                     return
                 tmp_path: Path | None = None
                 try:
+                    if stt_lang.startswith("kn"):
+                        kn_text = elevenlabs_transcribe_kannada(audio_bytes, suffix=suffix, lang="kn")
+                        if kn_text:
+                            self._send_json(200, {"ok": True, "text": kn_text, "provider": "elevenlabs/scribe_v3", "lang": "kn"})
+                            return
                     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
                         tf.write(audio_bytes)
                         tmp_path = Path(tf.name)
-                    text = stt.transcribe(str(tmp_path))
-                    self._send_json(200, {"ok": True, "text": text})
+                    try:
+                        text = stt.transcribe(str(tmp_path), lang=stt_lang)
+                    except TypeError:
+                        text = stt.transcribe(str(tmp_path))
+                    self._send_json(200, {"ok": True, "text": text, "lang": stt_lang})
                 except Exception as exc:
                     self._send_json(503, {"ok": False, "error": str(exc)})
                 finally:
@@ -924,12 +957,14 @@ def create_bridge_server(
                 active_title = str(data.get("active_title") or "")
                 open_tab_count = int(data.get("open_tab_count") or 1)
                 history = data.get("history") if isinstance(data.get("history"), list) else []
+                lang = str(data.get("lang") or "en")
                 res = route_voice_utterance(
                     utterance=utterance,
                     active_url=active_url,
                     active_title=active_title,
                     open_tab_count=open_tab_count,
                     history=history,
+                    lang=lang,
                 )
                 self._send_json(200, res)
                 return
@@ -948,12 +983,22 @@ def create_bridge_server(
                     data = json.loads(raw.decode("utf-8") or "{}")
                 except Exception:
                     data = {}
+                lang = str(data.get("lang") or "en")
                 res = generate_spoken_page_brief(
                     page_text=str(data.get("page_text") or ""),
                     title=str(data.get("title") or ""),
                     url=str(data.get("url") or ""),
                     duration_mins=data.get("duration_mins"),
+                    lang=lang,
                 )
+                beats_res = generate_explain_beats(
+                    text=str(data.get("page_text") or res.get("spoken_text") or ""),
+                    title=str(data.get("title") or ""),
+                    url=str(data.get("url") or ""),
+                    lang=lang,
+                )
+                res["beats"] = beats_res["beats"]
+                res["lang"] = beats_res["lang"]
                 self._send_json(200, res)
                 return
 
@@ -978,6 +1023,7 @@ def create_bridge_server(
                     term=str(data.get("term") or ""),
                     parent_topic=str(data.get("parent_topic") or ""),
                     context_snippet=str(data.get("context_snippet") or ""),
+                    lang=str(data.get("lang") or "en"),
                 )
                 self._send_json(200 if res.get("ok") else 400, res)
                 return

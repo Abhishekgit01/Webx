@@ -214,6 +214,31 @@
         color: #f8fafc;
         font-size: 13px;
       }
+      .lens-spotlight {
+        position: fixed;
+        pointer-events: none;
+        border-radius: 12px;
+        border: 2.5px solid #34d399;
+        box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.36), 0 0 26px rgba(16, 185, 129, 0.52);
+        transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease;
+        box-sizing: border-box;
+      }
+      .lens-spotlight-pill {
+        position: absolute;
+        top: -26px;
+        left: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #059669, #0891b2);
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+      }
     `;
     return style;
   }
@@ -275,6 +300,17 @@
       window.addEventListener("keydown", (e) => {
         if (e.key === "Escape") clear();
       }, true);
+      const resyncSpotlight = () => {
+        const sp = mountedCards.get("spotlight");
+        if (!sp || !sp._targetEl || !sp._targetEl.isConnected) return;
+        const r = sp._targetEl.getBoundingClientRect();
+        sp.style.left = `${Math.round(r.left - 6)}px`;
+        sp.style.top = `${Math.round(r.top - 6)}px`;
+        sp.style.width = `${Math.max(24, Math.round(r.width + 12))}px`;
+        sp.style.height = `${Math.max(24, Math.round(r.height + 12))}px`;
+      };
+      window.addEventListener("scroll", resyncSpotlight, { passive: true, capture: true });
+      window.addEventListener("resize", resyncSpotlight, { passive: true });
     }
     return shadow;
   }
@@ -608,6 +644,26 @@
     return mountCard("summary-banner", banner);
   }
 
+  function drawSpotlight(rectOrEl, opts = {}) {
+    ensureMounted();
+    const isEl = Boolean(rectOrEl && typeof rectOrEl.getBoundingClientRect === "function");
+    const r = resolveRect(rectOrEl);
+    const sp = document.createElement("div");
+    sp.className = "lens-spotlight";
+    sp.style.left = `${Math.round(r.left - 6)}px`;
+    sp.style.top = `${Math.round(r.top - 6)}px`;
+    sp.style.width = `${Math.max(24, Math.round(r.width + 12))}px`;
+    sp.style.height = `${Math.max(24, Math.round(r.height + 12))}px`;
+    if (isEl) sp._targetEl = rectOrEl;
+
+    const pill = document.createElement("span");
+    pill.className = "lens-spotlight-pill";
+    const stepStr = opts.step && opts.total ? `Beat ${opts.step}/${opts.total}` : "Spotlight";
+    pill.textContent = opts.label ? `${stepStr} · ${opts.label}` : stepStr;
+    sp.appendChild(pill);
+    return mountCard("spotlight", sp);
+  }
+
   function getState() {
     return {
       mounted: Boolean(host && host.isConnected),
@@ -624,6 +680,7 @@
     mount: ensureMounted,
     ensureMounted,
     drawHalo,
+    drawSpotlight,
     drawConnector,
     pinToElement,
     spotlightElement,

@@ -457,12 +457,28 @@ def route_deterministic(
     return None
 
 
+_KANNADA_DETECT_RE = re.compile(r"[\u0C80-\u0CFF]|\b(?:in\s+kannada|kannada\s+dalli|kannadadalli)\b", re.I)
+
+
+def is_kannada_mode(text: str = "", lang: str = "en") -> bool:
+    if str(lang or "en").strip().lower().startswith("kn"):
+        return True
+    return bool(_KANNADA_DETECT_RE.search(str(text or "")))
+
+
+def _clean_spoken_text(text: str) -> str:
+    s = strip_think_blocks(text)
+    s = re.sub(r"[*`#•]+", "", s)
+    s = re.sub(r"^\s*[-–—]\s+", "", s, flags=re.M)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def split_spoken_sentences(text: str) -> list[str]:
     """Split a spoken reply cleanly on sentence boundaries for Sentence-1 streaming."""
     clean = re.sub(r"\s+", " ", str(text or "")).strip()
     if not clean:
         return []
-    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", clean) if p.strip()]
+    parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", clean) if p.strip()]
     return parts or [clean]
 
 
@@ -472,12 +488,16 @@ def route_voice_utterance(
     active_title: str = "",
     open_tab_count: int = 1,
     history: list[dict[str, Any]] | None = None,
+    lang: str = "en",
 ) -> dict[str, Any]:
-    """Route natural-language voice command via fast deterministic matcher + gemma3:4b fallback."""
+    """Route natural-language voice command via fast deterministic matcher + local Ollama fallback."""
     recent_history = [h for h in (history or []) if isinstance(h, dict)][-6:]
+    kn_mode = is_kannada_mode(utterance, lang)
     fast = route_deterministic(utterance, active_url, active_title, open_tab_count, history=recent_history)
     if fast is not None:
         fast["route_source"] = "deterministic"
+        if kn_mode:
+            fast.setdefault("params", {})["lang"] = "kn"
         fast["spoken_sentences"] = split_spoken_sentences(fast.get("spoken_reply", ""))
         return fast
 
@@ -486,9 +506,15 @@ def route_voice_utterance(
         lines = [f"{h.get('role', 'user')}: {str(h.get('text', ''))[:160]}" for h in recent_history]
         history_block = "Recent conversation:\n" + "\n".join(lines) + "\n"
 
+    lang_instruction = (
+        "IMPORTANT: Write 'spoken_reply' in clear, natural everyday spoken Kannada (ಕನ್ನಡ script) in 2-3 short crisp sentences with NO markdown bullets or symbols.\n"
+        if kn_mode else ""
+    )
+
     prompt = (
         "You are Webx, a concise browser co-pilot voice router. "
         "Return ONLY valid JSON with keys: action, params, spoken_reply.\n"
+        f"{lang_instruction}"
         f"Context: url={active_url!r}, title={active_title!r}, open_tabs={open_tab_count}.\n"
         f"{history_block}"
         "Allowed actions:\n"
@@ -500,7 +526,7 @@ def route_voice_utterance(
         '- "visual_explain": {"topic": str}\n'
         '- "page_action": {"command": "disarm_traps"|"fill_form"|"comfort_lens"|"unit_price"|"circle_search"|"scroll_down"|"scroll_up"|"go_back"|"show_numbers"|"click_number", "number": int|null}\n'
         '- "jarvis_briefing": {} (when user greets or asks for a status/catch-up briefing)\n'
-        '- "chat_reply": {} (answer user question concisely in spoken_reply, max 2 sentences)\n'
+        '- "chat_reply": {} (answer user question concisely in spoken_reply, max 2-3 sentences)\n'
         f"User said: {utterance!r}"
     )
 
@@ -515,9 +541,9 @@ def route_voice_utterance(
                 "stream": False,
                 "think": False,
                 "keep_alive": "15m",
-                "options": {"num_ctx": 4096, "temperature": 0.3, "num_predict": 90},
+                "options": {"num_ctx": 4096, "temperature": 0.3, "num_predict": 140 if kn_mode else 90},
             },
-            timeout=5.0,
+            timeout=6.0 if kn_mode else 5.0,
         )
         if resp.status_code == 200:
             raw_txt = strip_think_blocks(resp.json().get("response") or "")
@@ -526,13 +552,16 @@ def route_voice_utterance(
             if action not in ALLOWED_ACTIONS:
                 action = "chat_reply"
             params = parsed.get("params") if isinstance(parsed.get("params"), dict) else {}
-            spoken = strip_think_blocks(str(parsed.get("spoken_reply") or "On it.")) or "On it."
+            if kn_mode:
+                params["lang"] = "kn"
+            spoken = _clean_spoken_text(str(parsed.get("spoken_reply") or "On it.")) or "On it."
             return {
                 "ok": True,
                 "action": action,
                 "params": params,
                 "spoken_reply": spoken,
                 "spoken_sentences": split_spoken_sentences(spoken),
+                "lang": "kn" if kn_mode else "en",
                 "route_source": model_name,
             }
     except Exception:
@@ -604,21 +633,36 @@ def generate_spoken_page_brief(
     title: str = "",
     url: str = "",
     duration_mins: int | None = None,
+    lang: str = "en",
 ) -> dict[str, Any]:
     """Generate a tailored spoken briefing for explain_page (30s default or multi-turn Juno & Mira)."""
     snippet = _clean_article_text(page_text, max_chars=4500)
+    kn_mode = is_kannada_mode("", lang)
     if not snippet:
+        msg = (
+            f"ಈ ಪುಟ ({title or url or 'ಲೋಡ್ ಆಗಿದೆ'}) ತೆರೆದಿದೆ, ಆದರೆ ಓದಬಹುದಾದ ಪಠ್ಯ ಸಿಗಲಿಲ್ಲ."
+            if kn_mode
+            else f"This page is {title or url or 'loaded'}, but I could not extract readable body text."
+        )
         return {
             "ok": True,
-            "spoken_text": f"This page is {title or url or 'loaded'}, but I could not extract readable body text.",
+            "spoken_text": msg,
             "turns": [],
+            "lang": "kn" if kn_mode else "en",
             "local": True,
         }
 
     is_deep = bool(duration_mins and int(duration_mins) >= 2)
     word_budget = min(450, max(180, int(duration_mins) * 130)) if is_deep else 75
 
-    if is_deep:
+    if kn_mode:
+        prompt = (
+            "Summarize this article in clear, natural everyday spoken Kannada (ಕನ್ನಡ script) in 3 to 4 short crisp sentences. "
+            "Do NOT use markdown bullets, asterisks, or symbols so text-to-speech reads smoothly. Do NOT include menu chrome.\n"
+            f"Title: {title}\nArticle:\n{snippet}\n"
+            'Return ONLY JSON: {"summary": "..."}'
+        )
+    elif is_deep:
         prompt = (
             f"Create a clear, natural, conversational {duration_mins}-minute spoken briefing (around {word_budget} words, 4 to 6 structured Juno & Mira dialogue turns) "
             "covering: (1) what it is, (2) how it works or forms, (3) key properties, and (4) why it matters.\n"
@@ -644,7 +688,7 @@ def generate_spoken_page_brief(
                 "stream": False,
                 "think": False,
                 "keep_alive": "15m",
-                "options": {"num_ctx": 4096, "temperature": 0.2, "num_predict": 520 if is_deep else 180},
+                "options": {"num_ctx": 4096, "temperature": 0.2, "num_predict": 520 if is_deep else 220},
             },
             timeout=25.0 if is_deep else 12.0,
         )
@@ -653,11 +697,11 @@ def generate_spoken_page_brief(
             parsed = json.loads(raw_resp)
             raw_turns = parsed.get("turns") if isinstance(parsed.get("turns"), list) else []
             turns = [
-                {**t, "line": strip_think_blocks(str(t.get("line") or ""))}
+                {**t, "line": _clean_spoken_text(str(t.get("line") or ""))}
                 for t in raw_turns
                 if isinstance(t, dict)
             ]
-            summary = strip_think_blocks(str(parsed.get("summary") or ""))
+            summary = _clean_spoken_text(str(parsed.get("summary") or ""))
             if turns and not summary:
                 summary = " ".join(str(t.get("line") or "") for t in turns).strip()
             if summary:
@@ -666,6 +710,7 @@ def generate_spoken_page_brief(
                     "spoken_text": summary,
                     "turns": turns,
                     "model": model_name,
+                    "lang": "kn" if kn_mode else "en",
                     "local": True,
                 }
     except Exception:

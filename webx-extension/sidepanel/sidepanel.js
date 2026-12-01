@@ -5028,7 +5028,10 @@ function bindEvents() {
 
   if (chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.__webx && msg.type === "context:updated" && msg.context) {
+      if (msg && msg.__webx && msg.type === "webx:tts_stop_all") {
+        if (typeof window.__webxStopSidepanelAudio === "function") window.__webxStopSidepanelAudio();
+        else if ("speechSynthesis" in window) try { window.speechSynthesis.cancel(); } catch (_e) { }
+      } else if (msg && msg.__webx && msg.type === "context:updated" && msg.context) {
         renderProactiveContext(msg.context);
       }
     });
@@ -5172,6 +5175,31 @@ async function init() {
     }
   }, true);
 
+  if ($("lang-toggle-btn")) {
+    const langBtn = $("lang-toggle-btn");
+    const syncLangBtn = (l) => {
+      const isKn = String(l || "en").toLowerCase().startsWith("kn");
+      langBtn.textContent = isKn ? "ಕನ್ನಡ" : "EN";
+      langBtn.setAttribute("aria-pressed", String(isKn));
+    };
+    if (chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get("webx_lang", (st) => {
+        const saved = String((st && st.webx_lang) || "en");
+        if (ui.settings) ui.settings.webx_lang = saved;
+        syncLangBtn(saved);
+      });
+    }
+    langBtn.addEventListener("click", () => {
+      const cur = (ui.settings && ui.settings.webx_lang) || "en";
+      const next = String(cur).toLowerCase().startsWith("kn") ? "en" : "kn";
+      if (ui.settings) ui.settings.webx_lang = next;
+      syncLangBtn(next);
+      if (chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ webx_lang: next }).catch(() => { });
+      }
+    });
+  }
+
   if ($("theme-toggle-btn")) {
     $("theme-toggle-btn").addEventListener("click", () => {
       const isDark = document.documentElement.classList.contains("theme-dark") || document.documentElement.dataset.theme === "dark";
@@ -5241,12 +5269,17 @@ async function init() {
     if (jarvis.currentAudio) {
       try {
         jarvis.currentAudio.pause();
-        jarvis.currentAudio.currentTime = 0;
+        jarvis.currentAudio.removeAttribute("src");
+        jarvis.currentAudio.load();
       } catch (_e) { }
       jarvis.currentAudio = null;
     }
     if (ui.audio) {
-      try { ui.audio.pause(); ui.audio.currentTime = 0; } catch (_e) { }
+      try {
+        ui.audio.pause();
+        ui.audio.removeAttribute("src");
+        ui.audio.load();
+      } catch (_e) { }
       ui.audio = null;
     }
     if (ui.audioUrl) {
@@ -5254,6 +5287,10 @@ async function init() {
       ui.audioUrl = "";
     }
   }
+  window.__webxStopSidepanelAudio = () => {
+    jarvis.turnSeq += 1;
+    stopJarvisAudio();
+  };
 
   function interruptAndListen() {
     jarvis.turnSeq += 1;
@@ -5327,18 +5364,19 @@ async function init() {
     const ctrl = new AbortController();
     jarvis.currentTurnAbortController = ctrl;
     const settings = ui.settings || {};
-    const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.14)));
+    const effLang = String(settings.webx_lang || (/[\u0C80-\u0CFF]/.test(text) ? "kn" : "en")).toLowerCase().startsWith("kn") ? "kn" : "en";
+    const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.15)));
     const ttsMode = String(settings.ttsMode || "auto");
     const hasPII = containsSensitivePII(text);
 
     // Direct streaming Audio playback via /tts/stream (Sentence-1 pipelining)
     const queue = Array.isArray(sentences) && sentences.length > 0
       ? sentences
-      : (text.length > 140 ? text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean) : [text]);
-    if (!hasPII) {
+      : text.split(/(?<=[.!?।])\s+/).map((s) => s.trim()).filter(Boolean);
+    if (!hasPII && queue.length > 0) {
       try {
         const makeStreamUrl = (s) =>
-          `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=Juno&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+          `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=Juno&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}&lang=${encodeURIComponent(effLang)}`;
 
         let prefetchedUrl = null;
         for (let idx = 0; idx < queue.length; idx += 1) {
@@ -5475,7 +5513,8 @@ async function init() {
         try {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(text);
-          u.rate = 1.04;
+          u.lang = effLang === "kn" ? "kn-IN" : "en-US";
+          u.rate = 1.18;
           u.onend = done;
           u.onerror = done;
           window.speechSynthesis.speak(u);
