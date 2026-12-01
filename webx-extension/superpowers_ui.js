@@ -477,6 +477,14 @@
     chipBar.hidden = true;
     box.appendChild(chipBar);
 
+    const graphMount = document.createElement("div");
+    graphMount.hidden = true;
+    box.appendChild(graphMount);
+
+    const graphMount = document.createElement("div");
+    graphMount.hidden = true;
+    box.appendChild(graphMount);
+
     const body = document.createElement("article");
     body.className = "wx-sp-comfort-body";
     body.style.fontSize = `${fontSize}px`;
@@ -769,10 +777,25 @@
       learnBtn.classList.toggle("wx-sp-btn-primary", learnFirstOn);
       if (!learnFirstOn) {
         chipBar.hidden = true;
+        graphMount.hidden = true;
         conceptCard.hidden = true;
         conceptStack = [];
         unwrapHighlights();
         return;
+      }
+      if (global.__webxPrereqGraph && typeof global.__webxPrereqGraph.renderInContainer === "function") {
+        graphMount.hidden = false;
+        if (!graphMount.firstChild) {
+          global.__webxPrereqGraph.renderInContainer({
+            container: graphMount,
+            title: articleTitle,
+            url: typeof location !== "undefined" ? location.href : "",
+            text: articleFullText.slice(0, 4500),
+            onClose: () => {
+              graphMount.hidden = true;
+            },
+          });
+        }
       }
       chipBar.hidden = false;
       chipBar.textContent = "";

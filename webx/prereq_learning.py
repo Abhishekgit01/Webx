@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 import httpx
 
+from webx.memory_store import LocalMemoryStore
 from webx.providers.tts_woof import strip_think_blocks
 from webx.voice_router import OLLAMA_URL, resolve_default_ollama_model
 
@@ -305,3 +306,177 @@ def explain_prerequisite(
     payload = {"ok": True, **result, "model": used_model, "cached": False}
     _EXPLAIN_CACHE[cache_key] = payload
     return payload
+
+
+def _slug_id(term: str, idx: int) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", term.lower()).strip("_")[:24]
+    return f"n_{idx}_{slug or 'concept'}"
+
+
+def _deterministic_prereq_graph(title: str, text: str) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+    root_topic = strip_think_blocks(str(title or "")).strip()[:80] or "Target Topic"
+    concepts = _deterministic_extract_concepts(root_topic, text, limit=6)
+    if len(concepts) < 5:
+        for extra in ("Foundations", "Core Mechanism", "Key Equation", "System Behavior", "Applications"):
+            if len(concepts) >= 5:
+                break
+            if all(c["term"].lower() != extra.lower() for c in concepts):
+                concepts.append({"term": extra, "level": 1, "one_liner": f"{extra} underlying {root_topic}."})
+
+    nodes: list[dict[str, Any]] = []
+    l0_ids: list[str] = []
+    l1_ids: list[str] = []
+    for idx, c in enumerate(concepts[:6]):
+        lvl = 0 if idx < 3 else 1
+        nid = _slug_id(c["term"], idx)
+        nodes.append({
+            "id": nid,
+            "term": c["term"],
+            "level": lvl,
+            "one_liner": str(c.get("one_liner") or "")[:180],
+        })
+        if lvl == 0:
+            l0_ids.append(nid)
+        else:
+            l1_ids.append(nid)
+
+    root_id = _slug_id(root_topic, len(nodes))
+    nodes.append({
+        "id": root_id,
+        "term": root_topic,
+        "level": 2,
+        "one_liner": _first_sentence_with(root_topic, text) if root_topic.lower() in text.lower() else f"Target topic: {root_topic}.",
+    })
+
+    edges: list[dict[str, str]] = []
+    if l1_ids:
+        for idx, fid in enumerate(l0_ids):
+            edges.append({"from": fid, "to": l1_ids[idx % len(l1_ids)]})
+        for tid in l1_ids:
+            edges.append({"from": tid, "to": root_id})
+    else:
+        for fid in l0_ids:
+            edges.append({"from": fid, "to": root_id})
+    return root_topic, nodes, edges
+
+
+def extract_prereq_graph(
+    title: str = "",
+    url: str = "",
+    text: str = "",
+    *,
+    memory_store: LocalMemoryStore | None = None,
+    generate_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build a 6-9 node layered prerequisite DAG (level 0 -> 1 -> 2) with SQLite FTS5 & known_concepts recall."""
+    clean_title = strip_think_blocks(str(title or "")).strip()[:140] or "Topic"
+    clean_text = re.sub(r"\s+", " ", str(text or "")).strip()[:4500]
+    store = memory_store or LocalMemoryStore()
+
+    model_name = resolve_default_ollama_model(OLLAMA_URL)
+    prompt = (
+        "Build a 6 to 9 node prerequisite dependency DAG for understanding this article.\n"
+        "- level 0: foundational prerequisites (2-4 nodes)\n"
+        "- level 1: intermediate concepts (2-4 nodes)\n"
+        "- level 2: the target topic (1 node)\n"
+        "Edges must only go from lower level to higher level.\n"
+        f"Title: {clean_title}\nURL: {url}\nArticle: {clean_text[:3000]}\n"
+        'Return ONLY valid JSON: {"root": "<topic>", '
+        '"nodes": [{"id": "n1", "term": "...", "level": 0, "one_liner": "..."}], '
+        '"edges": [{"from": "n1", "to": "n2"}]}'
+    )
+    req_payload = {
+        "model": model_name,
+        "prompt": prompt,
+        "format": "json",
+        "stream": False,
+        "think": False,
+        "keep_alive": "15m",
+        "options": {"num_ctx": 4096, "num_predict": 340, "temperature": 0.2},
+    }
+
+    root_topic = clean_title
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, str]] = []
+    used_model = "deterministic"
+
+    if clean_text:
+        try:
+            if generate_fn is not None:
+                data = generate_fn(req_payload)
+            else:
+                r = httpx.post(f"{OLLAMA_URL}/api/generate", json=req_payload, timeout=14.0)
+                r.raise_for_status()
+                data = r.json()
+            parsed = _extract_json_dict(str((data or {}).get("response") or ""))
+            raw_nodes = parsed.get("nodes") if isinstance(parsed.get("nodes"), list) else []
+            raw_edges = parsed.get("edges") if isinstance(parsed.get("edges"), list) else []
+            seen_ids: set[str] = set()
+            seen_terms: set[str] = set()
+            level_by_id: dict[str, int] = {}
+            for idx, item in enumerate(raw_nodes):
+                if not isinstance(item, dict) or len(nodes) >= 9:
+                    continue
+                term = strip_think_blocks(str(item.get("term") or "")).strip()[:80]
+                if not term or term.lower() in seen_terms:
+                    continue
+                nid = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(item.get("id") or _slug_id(term, idx))).strip("_")
+                if not nid or nid in seen_ids:
+                    nid = _slug_id(term, idx)
+                try:
+                    lvl = max(0, min(2, int(item.get("level") if item.get("level") is not None else 1)))
+                except Exception:
+                    lvl = 1
+                one_liner = strip_think_blocks(str(item.get("one_liner") or "")) or f"Concept: {term}"
+                seen_ids.add(nid)
+                seen_terms.add(term.lower())
+                level_by_id[nid] = lvl
+                nodes.append({"id": nid, "term": term, "level": lvl, "one_liner": one_liner[:180]})
+
+            if len(nodes) >= 5:
+                root_topic = strip_think_blocks(str(parsed.get("root") or clean_title))[:80] or clean_title
+                for e in raw_edges:
+                    if not isinstance(e, dict):
+                        continue
+                    f_id = str(e.get("from") or "").strip()
+                    t_id = str(e.get("to") or "").strip()
+                    if f_id in level_by_id and t_id in level_by_id and level_by_id[f_id] < level_by_id[t_id]:
+                        edges.append({"from": f_id, "to": t_id})
+                if not edges:
+                    l0 = [n["id"] for n in nodes if n["level"] == 0]
+                    l1 = [n["id"] for n in nodes if n["level"] == 1]
+                    l2 = [n["id"] for n in nodes if n["level"] == 2]
+                    target_id = (l2 or l1 or [nodes[-1]["id"]])[0]
+                    for i, nid in enumerate(l0):
+                        edges.append({"from": nid, "to": l1[i % len(l1)] if l1 else target_id})
+                    for nid in l1:
+                        if nid != target_id:
+                            edges.append({"from": nid, "to": target_id})
+                used_model = model_name
+            else:
+                nodes = []
+        except Exception:
+            nodes = []
+
+    if not nodes:
+        root_topic, nodes, edges = _deterministic_prereq_graph(clean_title, clean_text)
+
+    # Cross-check every node against known_concepts + SQLite FTS5 history
+    known_count = 0
+    for node in nodes:
+        mem = store.check_concept_status(node["term"])
+        node["status"] = mem["status"]
+        node["seen_in"] = mem["seen_in"]
+        if node["status"] == "known":
+            known_count += 1
+
+    return {
+        "ok": True,
+        "root": root_topic,
+        "nodes": nodes,
+        "edges": edges,
+        "known_count": known_count,
+        "total_count": len(nodes),
+        "model": used_model,
+        "cached": False,
+    }

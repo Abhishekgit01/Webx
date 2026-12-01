@@ -2620,6 +2620,31 @@
           return { ok: true, restored: window.__webxOverlay.restore(), mounted: window.__webxOverlay.isMounted() };
         }
         return { ok: false, error: "Overlay script not loaded" };
+      case "dryrun:simulate":
+        if (window.__webxDryRun && typeof window.__webxDryRun.simulate === "function") {
+          return { ok: true, state: await window.__webxDryRun.simulate(payload && payload.steps, payload || {}) };
+        }
+        return { ok: false, error: "Dry-Run module not loaded" };
+      case "dryrun:execute_safe":
+        if (window.__webxDryRun && typeof window.__webxDryRun.executeSafeSteps === "function") {
+          return { ok: true, state: await window.__webxDryRun.executeSafeSteps() };
+        }
+        return { ok: false, error: "Dry-Run module not loaded" };
+      case "dryrun:unlock_red":
+        if (window.__webxDryRun && typeof window.__webxDryRun.unlockRedStep === "function") {
+          return await window.__webxDryRun.unlockRedStep((payload && payload.guardianPin) || "");
+        }
+        return { ok: false, error: "Dry-Run module not loaded" };
+      case "dryrun:abort":
+        if (window.__webxDryRun && typeof window.__webxDryRun.abort === "function") {
+          return { ok: true, state: await window.__webxDryRun.abort() };
+        }
+        return { ok: false, error: "Dry-Run module not loaded" };
+      case "dryrun:state":
+        if (window.__webxDryRun && typeof window.__webxDryRun.getState === "function") {
+          return { ok: true, state: window.__webxDryRun.getState() };
+        }
+        return { ok: false, error: "Dry-Run module not loaded" };
       case "overlay:destroy":
         if (window.__webxOverlay) window.__webxOverlay.destroy();
         return { ok: true, mounted: false };
@@ -2739,6 +2764,17 @@
           return { ok: true };
         }
         return { ok: false, error: "Overlay not ready." };
+      case "prereq:openGraph": {
+        if (window.__webxPrereqGraph && typeof window.__webxPrereqGraph.openStandalone === "function") {
+          const article = typeof extractCleanArticle === "function" ? extractCleanArticle() : null;
+          const title = (article && article.title) || document.title || "Article";
+          const text = (article && Array.isArray(article.paragraphs) && article.paragraphs.join(" "))
+            || (document.body ? String(document.body.innerText || "").slice(0, 4500) : "");
+          window.__webxPrereqGraph.openStandalone({ title, url: location.href, text });
+          return { ok: true };
+        }
+        return { ok: false, error: "Prerequisite graph UI not ready." };
+      }
       case "skill:startRecord":
         skillRecordingActive = true;
         return { ok: true, recording: true };
@@ -3000,6 +3036,17 @@
         return scanUnitPricesAndFees();
       case "sp:toggleComfort":
         return toggleComfortLens();
+      case "prereq:openGraph": {
+        if (window.__webxPrereqGraph && typeof window.__webxPrereqGraph.openStandalone === "function") {
+          const article = typeof extractCleanArticle === "function" ? extractCleanArticle() : null;
+          const title = (article && article.title) || document.title || "Article";
+          const text = (article && Array.isArray(article.paragraphs) && article.paragraphs.join(" "))
+            || (document.body ? String(document.body.innerText || "").slice(0, 4500) : "");
+          window.__webxPrereqGraph.openStandalone({ title, url: location.href, text });
+          return { ok: true };
+        }
+        return { ok: false, error: "Prerequisite graph UI not ready." };
+      }
       case "webmcp:inspect":
         return inspectWebMcpAndReadiness();
       case "community:reload":

@@ -76,6 +76,9 @@
         "policy.js",
         "superpowers_ui.js",
         "voice_blob.js",
+        "lens_canvas.js",
+        "dry_run.js",
+        "prereq_graph.js",
         "overlay.js",
         "content.js"
       ],

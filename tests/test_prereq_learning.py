@@ -189,3 +189,253 @@ def test_bridge_prereq_http_endpoints(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_prereq_graph_fts5_recall_and_mark_known(tmp_path):
+    from webx.memory_store import LocalMemoryStore
+    from webx.prereq_learning import extract_prereq_graph
+
+    store = LocalMemoryStore(db_path=tmp_path / "mem.db")
+    store.record(
+        title="Intro to General Relativity",
+        url="https://en.wikipedia.org/wiki/General_relativity",
+        domain="en.wikipedia.org",
+        kind="page_brief",
+        summary="General relativity describes gravity as curvature of spacetime caused by mass and energy.",
+    )
+
+    def fake_gen(payload):
+        assert payload["think"] is False
+        assert payload["options"]["num_ctx"] == 4096
+        assert payload["options"]["num_predict"] == 340
+        return {
+            "response": json.dumps({
+                "root": "Black hole",
+                "nodes": [
+                    {"id": "n0", "term": "General relativity", "level": 0, "one_liner": "Gravity as spacetime curvature."},
+                    {"id": "n1", "term": "Escape velocity", "level": 0, "one_liner": "Speed needed to break free."},
+                    {"id": "n2", "term": "Event horizon", "level": 1, "one_liner": "Boundary of no return."},
+                    {"id": "n3", "term": "Schwarzschild radius", "level": 1, "one_liner": "Critical radius for collapse."},
+                    {"id": "n4", "term": "Hawking radiation", "level": 1, "one_liner": "Quantum emission near horizon."},
+                    {"id": "n5", "term": "Black hole", "level": 2, "one_liner": "Region where nothing escapes."},
+                ],
+                "edges": [
+                    {"from": "n0", "to": "n2"},
+                    {"from": "n1", "to": "n2"},
+                    {"from": "n2", "to": "n5"},
+                    {"from": "n3", "to": "n5"},
+                    {"from": "n4", "to": "n5"},
+                ],
+            })
+        }
+
+    g1 = extract_prereq_graph(
+        title="Black hole",
+        url="https://en.wikipedia.org/wiki/Black_hole",
+        text="A black hole is predicted by general relativity and has an event horizon where escape velocity exceeds light speed.",
+        memory_store=store,
+        generate_fn=fake_gen,
+    )
+    assert g1["ok"] is True
+    assert g1["total_count"] == 6
+    by_term = {n["term"]: n for n in g1["nodes"]}
+    assert by_term["General relativity"]["status"] == "known"
+    assert "Intro to General Relativity" in by_term["General relativity"]["seen_in"]
+    assert by_term["Escape velocity"]["status"] == "learn_first"
+
+    # Mark Escape velocity known and verify persistence
+    mk = store.mark_concept_known("Escape velocity", source_url="https://en.wikipedia.org/wiki/Black_hole")
+    assert mk["ok"] is True
+    g2 = extract_prereq_graph(
+        title="Black hole",
+        url="https://en.wikipedia.org/wiki/Black_hole",
+        text="A black hole is predicted by general relativity and has an event horizon.",
+        memory_store=store,
+        generate_fn=fake_gen,
+    )
+    by_term2 = {n["term"]: n for n in g2["nodes"]}
+    assert by_term2["Escape velocity"]["status"] == "known"
+
+
+def test_prereq_graph_offline_fallback_and_http_routes(tmp_path, monkeypatch):
+    from webx import prereq_learning
+    from webx.memory_store import LocalMemoryStore
+
+    def fail_post(*_a, **_kw):
+        raise RuntimeError("Ollama offline")
+
+    monkeypatch.setattr(prereq_learning.httpx, "post", fail_post)
+    g_off = prereq_learning.extract_prereq_graph(
+        title="Quantum Computing",
+        text="Quantum Computing uses Qubits, Superposition, Quantum Entanglement, Quantum Gates, and Decoherence.",
+        memory_store=LocalMemoryStore(db_path=tmp_path / "offline.db"),
+    )
+    assert g_off["ok"] is True
+    assert g_off["model"] == "deterministic"
+    assert len(g_off["nodes"]) >= 5
+    assert len(g_off["edges"]) >= 3
+
+    # HTTP /prereq/graph and /prereq/mark_known
+    server = create_bridge_server(host="127.0.0.1", port=0, cache_dir=tmp_path)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        req_mk = urllib.request.Request(
+            f"http://127.0.0.1:{port}/prereq/mark_known",
+            data=json.dumps({"term": "Superposition", "url": "https://example.com/qc"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_mk, timeout=5) as r_mk:
+            d_mk = json.loads(r_mk.read().decode("utf-8"))
+        assert d_mk["ok"] is True
+
+        req_g = urllib.request.Request(
+            f"http://127.0.0.1:{port}/prereq/graph",
+            data=json.dumps({
+                "title": "Quantum Computing",
+                "url": "https://example.com/qc",
+                "text": "Quantum Computing uses Superposition, Entanglement, and Quantum Gates.",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_g, timeout=5) as r_g:
+            d_g = json.loads(r_g.read().decode("utf-8"))
+        assert d_g["ok"] is True
+        assert any(n["term"].lower() == "superposition" and n["status"] == "known" for n in d_g["nodes"])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_extract_prereq_graph_fts5_and_mark_known(tmp_path):
+    from webx.memory_store import LocalMemoryStore
+    from webx.prereq_learning import extract_prereq_graph
+
+    store = LocalMemoryStore(db_path=tmp_path / "mem.db")
+    store.record(
+        title="Special Relativity Intro",
+        url="https://example.org/relativity",
+        domain="example.org",
+        summary="Spacetime combines three spatial dimensions with time into a four-dimensional manifold.",
+    )
+
+    def fake_gen(payload):
+        assert payload["think"] is False
+        assert payload["options"]["num_ctx"] == 4096
+        assert payload["options"]["num_predict"] == 340
+        return {
+            "response": json.dumps({
+                "root": "Black Hole",
+                "nodes": [
+                    {"id": "n0", "term": "Spacetime", "level": 0, "one_liner": "4D fabric of space and time."},
+                    {"id": "n1", "term": "Gravity", "level": 0, "one_liner": "Curvature of spacetime caused by mass."},
+                    {"id": "n2", "term": "Escape Velocity", "level": 1, "one_liner": "Speed needed to break free of gravity."},
+                    {"id": "n3", "term": "Event Horizon", "level": 1, "one_liner": "Boundary of no return."},
+                    {"id": "n4", "term": "Black Hole", "level": 2, "one_liner": "Region where nothing escapes."},
+                ],
+                "edges": [
+                    {"from": "n0", "to": "n3"},
+                    {"from": "n1", "to": "n2"},
+                    {"from": "n2", "to": "n3"},
+                    {"from": "n3", "to": "n4"},
+                ],
+            })
+        }
+
+    g1 = extract_prereq_graph(
+        title="Black Hole",
+        url="https://example.org/black-hole",
+        text="A black hole has an event horizon where escape velocity exceeds light speed in curved spacetime.",
+        memory_store=store,
+        generate_fn=fake_gen,
+    )
+    assert g1["ok"] is True
+    assert len(g1["nodes"]) == 5
+    by_term = {n["term"]: n for n in g1["nodes"]}
+    assert by_term["Spacetime"]["status"] == "known"
+    assert "Special Relativity" in by_term["Spacetime"]["seen_in"]
+    assert by_term["Event Horizon"]["status"] == "learn_first"
+
+    # Mark Event Horizon known and re-run graph
+    mk = store.mark_concept_known("Event Horizon", "https://example.org/black-hole")
+    assert mk["ok"] is True
+
+    g2 = extract_prereq_graph(
+        title="Black Hole",
+        url="https://example.org/black-hole",
+        text="A black hole has an event horizon.",
+        memory_store=store,
+        generate_fn=fake_gen,
+    )
+    by_term2 = {n["term"]: n for n in g2["nodes"]}
+    assert by_term2["Event Horizon"]["status"] == "known"
+    assert by_term2["Event Horizon"]["seen_in"] == "Marked known"
+
+
+def test_extract_prereq_graph_offline_fallback(tmp_path):
+    from webx.memory_store import LocalMemoryStore
+    from webx.prereq_learning import extract_prereq_graph
+
+    store = LocalMemoryStore(db_path=tmp_path / "mem_off.db")
+
+    def fail_gen(_payload):
+        raise RuntimeError("Ollama offline")
+
+    g = extract_prereq_graph(
+        title="Quantum Computing",
+        url="https://example.org/qc",
+        text="Quantum Computing uses Qubits, Superposition, Quantum Entanglement, and Quantum Gates to perform interference algorithms.",
+        memory_store=store,
+        generate_fn=fail_gen,
+    )
+    assert g["ok"] is True
+    assert g["model"] == "deterministic"
+    assert 6 <= len(g["nodes"]) <= 9
+    assert len(g["edges"]) >= 4
+    assert any(n["level"] == 2 for n in g["nodes"])
+
+
+def test_bridge_prereq_graph_and_mark_known_http(tmp_path, monkeypatch):
+    from webx import prereq_learning
+    from webx.memory_store import LocalMemoryStore
+
+    monkeypatch.setattr(prereq_learning, "httpx", type("_H", (), {
+        "post": staticmethod(lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline")))
+    })())
+
+    cache_dir = tmp_path / "cache"
+    server = create_bridge_server(host="127.0.0.1", port=0, cache_dir=cache_dir)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        req_mk = urllib.request.Request(
+            f"http://127.0.0.1:{port}/prereq/mark_known",
+            data=json.dumps({"term": "Superposition", "url": "https://example.org/qc"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_mk, timeout=5) as resp:
+            mk_data = json.loads(resp.read().decode("utf-8"))
+        assert mk_data["ok"] is True
+
+        req_g = urllib.request.Request(
+            f"http://127.0.0.1:{port}/prereq/graph",
+            data=json.dumps({
+                "title": "Quantum Computing",
+                "url": "https://example.org/qc",
+                "text": "Quantum Computing uses Superposition, Qubits, Quantum Entanglement, and Quantum Gates.",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_g, timeout=5) as resp:
+            g_data = json.loads(resp.read().decode("utf-8"))
+        assert g_data["ok"] is True
+        assert any(n["term"].lower() == "superposition" and n["status"] == "known" for n in g_data["nodes"])
+    finally:
+        server.shutdown()
+        server.server_close()

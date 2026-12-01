@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "dry_run.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1810,6 +1810,12 @@ async function handleMessage(message, sender) {
     "voice:speak",
     "prereq:extract",
     "prereq:explain",
+    "prereq:graph",
+    "prereq:mark_known",
+    "dryrun:audit",
+    "dryrun:mint_receipt",
+    "dryrun:verify_receipt",
+    "guardian:verify",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1913,8 +1919,16 @@ async function handleMessage(message, sender) {
     case "voice:speak":
       return synthesizeVoiceBase64(payload || {});
     case "prereq:extract":
-    case "prereq:explain": {
-      const endpoint = type === "prereq:extract" ? "/prereq/extract" : "/prereq/explain";
+    case "prereq:explain":
+    case "prereq:graph":
+    case "prereq:mark_known": {
+      const endpointMap = {
+        "prereq:extract": "/prereq/extract",
+        "prereq:explain": "/prereq/explain",
+        "prereq:graph": "/prereq/graph",
+        "prereq:mark_known": "/prereq/mark_known",
+      };
+      const endpoint = endpointMap[type];
       return withKeepAlive(async () => {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 14000);
@@ -2015,6 +2029,17 @@ async function handleMessage(message, sender) {
       if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
       return sendToActiveTabSafe(tab.id, { type, payload: payload || {} });
     }
+    case "xray:analyze": {
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/xray/analyze", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload || {}),
+        });
+        if (resp.ok) return await resp.json();
+      } catch (_e) { }
+      return { ok: true, memory_contradictions: [], fine_print_traps: [], fallback_used: true };
+    }
     case "tab:sendSafe": {
       const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
       if (!tab || !tab.id) return { ok: false, error: "No active tab is available." };
@@ -2049,6 +2074,20 @@ async function handleMessage(message, sender) {
       return getGuardianConfig();
     case "guardian:save":
       return saveGuardianConfig(payload || {});
+    case "guardian:verify":
+      return verifyGuardianBeforeResume(payload || {});
+    case "dryrun:audit":
+      return bridgePostJson("/dryrun/audit", payload || {}, 4000);
+    case "dryrun:mint_receipt":
+      return bridgePostJson("/dryrun/receipt/mint", payload || {}, 4000);
+    case "dryrun:verify_receipt":
+      return bridgePostJson("/dryrun/receipt/verify", payload || {}, 4000);
+    case "dryrun:trigger": {
+      const tab = (payload && payload.tabId) ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
+      await ensureContentScript(tab.id);
+      return sendToTab(tab.id, "dryrun:simulate", payload || {}, 8000);
+    }
     case "community:import":
       return importCommunityTrapRules(payload || {});
     case "community:list":
@@ -6585,7 +6624,7 @@ async function executeVoiceCommand(payload = {}) {
   await withKeepAlive(async () => {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const timer = setTimeout(() => ctrl.abort(), 12000);
       try {
         const resp = await fetch("http://127.0.0.1:8766/voice_route", {
           method: "POST",
@@ -6774,6 +6813,12 @@ async function executeVoiceCommand(payload = {}) {
         } else if (cmd === "comfort_lens") {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleComfort", payload: {} });
           actionPill = "✓ Toggled Comfort Lens";
+        } else if (cmd === "xray_page") {
+          await sendToActiveTabSafe(activeTab.id, { type: "xray:run", payload: {} });
+          actionPill = "✓ Live X-Ray active";
+        } else if (cmd === "dry_run") {
+          await sendToTab(activeTab.id, "dryrun:simulate", {}, 8000).catch(() => null);
+          actionPill = "✓ Pre-Flight Dry-Run active";
         } else if (cmd === "unit_price") {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:unitPriceScan", payload: {} });
           actionPill = "✓ True-Cost X-Ray";
@@ -6910,6 +6955,9 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
       const ch = await runVideoChapters({ tabId: tId });
       const chCount = (ch && ch.chapters ? ch.chapters.length : 0);
       summary = chCount > 0 ? `✓ Loaded ${chCount} chapters` : "No chapter markers found on this video";
+    } else if (intent === "xray_page") {
+      await sendToActiveTabSafe(tId, { type: "xray:run", payload: {} });
+      summary = "✓ Live X-Ray complete";
     } else if (intent === "unit_price") {
       await sendToActiveTabSafe(tId, { type: "sp:unitPriceScan", payload: {} });
       summary = "✓ True-Cost X-Ray active";

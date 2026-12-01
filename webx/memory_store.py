@@ -67,6 +67,15 @@ class LocalMemoryStore:
                 USING fts5(title, domain, kind, summary, shared_fields_json, content='memory_entries', content_rowid='id')
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS known_concepts (
+                    term TEXT PRIMARY KEY,
+                    source_url TEXT NOT NULL,
+                    marked_at REAL NOT NULL
+                )
+                """
+            )
             conn.commit()
 
     def record(
@@ -136,9 +145,59 @@ class LocalMemoryStore:
             })
         return out
 
+    def mark_concept_known(self, term: str, source_url: str = "") -> dict[str, Any]:
+        clean_term = str(term or "").strip()
+        if not clean_term:
+            return {"ok": False, "error": "Missing term."}
+        key = clean_term.lower()[:120]
+        safe_url = redact_pii(str(source_url or "").strip())[:400]
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO known_concepts (term, source_url, marked_at) VALUES (?, ?, ?)",
+                (key, safe_url, now),
+            )
+            conn.commit()
+        return {"ok": True, "term": key, "source_url": safe_url, "marked_at": now}
+
+    def get_known_concept(self, term: str) -> dict[str, Any] | None:
+        key = str(term or "").strip().lower()[:120]
+        if not key:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT term, source_url, marked_at FROM known_concepts WHERE term = ?",
+                (key,),
+            ).fetchone()
+        if not row:
+            return None
+        return {"term": row["term"], "source_url": row["source_url"], "marked_at": row["marked_at"]}
+
+    def check_concept_status(self, term: str) -> dict[str, Any]:
+        clean_term = str(term or "").strip()
+        if not clean_term:
+            return {"status": "learn_first", "seen_in": ""}
+        if self.get_known_concept(clean_term) is not None:
+            return {"status": "known", "seen_in": "Marked known"}
+        tokens = [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", clean_term) if len(t) >= 3]
+        if not tokens:
+            return {"status": "learn_first", "seen_in": ""}
+        try:
+            matches = self.search(clean_term, limit=6)
+        except Exception:
+            matches = []
+        low_term = clean_term.lower()
+        for row in matches:
+            haystack = f"{row.get('title', '')} {row.get('summary', '')}".lower()
+            if low_term in haystack or all(tok in haystack for tok in tokens):
+                seen_in = str(row.get("title") or row.get("domain") or "Previously read page")[:90]
+                return {"status": "known", "seen_in": seen_in}
+        return {"status": "learn_first", "seen_in": ""}
+
     def clear(self) -> dict[str, Any]:
         with self._connect() as conn:
             conn.execute("DELETE FROM memory_entries")
             conn.execute("DELETE FROM memory_fts")
+            conn.execute("DELETE FROM known_concepts")
             conn.commit()
         return {"ok": True, "cleared": True}

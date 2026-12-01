@@ -112,6 +112,7 @@ ALLOWED_ACTIONS = {
     "organize_tabs",
     "visual_explain",
     "page_action",
+    "prereq_graph",
     "jarvis_briefing",
     "chat_reply",
 }
@@ -272,7 +273,21 @@ def route_deterministic(
             "spoken_reply": reply,
         }
 
-    # 4. Page actions (disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
+    # 4. Page actions (dry run, xray, disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
+    if re.search(r"\b(?:preview\s+before\s+acting|dry[-\s]?run(?:\s+checkout)?|blast[-\s]?radius)\b", low):
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "dry_run"},
+            "spoken_reply": "Running Pre-Flight Blast-Radius Dry-Run before touching the page.",
+        }
+    if re.search(r"\b(?:x-?ray\s+(?:this\s+)?(?:page|site|tab|screen)|scan\s+(?:this\s+page\s+)?for\s+traps?)\b", low) or low in {"x-ray", "xray"}:
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "xray_page"},
+            "spoken_reply": "Running Live Adversarial X-Ray on this page.",
+        }
     if re.search(r"\b(?:disarm|remove|block|clean|scan)\b.*\b(?:traps?|dark patterns?|scam|popups?)\b", low) or low in {"disarm", "disarm traps"}:
         return {
             "ok": True,
@@ -324,6 +339,15 @@ def route_deterministic(
             "action": "page_action",
             "params": {"command": "click_number", "number": num},
             "spoken_reply": f"Clicking number {num}.",
+        }
+
+    # 4c. Living Prerequisite Graph ("concept graph", "what should i learn first", "prerequisite graph")
+    if re.search(r"\b(?:concept\s+graph|prerequisite\s+graph|what\s+should\s+i\s+learn\s+first|learn\s+first\s+graph)\b", low):
+        return {
+            "ok": True,
+            "action": "prereq_graph",
+            "params": {},
+            "spoken_reply": "Mapping your prerequisite concept graph for this page.",
         }
 
     # 5. Explain current page / video (with optional duration_mins)
