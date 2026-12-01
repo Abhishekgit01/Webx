@@ -304,3 +304,93 @@ def test_async_deep_research_start_and_status_lifecycle(tmp_path: Path):
         server.shutdown()
         server.server_close()
 
+
+def test_deep_research_rejects_offtopic_openalex_and_verifies_headers_encoding():
+    requested: list[tuple[str, dict]] = []
+
+    def fake_http_get(url, headers, _timeout):
+        requested.append((url, headers))
+        if "en.wikipedia.org/w/api.php" in url and "list=search" in url:
+            return {
+                "query": {
+                    "search": [
+                        {"title": "Black hole", "snippet": "A black hole is a region of spacetime."},
+                        {"title": "Hawking radiation", "snippet": "Radiation near a black hole."},
+                    ]
+                }
+            }
+        if "en.wikipedia.org/w/api.php" in url and "prop=extracts" in url:
+            assert "exintro=1" not in url
+            return {
+                "query": {
+                    "pages": {
+                        "1": {"title": "Black hole", "extract": "A black hole is a region of spacetime where gravity is intense."},
+                        "2": {"title": "Hawking radiation", "extract": "Hawking radiation is thermal radiation predicted near a black hole event horizon."},
+                    }
+                }
+            }
+        if "api.openalex.org/works" in url:
+            assert "sort=relevance_score%3Adesc" in url or "sort=relevance_score:desc" in url
+            return {
+                "results": [
+                    {
+                        "display_name": "Array programming with NumPy",
+                        "publication_year": 2020,
+                        "cited_by_count": 28000,
+                        "doi": "https://doi.org/10.1038/s41586-020-2649-2",
+                        "abstract_inverted_index": {"NumPy": [0], "array": [1], "programming": [2], "with": [3], "a": [4], "hole": [5], "in": [6], "memory.": [7]},
+                    },
+                    {
+                        "display_name": "Electric Field Effect in Atomically Thin Carbon Films",
+                        "publication_year": 2004,
+                        "cited_by_count": 45000,
+                        "doi": "https://doi.org/10.1126/science.1102896",
+                        "abstract_inverted_index": {"Graphene": [0], "electron": [1], "and": [2], "hole": [3], "mobility.": [4]},
+                    },
+                    {
+                        "display_name": "First M87 Event Horizon Telescope Results. I. The Shadow of the Supermassive Black Hole",
+                        "publication_year": 2019,
+                        "cited_by_count": 4200,
+                        "doi": "https://doi.org/10.3847/2041-8213/ab0ec7",
+                        "abstract_inverted_index": {"We": [0], "imaged": [1], "the": [2], "supermassive": [3], "black": [4], "hole": [5], "in": [6], "M87.": [7]},
+                    },
+                ]
+            }
+        return {}
+
+    def fake_http_get_text(url, headers, _timeout):
+        requested.append((url, headers))
+        if "export.arxiv.org/api/query" in url:
+            return """<?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>http://arxiv.org/abs/1906.11238</id>
+                <published>2019-06-26T00:00:00Z</published>
+                <title>Black Hole Information Paradox Review</title>
+                <summary>Review of the black hole information paradox.</summary>
+                <author><name>A. Almheiri</name></author>
+              </entry>
+            </feed>"""
+        return ""
+
+    res = run_deep_research(
+        "black hole",
+        use_ollama=False,
+        http_get=fake_http_get,
+        http_get_text=fake_http_get_text,
+    )
+    assert res["ok"] is True
+    titles = [s["title"] for s in res["sources"]]
+    assert "Array programming with NumPy" not in titles
+    assert "Electric Field Effect in Atomically Thin Carbon Films" not in titles
+    assert "Black hole" in titles
+    assert "Hawking radiation" in titles
+    assert any("M87" in t for t in titles)
+
+    # Assert custom Wikimedia-compliant User-Agent and zero raw spaces in outbound URLs
+    assert requested
+    for url, headers in requested:
+        assert " " not in url, f"Raw space found in URL: {url}"
+        assert "WebxDeepResearch/1.0" in headers.get("User-Agent", "")
+
+

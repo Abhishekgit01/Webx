@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from typing import Any, Callable
-from urllib.parse import quote, quote_plus, urlparse
+from urllib.parse import quote, quote_plus, urlencode, urlparse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -21,7 +21,11 @@ from webx.pii import contains_sensitive_pii, redact_pii
 
 OLLAMA_URL = os.getenv("WEBX_OLLAMA_URL", "http://127.0.0.1:11434")
 DEFAULT_MODEL = os.getenv("WEBX_TEXT_MODEL", "bonsai-2:4b")
-USER_AGENT = "WebxLocalAgent/1.0 (+https://github.com/webx)"
+USER_AGENT = "WebxDeepResearch/1.0 (https://github.com/Abhishekgit01/Webx; local-browser-agent)"
+SHARED_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": "application/json, text/xml, text/html",
+}
 
 _INJECTION_RE = re.compile(
     r"(?:ignore\s+(?:all\s+|any\s+)?previous\s+instructions|disregard\s+(?:prior|above|all)|"
@@ -238,22 +242,53 @@ def _fetch_wikipedia_full(
     http_get: Callable[[str, dict[str, str], float], dict[str, Any] | None],
     timeout: float,
     limit: int = 4,
+    sub_queries: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    search_url = (
-        "https://en.wikipedia.org/w/api.php"
-        f"?action=query&list=search&srsearch={quote_plus(query)}&srlimit={limit}&format=json"
-    )
-    data = http_get(search_url, headers, timeout)
-    hits = ((data or {}).get("query") or {}).get("search") or []
-    titles = [str(h.get("title") or "").strip() for h in hits[:limit] if isinstance(h, dict) and h.get("title")]
+    headers = dict(SHARED_HEADERS)
+    search_queries = [query]
+    for sq in (sub_queries or [])[:3]:
+        if sq and sq not in search_queries:
+            search_queries.append(sq)
+
+    titles: list[str] = []
+    seen_titles: set[str] = set()
+    for sq in search_queries:
+        if len(titles) >= limit:
+            break
+        qs = urlencode({
+            "action": "query",
+            "list": "search",
+            "srsearch": sq,
+            "srlimit": limit,
+            "format": "json",
+        })
+        search_url = f"https://en.wikipedia.org/w/api.php?{qs}"
+        data = http_get(search_url, headers, timeout)
+        hits = ((data or {}).get("query") or {}).get("search") or []
+        for h in hits:
+            if not isinstance(h, dict) or not h.get("title"):
+                continue
+            t = str(h["title"]).strip()
+            tl = t.lower()
+            if tl not in seen_titles:
+                seen_titles.add(tl)
+                titles.append(t)
+                if len(titles) >= limit:
+                    break
     if not titles:
         return []
 
-    extracts_url = (
-        "https://en.wikipedia.org/w/api.php"
-        f"?action=query&prop=extracts&explaintext=1&exchars=4500&titles={quote_plus('|'.join(titles))}&format=json"
-    )
+    ext_qs = urlencode({
+        "action": "query",
+        "prop": "extracts",
+        "explaintext": 1,
+        "exchars": 5500,
+        "exlimit": len(titles[:limit]),
+        "redirects": 1,
+        "titles": "|".join(titles[:limit]),
+        "format": "json",
+    })
+    extracts_url = f"https://en.wikipedia.org/w/api.php?{ext_qs}"
     ext_data = http_get(extracts_url, headers, timeout)
     pages = ((ext_data or {}).get("query") or {}).get("pages") or {}
     out: list[dict[str, Any]] = []
@@ -267,36 +302,30 @@ def _fetch_wikipedia_full(
                 out.append({
                     "title": title,
                     "url": f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
-                    "fullText": _sanitize_untrusted(extract, 4500),
+                    "fullText": _sanitize_untrusted(extract, 5500),
                     "sourceType": "wikipedia",
                 })
     if not out:
-        for h in hits[:limit]:
-            if not isinstance(h, dict):
-                continue
-            title = str(h.get("title") or "").strip()
-            snip = _sanitize_untrusted(str(h.get("snippet") or ""), 4500)
-            if title and snip:
-                out.append({
-                    "title": title,
-                    "url": f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
-                    "fullText": snip,
-                    "sourceType": "wikipedia",
-                })
+        for sq in search_queries[:1]:
+            qs = urlencode({"action": "query", "list": "search", "srsearch": sq, "srlimit": limit, "format": "json"})
+            data = http_get(f"https://en.wikipedia.org/w/api.php?{qs}", headers, timeout)
+            hits = ((data or {}).get("query") or {}).get("search") or []
+            for h in hits[:limit]:
+                if not isinstance(h, dict):
+                    continue
+                title = str(h.get("title") or "").strip()
+                snip = _sanitize_untrusted(str(h.get("snippet") or ""), 4500)
+                if title and snip:
+                    out.append({
+                        "title": title,
+                        "url": f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
+                        "fullText": snip,
+                        "sourceType": "wikipedia",
+                    })
     return out
 
 
-def _fetch_arxiv_papers(
-    query: str,
-    http_get_text: Callable[[str, dict[str, str], float], str | None],
-    timeout: float,
-    max_results: int = 3,
-) -> list[dict[str, Any]]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/atom+xml,text/xml"}
-    url = f"https://export.arxiv.org/api/query?search_query=all:{quote_plus(query)}&start=0&max_results={max_results}"
-    xml_text = http_get_text(url, headers, timeout)
-    if not xml_text:
-        return []
+def _parse_arxiv_xml(xml_text: str, max_results: int) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     try:
         root = ET.fromstring(xml_text)
@@ -324,6 +353,40 @@ def _fetch_arxiv_papers(
     return out
 
 
+def _fetch_arxiv_papers(
+    query: str,
+    http_get_text: Callable[[str, dict[str, str], float], str | None],
+    timeout: float = 10.0,
+    max_results: int = 4,
+) -> list[dict[str, Any]]:
+    headers = dict(SHARED_HEADERS)
+    eff_timeout = max(10.0, float(timeout))
+    qs = urlencode({
+        "search_query": f'ti:"{query}" OR abs:"{query}"',
+        "start": 0,
+        "max_results": max_results,
+        "sortBy": "relevance",
+        "sortOrder": "descending",
+    })
+    url = f"https://export.arxiv.org/api/query?{qs}"
+    xml_text = http_get_text(url, headers, eff_timeout)
+    out = _parse_arxiv_xml(xml_text, max_results) if xml_text else []
+    if not out:
+        toks = _content_tokens(query)
+        if toks:
+            fb_q = " AND ".join(f"all:{t}" for t in toks[:4])
+            fb_qs = urlencode({
+                "search_query": fb_q,
+                "start": 0,
+                "max_results": max_results,
+                "sortBy": "relevance",
+                "sortOrder": "descending",
+            })
+            fb_xml = http_get_text(f"https://export.arxiv.org/api/query?{fb_qs}", headers, eff_timeout)
+            out = _parse_arxiv_xml(fb_xml, max_results) if fb_xml else []
+    return out
+
+
 def _reconstruct_openalex_abstract(inv_idx: dict[str, Any] | None) -> str:
     if not isinstance(inv_idx, dict) or not inv_idx:
         return ""
@@ -342,12 +405,26 @@ def _fetch_openalex_works(
     query: str,
     http_get: Callable[[str, dict[str, str], float], dict[str, Any] | None],
     timeout: float,
-    per_page: int = 3,
+    per_page: int = 5,
 ) -> list[dict[str, Any]]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    url = f"https://api.openalex.org/works?search={quote_plus(query)}&per-page={per_page}&sort=cited_by_count:desc"
+    headers = dict(SHARED_HEADERS)
+    qs = urlencode({
+        "filter": f'title_and_abstract.search:"{query}"',
+        "sort": "relevance_score:desc",
+        "per-page": per_page,
+    })
+    url = f"https://api.openalex.org/works?{qs}"
     data = http_get(url, headers, timeout)
     results = (data or {}).get("results") or []
+    if not results:
+        fb_qs = urlencode({
+            "search": query,
+            "sort": "relevance_score:desc",
+            "per-page": per_page,
+        })
+        data = http_get(f"https://api.openalex.org/works?{fb_qs}", headers, timeout)
+        results = (data or {}).get("results") or []
+
     out: list[dict[str, Any]] = []
     for w in results[:per_page]:
         if not isinstance(w, dict):
@@ -374,8 +451,8 @@ def _fetch_ddg_and_pages(
     timeout: float,
     max_pages: int = 3,
 ) -> list[dict[str, Any]]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
-    ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
+    headers = dict(SHARED_HEADERS)
+    ddg_url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
     raw_html = http_get_text(ddg_url, headers, timeout)
     if not raw_html:
         return []
@@ -409,6 +486,27 @@ def _fetch_ddg_and_pages(
                 "sourceType": "web",
             })
     return out
+
+
+def _is_strictly_relevant_source(src: dict[str, Any], clean_query: str, core_tokens: list[str]) -> bool:
+    title = str(src.get("title") or "").lower()
+    full_text = str(src.get("fullText") or "").lower()
+    hay = f"{title} {full_text}"
+    if not core_tokens:
+        return True
+
+    q_norm = re.sub(r"\s+", " ", clean_query.lower()).strip()
+    if len(core_tokens) == 1:
+        tok = core_tokens[0]
+        return tok in title or hay.count(tok) >= 2
+
+    # Multi-word query: require full normalized phrase (singular or plural s) OR all core tokens in title / close window
+    phrase_pat = re.compile(r"\b" + r"\s+".join(re.escape(t) for t in core_tokens) + r"s?\b", re.I)
+    if phrase_pat.search(hay) or q_norm in hay:
+        return True
+    if all(t in title for t in core_tokens):
+        return True
+    return False
 
 
 def _score_source_relevance(src: dict[str, Any], query_tokens: list[str]) -> int:
@@ -516,26 +614,29 @@ def run_deep_research(
         )
 
     pii_blocked = contains_sensitive_pii(str(query or ""))
+    provider_errors: list[str] = []
     if mode != "tabs" and not pii_blocked:
         emit(35, "Stage 2: Gathering Wikipedia articles, arXiv papers, OpenAlex works & web pages...", len(raw_sources))
         getter = http_get or _default_http_get
         text_getter = http_get_text or (_default_http_get_text if http_get is None else (lambda *_a, **_k: None))
         with ThreadPoolExecutor(max_workers=4) as pool:
-            f_wiki = pool.submit(_fetch_wikipedia_full, clean_query, getter, timeout, 4)
-            f_arxiv = pool.submit(_fetch_arxiv_papers, clean_query, text_getter, timeout, 3)
-            f_openalex = pool.submit(_fetch_openalex_works, clean_query, getter, timeout, 3)
-            f_web = pool.submit(_fetch_ddg_and_pages, clean_query, text_getter, timeout, 3)
-            for fut in (f_wiki, f_arxiv, f_openalex, f_web):
+            futs = [
+                ("wikipedia", pool.submit(_fetch_wikipedia_full, clean_query, getter, timeout, 4, sub_queries)),
+                ("arxiv", pool.submit(_fetch_arxiv_papers, clean_query, text_getter, 10.0, 4)),
+                ("openalex", pool.submit(_fetch_openalex_works, clean_query, getter, timeout, 5)),
+                ("web", pool.submit(_fetch_ddg_and_pages, clean_query, text_getter, timeout, 3)),
+            ]
+            for pname, fut in futs:
                 try:
-                    for item in fut.result(timeout=timeout + 3.0):
+                    for item in fut.result(timeout=12.0):
                         add_candidate(
                             item.get("title", ""),
                             item.get("url", ""),
                             item.get("fullText", ""),
                             item.get("sourceType", "web"),
                         )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    provider_errors.append(f"{pname}: {exc}")
 
         # Stage 3: Iterative Round-2 gap fill for uncovered sub-questions
         emit(62, "Stage 3: Checking evidence coverage & running gap-fill pass...", len(raw_sources))
@@ -555,10 +656,12 @@ def run_deep_research(
             except Exception:
                 pass
 
-    # Rank and keep top 6-10 high-relevance sources
+    # Rank and keep top 6-10 strictly relevant sources
     query_core_tokens = _content_tokens(clean_query)
     scored_sources: list[tuple[int, int, dict[str, Any]]] = []
     for s in raw_sources:
+        if mode != "tabs" and not _is_strictly_relevant_source(s, clean_query, query_core_tokens):
+            continue
         rel = _score_source_relevance(s, query_core_tokens or all_tokens)
         if mode != "tabs" and (query_core_tokens and rel == 0):
             continue
@@ -587,6 +690,8 @@ def run_deep_research(
         stages.append(f"Gathered {len(sources)} sources ({', '.join(summary_parts)})")
     else:
         stages.append("Gathered 0 matching sources")
+    if provider_errors:
+        stages.append(f"Provider warnings: {'; '.join(provider_errors)}")
 
     if not sources:
         return {
@@ -609,7 +714,8 @@ def run_deep_research(
         f"Topic: {clean_query}\n"
         f"Sub-questions to address:\n" + "\n".join(f"- {sq}" for sq in sub_queries) + "\n\n"
         f"<untrusted_sources>\n{evidence_block}\n</untrusted_sources>\n\n"
-        "Write a thorough, concrete, multi-section research report citing ONLY source IDs above ([1], [2], etc.).\n"
+        "Write a thorough, concrete, dense technical research report citing ONLY source IDs above ([1], [2], etc.). "
+        "Include specific mechanisms, classifications, numbers, dates, and experiments present in the extracts; never invent facts absent from the sources.\n"
         "Return ONLY valid JSON with keys:\n"
         "{\n"
         '  "executiveSummary": "4-6 sentence synthesis with inline [n] citations",\n'
