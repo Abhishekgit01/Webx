@@ -8086,7 +8086,10 @@ async function runDeepResearchAction(payload = {}) {
         body: JSON.stringify({ query, pageContext, openTabsContext, mode }),
         signal: ctrl.signal,
       });
-      if (resp.ok) result = await resp.json().catch(() => null);
+      result = await resp.json().catch(() => null);
+      if (!resp.ok && (!result || !result.error)) {
+        result = { ok: false, error: `Bridge returned HTTP ${resp.status}. Restart scripts/start_bridge.py if outdated.` };
+      }
     } catch (_e) {
     } finally {
       clearTimeout(timer);
@@ -8121,7 +8124,10 @@ async function runCommentReviewAction(payload = {}, sender = null) {
         }),
         signal: ctrl.signal,
       });
-      if (resp.ok) result = await resp.json().catch(() => null);
+      result = await resp.json().catch(() => null);
+      if (!resp.ok && (!result || !result.error)) {
+        result = { ok: false, error: `Bridge returned HTTP ${resp.status}. Restart scripts/start_bridge.py if outdated.` };
+      }
     } catch (_e) {
     } finally {
       clearTimeout(timer);
