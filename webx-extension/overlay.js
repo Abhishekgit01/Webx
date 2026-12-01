@@ -2998,15 +2998,15 @@
       const langList = (i18nApi && Array.isArray(i18nApi.LANGUAGES))
         ? i18nApi.LANGUAGES
         : [
-            { code: "en", name: "English", badge: "EN" },
-            { code: "kn", name: "ಕನ್ನಡ", badge: "ಕನ್ನಡ" },
-            { code: "hi", name: "हिन्दी", badge: "हिन्दी" },
-            { code: "ta", name: "தமிழ்", badge: "தமிழ்" },
-            { code: "te", name: "తెలుగు", badge: "తెలుగు" },
-            { code: "ml", name: "മലയാളം", badge: "മലയാളം" },
-            { code: "mr", name: "मराठी", badge: "मराठी" },
-            { code: "bn", name: "বাংলা", badge: "বাংলা" },
-          ];
+          { code: "en", name: "English", badge: "EN" },
+          { code: "kn", name: "ಕನ್ನಡ", badge: "ಕನ್ನಡ" },
+          { code: "hi", name: "हिन्दी", badge: "हिन्दी" },
+          { code: "ta", name: "தமிழ்", badge: "தமிழ்" },
+          { code: "te", name: "తెలుగు", badge: "తెలుగు" },
+          { code: "ml", name: "മലയാളം", badge: "മലയാളം" },
+          { code: "mr", name: "मराठी", badge: "मराठी" },
+          { code: "bn", name: "বাংলা", badge: "বাংলা" },
+        ];
 
       const syncLangBtn = () => {
         const meta = langList.find((l) => l.code === ambientState.lang) || langList[0];
@@ -3369,12 +3369,25 @@
               window.__webxOverlay.renderVoiceHud({ state: "idle" });
               return;
             }
+            const finishSpeaking = () => {
+              window.__webxOverlay.renderVoiceHud({ state: "idle" });
+              if (res && res.rearmVoice && mySeq === ambientState.turnSeq) {
+                setTimeout(() => {
+                  if (mySeq === ambientState.turnSeq && !ambientState.listening) {
+                    startLocalWhisperVoice();
+                  }
+                }, 150);
+              }
+            };
             window.__webxOverlay.renderVoiceHud({ state: "speaking", transcript: pill });
             chrome.runtime.sendMessage(
               { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } },
               (ttsRes) => {
                 if (mySeq !== ambientState.turnSeq) return;
                 if (ttsRes && ttsRes.playedOffscreen) {
+                  if (res && res.rearmVoice) {
+                    setTimeout(finishSpeaking, 1900);
+                  }
                   return;
                 }
                 if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
@@ -3384,15 +3397,13 @@
                     ambientState.currentAudio = audio;
                     audio.addEventListener("ended", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
-                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                      finishSpeaking();
                     }, { once: true });
                     audio.addEventListener("error", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
-                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                      finishSpeaking();
                     }, { once: true });
-                    audio.play().catch(() => {
-                      window.__webxOverlay.renderVoiceHud({ state: "idle" });
-                    });
+                    audio.play().catch(finishSpeaking);
                     return;
                   } catch (_e) { }
                 }
@@ -3401,14 +3412,14 @@
                     window.speechSynthesis.cancel();
                     const u = new SpeechSynthesisUtterance(spoken);
                     u.rate = 1.18;
-                    u.onend = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
-                    u.onerror = () => window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    u.onend = finishSpeaking;
+                    u.onerror = finishSpeaking;
                     window.speechSynthesis.speak(u);
                   } catch (_e) {
-                    window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                    finishSpeaking();
                   }
                 } else {
-                  window.__webxOverlay.renderVoiceHud({ state: "idle" });
+                  finishSpeaking();
                 }
               }
             );
@@ -3492,9 +3503,8 @@
                 executeSpoken("");
                 return;
               }
-              const effLang = (window.__webxI18n && typeof window.__webxI18n.getLang === "function") ? window.__webxI18n.getLang() : (ambientState.lang || "en");
               chrome.runtime.sendMessage(
-                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm", lang: effLang } },
+                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm" } },
                 (tr) => {
                   if (tr && tr.ok && tr.text) {
                     executeSpoken(tr.text);
@@ -3559,10 +3569,9 @@
         } catch (_err) {
           ambientState.listening = false;
           if (activeMic) activeMic.setAttribute("data-listening", "false");
-          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Using Sidepanel mic…" });
-          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2000);
-          setProg(100, "Site blocked mic — opening Sidepanel mic");
-          chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:startVoice" }).catch(() => { });
+          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Allow mic for this site" });
+          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2500);
+          setProg(100, "Mic permission denied — allow mic for this site");
         }
       };
 
@@ -4198,16 +4207,6 @@
 
   if (!window.__webxOverlayBound && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     window.__webxOverlayBound = true;
-    window.addEventListener("keydown", (e) => {
-      const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
-      if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
-          window.__webxOverlay.toggleAmbientVoice();
-        }
-      }
-    }, true);
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.__webx && msg.type === "webx:tts_stop_all") {
         if (typeof window.__webxStopOverlayAudio === "function") window.__webxStopOverlayAudio();
