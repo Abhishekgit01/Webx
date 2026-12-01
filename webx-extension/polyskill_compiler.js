@@ -59,8 +59,62 @@
       scores[bpName] = s;
     }
 
-    const blueprint = Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0];
-    const bpMeta = BLUEPRINTS[blueprint];
+    const topEntry = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
+    const topScore = topEntry ? topEntry[1] : 0;
+    let blueprint = topEntry ? topEntry[0] : "custom_workflow";
+    let bpMeta = BLUEPRINTS[blueprint];
+
+    if (topScore < 5 || opts.preferCustom) {
+      blueprint = "custom_workflow";
+      const customSteps = [];
+      const customParams = {};
+      let inputCount = 0;
+      const summaryParts = [];
+      for (const ev of evs) {
+        if (ev.kind === "input" && ev.target && ev.value !== undefined) {
+          inputCount += 1;
+          const pk = `input_${inputCount}`;
+          customParams[pk] = String(ev.value);
+          customSteps.push({ kind: "type", paramKey: pk, value: String(ev.value), target: ev.target });
+          summaryParts.push(`type '${ev.value}' into ${ev.target.name || "input"}`);
+        } else if (ev.kind === "click" && ev.target) {
+          customSteps.push({ kind: "click", target: ev.target });
+          summaryParts.push(`click '${ev.target.name || ev.target.role}'`);
+        } else if (ev.kind === "submit" && ev.target) {
+          customSteps.push({ kind: "submit", target: ev.target });
+          summaryParts.push("submit form");
+        }
+      }
+      const hostSlug = site.split(":")[0].replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "site";
+      const shortId = Math.random().toString(36).slice(2, 6);
+      const customName = opts.name && opts.name !== "custom_demo" ? String(opts.name) : `custom-${hostSlug}-${shortId}`;
+      const teachBack = `On ${site}: ${summaryParts.slice(0, 4).join(", then ")} (${customSteps.length} steps)`;
+      const skill = {
+        id: `${customName}_${Date.now()}`,
+        name: customName,
+        blueprint: "custom_workflow",
+        skillKey: "custom_workflow",
+        abstract: customSteps.map((s) => (s.kind === "type" ? `type(${s.target.name || s.paramKey}, {{${s.paramKey}}})` : `${s.kind}(${s.target.name || s.target.role})`)),
+        customSteps,
+        params: customParams,
+        manifest: {
+          id: customName,
+          allowedDomains: [site.split(":")[0]],
+          allowedActions: ["type", "click", "submit", "read_snapshot", "dismiss_consent"],
+          piiFields: [],
+          consequentialActions: ["buy", "pay", "purchase", "checkout", "place order", "delete", "remove", "login"],
+        },
+        site,
+        startUrl: String(opts.startUrl || ""),
+        origin: String(opts.origin || ""),
+        adapter: {},
+        narration,
+        teachBack,
+        createdAt: new Date().toISOString(),
+      };
+      skill.bundle = exportSkillMdBundle(skill);
+      return skill;
+    }
 
     // Extract parameterized values (preferring searchbox/textbox over combobox)
     const inputs = evs.filter((e) => e.kind === "input" && e.value && e.target && (e.target.role === "searchbox" || e.target.role === "textbox"));

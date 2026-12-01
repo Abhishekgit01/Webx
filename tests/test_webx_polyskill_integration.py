@@ -396,8 +396,90 @@ def test_webx_multipage_teach_by_demo_and_self_test() -> None:
         srv_other.shutdown()
 
 
+def test_custom_workflow_teach_by_demo_in_sidepanel() -> None:
+    class _CustomHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return
+
+        def do_GET(self) -> None:
+            u = urlparse(self.path)
+            if u.path == "/notes":
+                html = """<!doctype html><html><head><title>Notes App</title></head><body>
+                  <input type="text" aria-label="Quick Note" placeholder="Write a note" />
+                  <button type="button" onclick="document.getElementById('saved-msg').textContent = 'Saved: ' + document.querySelector('input').value">Save Note</button>
+                  <div id="saved-msg"></div>
+                </body></html>"""
+            else:
+                html = "<h1>404</h1>"
+            b = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _CustomHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_custom_wf_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in ("/usr/bin/brave", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/google/chrome/google-chrome"):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found"
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=["--headless=new", f"--disable-extensions-except={EXT_DIR}", f"--load-extension={EXT_DIR}"],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+                    ext_id = sw.url.split("/")[2]
+                    sp = ctx.new_page()
+                    sp.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+                    sp.locator("#quick-skills-btn").click()
+
+                    app_url = f"http://127.0.0.1:{port}/notes"
+                    app_page = ctx.new_page()
+                    app_page.goto(app_url, wait_until="domcontentloaded")
+                    tid = sp.evaluate(
+                        """async ([u]) => (await chrome.tabs.query({})).find(t => t.url && t.url.startsWith(u)).id""",
+                        [app_url],
+                    )
+
+                    assert sp.evaluate("""async ([t]) => await chrome.runtime.sendMessage({__webx: true, type: 'polyskill:demoStart', payload: {tabId: t}})""", [tid]).get("ok") is True
+                    app_page.fill("input", "Hello PolySkill")
+                    app_page.click("button")
+                    app_page.wait_for_timeout(150)
+
+                    compiled = sp.evaluate("""async ([t]) => await chrome.runtime.sendMessage({__webx: true, type: 'polyskill:demoStopAndCompile', payload: {tabId: t}})""", [tid])
+                    assert compiled.get("ok") is True, f"Compile failed: {compiled}"
+                    sk = compiled["skill"]
+                    assert sk["blueprint"] == "custom_workflow"
+                    assert "On 127.0.0.1" in sk["teachBack"]
+                    assert "SKILL.md" in (sk.get("bundle") or {})
+
+                    app_page.fill("input", "")
+                    app_page.evaluate("document.getElementById('saved-msg').textContent = ''")
+                    st = sp.evaluate("""async ([t, s]) => await chrome.runtime.sendMessage({__webx: true, type: 'polyskill:selfTest', payload: {tabId: t, skill: s}})""", [tid, sk])
+                    assert st.get("ok") is True, f"Self-test failed: {st}"
+                    assert st.get("saved") is True
+                    assert st.get("signedBundle") is not None
+                    assert app_page.locator("#saved-msg").inner_text() == "Saved: Hello PolySkill"
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     test_voice_router_polyskill_triggers()
     test_webx_extension_polyskill_end_to_end()
     test_webx_multipage_teach_by_demo_and_self_test()
+    test_custom_workflow_teach_by_demo_in_sidepanel()
     print("PASS: webx-extension PolySkill integration (UI + cold->warm + Ed25519 + PolicyGate + Voice)")

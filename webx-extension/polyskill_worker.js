@@ -138,7 +138,7 @@
     receipts.push({ ...body, prev, hash });
   }
 
-  async function runOrchestrated({ tabId, skill = "cheapest_under", params = {}, rankMode = "ollama", manifest = null, signedBundle = null } = {}) {
+  async function runOrchestrated({ tabId, skill = "cheapest_under", params = {}, rankMode = "ollama", manifest = null, signedBundle = null, customSteps = null } = {}) {
     if (!tabId) {
       const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
       tabId = active && active.id;
@@ -176,7 +176,10 @@
       "safe-form-guard": ["fill_safe_fields", "guard_submit"],
       form_fill: ["fill_fields"],
     };
-    const stepNames = SKILL_STEPS[skill] || ["search", "sort", "open_result"];
+    const isCustom = skill === "custom_workflow" && Array.isArray(customSteps) && customSteps.length > 0;
+    const stepNames = isCustom
+      ? customSteps.map((cs, idx) => cs.kind || `step_${idx + 1}`)
+      : (SKILL_STEPS[skill] || ["search", "sort", "open_result"]);
     let haltedByPolicy = false;
     let guardianPinRequired = false;
 
@@ -192,7 +195,11 @@
         await setRunState({ status: "running", site, skill, params, steps: steps.slice(), stats: { modelCalls: 0, learned: 0, healed: 0, reused: 0, reuseRate: 0 } });
 
         const actionName = stepNames[stepIdx] || "open_result";
-        const cap = await sendToTab(tabId, "polyskill:enforceTrust", { manifest, ctx: { site, action: actionName, skill } }).catch(() => ({ allowed: true }));
+        const stepParams = isCustom ? { ...(params || {}), __customStep: customSteps[stepIdx] } : params;
+        const cap = await sendToTab(tabId, "polyskill:enforceTrust", {
+          manifest,
+          ctx: { site, action: actionName, targetName: isCustom ? ((customSteps[stepIdx].target && customSteps[stepIdx].target.name) || "") : "", skill },
+        }).catch(() => ({ allowed: true }));
         if (cap && cap.allowed === false) {
           const blocked = { id: actionName, ok: false, reason: cap.reason || "capability_blocked", guardianPinRequired: Boolean(cap.guardianPinRequired), modelCalls: 0, tries: 0 };
           steps.push(blocked);
@@ -209,7 +216,7 @@
         newTabId = null;
 
         try {
-          execRes = await sendToTab(tabId, "polyskill:execStep", { skill, stepIdx, params, adapters, rankMode });
+          execRes = await sendToTab(tabId, "polyskill:execStep", { skill, stepIdx, params: stepParams, adapters, rankMode });
         } catch (_err) {
           navError = true;
         }
@@ -365,7 +372,13 @@
         const recKey = `polyskill_recording_${tabId}`;
         const d = await chrome.storage.local.get(recKey);
         const rec = (d && d[recKey]) || { active: true, narration: "", events: [] };
-        if (payload && payload.event) rec.events.push(payload.event);
+        if (payload && payload.event) {
+          if (payload.event.replaceLastInput && rec.events.length && rec.events[rec.events.length - 1].kind === "input") {
+            rec.events[rec.events.length - 1] = payload.event;
+          } else {
+            rec.events.push(payload.event);
+          }
+        }
         await chrome.storage.local.set({ [recKey]: rec });
         return { ok: true, count: rec.events.length };
       }
@@ -398,8 +411,10 @@
         }
         const runRes = await runOrchestrated({
           tabId,
-          skill: "cheapest_under",
-          params: (payload && payload.params) || { item: "headphones", budget: 5000 },
+          skill: sk.blueprint === "custom_workflow" ? "custom_workflow" : "cheapest_under",
+          customSteps: sk.customSteps || null,
+          manifest: sk.manifest || null,
+          params: (payload && payload.params) || sk.params || { item: "headphones", budget: 5000 },
           rankMode: "none",
         });
         let saved = false;

@@ -6807,11 +6807,44 @@ async function init() {
     selectedSkill: "shopping-cheapest-under",
   };
 
+  const customSkillsMap = {};
+
+  async function refreshCustomSkillsInDropdown() {
+    const sel = $("polyskill-skill-select");
+    if (!sel) return;
+    const res = await chrome.runtime.sendMessage({ __webx: true, type: "polyskill:skillsList", payload: {} }).catch(() => null);
+    const list = Array.isArray(res && res.skills) ? res.skills : [];
+    sel.querySelectorAll("option[data-custom='1']").forEach((o) => o.remove());
+    for (const sk of list) {
+      if (!sk || !sk.id) continue;
+      customSkillsMap[sk.id] = sk;
+      const opt = document.createElement("option");
+      opt.value = sk.id;
+      opt.setAttribute("data-custom", "1");
+      opt.textContent = `⭐ ${sk.name || sk.id}`;
+      sel.appendChild(opt);
+    }
+  }
+
   function renderSelectedSkillInputs() {
     const sel = $("polyskill-skill-select");
     const skillId = (sel && sel.value) || psState.selectedSkill || "shopping-cheapest-under";
     psState.selectedSkill = skillId;
-    const meta = POLYSKILL_CATALOG[skillId] || POLYSKILL_CATALOG["shopping-cheapest-under"];
+    const customSk = customSkillsMap[skillId];
+    const meta = customSk
+      ? {
+          label: customSk.name || skillId,
+          demoUrl: customSk.startUrl || "",
+          capStrip: `Domains: ${customSk.site || "*"} | Actions: ${(customSk.manifest && customSk.manifest.allowedActions ? customSk.manifest.allowedActions.join(", ") : "type, click")} | PII: None | Ed25519 + PolicyGate`,
+          fields: Object.entries(customSk.params || {}).map(([k, v]) => ({
+            key: k,
+            id: `polyskill-custom-${k}`,
+            type: typeof v === "number" ? "number" : "text",
+            default: v,
+            placeholder: k,
+          })),
+        }
+      : (POLYSKILL_CATALOG[skillId] || POLYSKILL_CATALOG["shopping-cheapest-under"]);
     if ($("polyskill-cap-strip")) $("polyskill-cap-strip").textContent = meta.capStrip;
     const box = $("polyskill-dynamic-inputs");
     if (!box) return;
@@ -6951,12 +6984,15 @@ async function init() {
         return;
       }
       const skillId = ($("polyskill-skill-select") && $("polyskill-skill-select").value) || psState.selectedSkill || "shopping-cheapest-under";
+      const customSk = customSkillsMap[skillId];
       const params = collectSelectedSkillParams();
-      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = `Running ${skillId}…`;
+      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = `Running ${customSk ? customSk.name : skillId}…`;
       const res = await chrome.runtime.sendMessage({
         __webx: true,
         type: "polyskill:run",
-        payload: { tabId, skill: skillId, params },
+        payload: customSk
+          ? { tabId, skill: customSk.blueprint === "custom_workflow" ? "custom_workflow" : (customSk.skillKey || "cheapest_under"), customSteps: customSk.customSteps || null, manifest: customSk.manifest || null, params }
+          : { tabId, skill: skillId, params },
       }).catch((e) => ({ ok: false, error: `${(e && e.name) || "Error"}: ${(e && e.message) || e}` }));
 
       psState.totalRuns += 1;
@@ -7001,21 +7037,22 @@ async function init() {
     $("polyskill-compile-btn").addEventListener("click", async () => {
       const tabId = await getActiveHttpTabId();
       if (!tabId) return;
-      const compiled = await send("polyskill:demoStopAndCompile", {
-        tabId,
-        name: "custom_demo",
-      }).catch(() => null);
+      const compiled = await chrome.runtime.sendMessage({
+        __webx: true,
+        type: "polyskill:demoStopAndCompile",
+        payload: { tabId, name: "custom_demo" },
+      }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
       const ok = Boolean(compiled && compiled.ok && compiled.skill);
       psState.lastCompiled = ok ? compiled : null;
       if ($("polyskill-selftest-btn")) $("polyskill-selftest-btn").disabled = !ok;
-      if ($("polyskill-export-btn")) $("polyskill-export-btn").disabled = !ok;
+      if ($("polyskill-export-btn")) $("polyskill-export-btn").disabled = false;
       if ($("polyskill-run-status")) {
         if (ok) {
           const sk = compiled.skill;
           const cnt = Number(compiled.eventsCount || 0);
           $("polyskill-run-status").textContent = `Compiled: ${sk.blueprint} (${cnt} steps) — "${sk.teachBack || ""}"`;
         } else {
-          $("polyskill-run-status").textContent = (compiled && compiled.error) || "Compile failed";
+          $("polyskill-run-status").textContent = `Compile failed: ${(compiled && compiled.error) || "0 actions recorded on this tab"}`;
         }
       }
     });
@@ -7028,12 +7065,17 @@ async function init() {
       if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Running multi-page self-test…";
       const itemVal = ($("polyskill-item") && $("polyskill-item").value.trim()) || "";
       const budgetVal = Number(($("polyskill-budget") && $("polyskill-budget").value) || 0) || undefined;
-      const res = await send("polyskill:selfTest", {
-        tabId,
-        skill: psState.lastCompiled.skill,
-        params: {
-          ...(itemVal ? { item: itemVal } : {}),
-          ...(budgetVal ? { budget: budgetVal } : {}),
+      const res = await chrome.runtime.sendMessage({
+        __webx: true,
+        type: "polyskill:selfTest",
+        payload: {
+          tabId,
+          skill: psState.lastCompiled.skill,
+          params: {
+            ...(psState.lastCompiled.skill && psState.lastCompiled.skill.params ? psState.lastCompiled.skill.params : {}),
+            ...(itemVal ? { item: itemVal } : {}),
+            ...(budgetVal ? { budget: budgetVal } : {}),
+          },
         },
       }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
       const logs = (res && (res.logs || (res.runResult && res.runResult.steps))) || [];
@@ -7041,6 +7083,11 @@ async function init() {
       if (res && res.ok) {
         if ($("polyskill-trust-badge") && res.signedBundle) {
           $("polyskill-trust-badge").textContent = "PolicyGate + Ed25519 Verified";
+        }
+        await refreshCustomSkillsInDropdown();
+        if (psState.lastCompiled.skill && psState.lastCompiled.skill.id && $("polyskill-skill-select")) {
+          $("polyskill-skill-select").value = psState.lastCompiled.skill.id;
+          refreshCustomSkillsInDropdown().then(renderSelectedSkillInputs).catch(renderSelectedSkillInputs);
         }
         if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Self-test passed & saved!";
       } else if ($("polyskill-run-status")) {
@@ -7071,7 +7118,7 @@ async function init() {
     });
   }
 
-  renderSelectedSkillInputs();
+  refreshCustomSkillsInDropdown().then(renderSelectedSkillInputs).catch(renderSelectedSkillInputs);
 
   refreshPolySkillAdapters().catch(() => { });
 

@@ -46,6 +46,8 @@ class _MultiDomainHandler(BaseHTTPRequestHandler):
               <yt-searchbox>
                 <form onsubmit="event.preventDefault(); history.pushState({}, '', '/yt/results?search_query=' + encodeURIComponent(this.search_query.value)); document.getElementById('yt-res').hidden = false;">
                   <input name="search_query" role="combobox" class="ytSearchboxComponentInput" placeholder="Search" />
+                  <button type="button" class="ytSearchboxComponentClearButton" aria-label="Clear search query" onclick="this.form.search_query.value=''">X</button>
+                  <button type="button" aria-label="Search with your voice">Mic</button>
                   <button type="submit" class="ytSearchboxComponentSearchButton" aria-label="Search">Search</button>
                 </form>
               </yt-searchbox>

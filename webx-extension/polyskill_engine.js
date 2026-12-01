@@ -195,16 +195,33 @@ const verify = {
   }
 };
 
+const CLEAR_OR_VOICE_RX = /\b(clear|reset|close|dismiss|voice|mic|microphone|cancel)\b/i;
+function isClearOrVoiceBtn(el) {
+  if (!el) return false;
+  const blob = `${(el.getAttribute && el.getAttribute('aria-label')) || ''} ${(el.getAttribute && el.getAttribute('title')) || ''} ${el.id || ''} ${typeof el.className === 'string' ? el.className : ''} ${el.textContent || ''}`;
+  return CLEAR_OR_VOICE_RX.test(blob);
+}
+
 /* ---------- acting ---------- */
 function setValue(el, v) {
+  const doc = el.ownerDocument;
+  const win = doc.defaultView;
   if (typeof el.focus === 'function') el.focus();
-  const win = el.ownerDocument.defaultView;
-  try { el.dispatchEvent(new win.InputEvent('beforeinput', { bubbles: true, cancelable: true, data: v, inputType: 'insertText' })); } catch (_e) {}
-  const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
-  Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
-  try { el.dispatchEvent(new win.InputEvent('input', { bubbles: true, data: v, inputType: 'insertText' })); }
-  catch (_e) { el.dispatchEvent(new Event('input', { bubbles: true })); }
-  el.dispatchEvent(new Event('change', { bubbles: true }));
+  if (typeof el.select === 'function') { try { el.select(); } catch (_e) {} }
+  let inserted = false;
+  try {
+    if (typeof doc.execCommand === 'function') {
+      inserted = doc.execCommand('insertText', false, v) && el.value === v;
+    }
+  } catch (_e) { inserted = false; }
+  if (!inserted) {
+    try { el.dispatchEvent(new win.InputEvent('beforeinput', { bubbles: true, composed: true, cancelable: true, data: v, inputType: 'insertText' })); } catch (_e) {}
+    const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+    try { el.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, data: v, inputType: 'insertText' })); }
+    catch (_e) { el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); }
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
 }
 function pressEnter(el) {
   for (const t of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
@@ -710,6 +727,39 @@ async function execStep(name, stepIdx, params, opts = {}) {
     return { status: 'navigating', preState, candidate: cand, adapters };
   }
 
+  if (skName === 'custom_workflow' && params && params.__customStep) {
+    const cs = params.__customStep;
+    const target = cs.target || {};
+    if (cs.kind === 'type') {
+      const val = String((params[cs.paramKey] != null ? params[cs.paramKey] : cs.value) || '');
+      const r = resolve(doc, target) || { el: snapshot(doc).filter(isSearchInputCandidate)[0]?.el, level: 2 };
+      if (!r || !r.el) {
+        return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: false, reason: 'target_input_not_found', detail: `Input "${target.name || cs.paramKey}" not found`, modelCalls: 0 } };
+      }
+      setValue(r.el, val);
+      const okVal = r.el.value === val;
+      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: okVal, resolver: 'custom', level: r.level || 1, modelCalls: 0, control: target.name || cs.paramKey, detail: `Typed "${val}" into ${target.name || 'input'}` } };
+    }
+    const r = resolve(doc, target);
+    const candEl = r ? r.el : [...doc.querySelectorAll('button, a[href], input[type="submit"], [role="button"], [role="link"]')].filter(visible)
+      .find(el => !isClearOrVoiceBtn(el) && target.name && norm(nameOf(el)).includes(norm(target.name)));
+    if (!candEl) {
+      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: false, reason: 'target_not_found', detail: `Target "${target.name || 'control'}" not found`, modelCalls: 0 } };
+    }
+    const lbl = nameOf(candEl) || target.name || 'control';
+    const cand = { title: lbl, control: lbl, customStep: cs, resolver: 'custom', level: r ? r.level : 2 };
+    if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    const htmlBefore = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0);
+    candEl.click();
+    await settle(doc, 140, 1200);
+    const urlChanged = doc.defaultView.location.href !== beforeUrl;
+    const domChanged = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0) !== htmlBefore;
+    if (urlChanged || domChanged) {
+      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: true, resolver: 'custom', level: cand.level, modelCalls: 0, control: lbl, detail: `Clicked "${lbl}"` } };
+    }
+    return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
+  }
+
   if (skName === 'github-top-repo' && stepIdx === 1) {
     const sortCtrl = [...doc.querySelectorAll('a[href*="s=stars"], button, [role="menuitem"], [role="option"], select option')]
       .find(el => /most stars|stars/i.test(el.textContent || el.value || ''));
@@ -766,10 +816,13 @@ async function execStep(name, stepIdx, params, opts = {}) {
       const ytIn = doc.querySelector('yt-searchbox input[name="search_query"], ytd-searchbox input#search, input.ytSearchboxComponentInput, input[name="search_query"]');
       if (ytIn && visible(ytIn)) {
         setValue(ytIn, effParams.item);
-        const ytBtn = doc.querySelector('button.ytSearchboxComponentSearchButton, button#search-icon-legacy, yt-searchbox button[aria-label*="Search" i]');
+        await sleep(100);
+        if (ytIn.value !== effParams.item) setValue(ytIn, effParams.item);
+        const ytBtn = [...doc.querySelectorAll('button.ytSearchboxComponentSearchButton, button#search-icon-legacy, yt-searchbox button[type="submit"], ytd-searchbox button[aria-label*="Search" i]')]
+          .find(b => visible(b) && !isClearOrVoiceBtn(b));
         const cand = { resolver: 'learned', level: 0, control: nameOf(ytIn) || 'Search', modelCalls: 0 };
         if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
-        if (ytBtn && visible(ytBtn)) ytBtn.click();
+        if (ytBtn) ytBtn.click();
         else if (ytIn.form && typeof ytIn.form.requestSubmit === 'function') ytIn.form.requestSubmit();
         else pressEnter(ytIn);
         const deadline = Date.now() + 6000;
@@ -805,7 +858,7 @@ async function execStep(name, stepIdx, params, opts = {}) {
     if (!ins.length) return { status: 'settled', dismissed, adapters, step: { id: 'search', ok: false, reason: 'no_text_input', modelCalls: 0 } };
     const rec = { id: 'search', modelCalls: 0, tries: 0 };
     const inp = (await pickFirst(ctx, rec, 'the box where you type what to search for', ins))[0];
-    const subs = ranked(snapshot(doc).filter(x => x.role === 'button' && !BLOCK.test(x.name)).map(x => ({ ...x, label: x.name })), W.submit).filter(c => c.score > 0);
+    const subs = ranked(snapshot(doc).filter(x => x.role === 'button' && !BLOCK.test(x.name) && !isClearOrVoiceBtn(x.el)).map(x => ({ ...x, label: x.name })), W.submit).filter(c => c.score > 0);
     for (const s of [...subs.slice(0, 2), 'Enter']) {
       setValue(inp.el, effParams.item); rec.tries++;
       const learnedAd = { type: { role: inp.role, name: inp.name }, submit: s === 'Enter' ? { key: 'Enter' } : { role: s.role, name: s.name } };
@@ -913,6 +966,15 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
   const urlChanged = curUrl !== (preState && preState.url);
   const skName = ({ 'shopping-cheapest-under': 'cheapest_under', 'video-search-play': 'video_search_play' }[name]) || name;
 
+  if (skName === 'custom_workflow') {
+    const lbl = (candidate && candidate.control) || `step_${stepIdx + 1}`;
+    return {
+      ok: urlChanged,
+      adapters,
+      step: { id: `step_${stepIdx + 1}`, ok: urlChanged, resolver: 'custom', level: (candidate && candidate.level) || 1, modelCalls: 0, control: lbl, detail: urlChanged ? `Navigated to ${curUrl}` : 'custom_step_not_verified', reason: urlChanged ? undefined : 'custom_step_not_verified' },
+    };
+  }
+
   if (stepIdx === 0) {
     const queryText = norm(params.item || params.query || params.topic || '');
     const res = extractResults(doc);
@@ -949,6 +1011,39 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
       adapters,
       step: { id: 'open_article', ok: okDoc, resolver: 'generic', level: 0, modelCalls: 0, control: h1 ? norm(h1.textContent) : '', detail: okDoc ? `Opened article (${bodyLen} chars)` : 'article_not_verified', reason: okDoc ? undefined : 'article_not_verified' },
     };
+  }
+
+  if (skName === 'custom_workflow' && params && params.__customStep) {
+    const cs = params.__customStep;
+    const target = cs.target || {};
+    if (cs.kind === 'type') {
+      const val = String((params[cs.paramKey] != null ? params[cs.paramKey] : cs.value) || '');
+      const r = resolve(doc, target) || { el: snapshot(doc).filter(isSearchInputCandidate)[0]?.el, level: 2 };
+      if (!r || !r.el) {
+        return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: false, reason: 'target_input_not_found', detail: `Input "${target.name || cs.paramKey}" not found`, modelCalls: 0 } };
+      }
+      setValue(r.el, val);
+      const okVal = r.el.value === val;
+      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: okVal, resolver: 'custom', level: r.level || 1, modelCalls: 0, control: target.name || cs.paramKey, detail: `Typed "${val}" into ${target.name || 'input'}` } };
+    }
+    const r = resolve(doc, target);
+    const candEl = r ? r.el : [...doc.querySelectorAll('button, a[href], input[type="submit"], [role="button"], [role="link"]')].filter(visible)
+      .find(el => !isClearOrVoiceBtn(el) && target.name && norm(nameOf(el)).includes(norm(target.name)));
+    if (!candEl) {
+      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: false, reason: 'target_not_found', detail: `Target "${target.name || 'control'}" not found`, modelCalls: 0 } };
+    }
+    const lbl = nameOf(candEl) || target.name || 'control';
+    const cand = { title: lbl, control: lbl, customStep: cs, resolver: 'custom', level: r ? r.level : 2 };
+    if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    const htmlBefore = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0);
+    candEl.click();
+    await settle(doc, 140, 1200);
+    const urlChanged = doc.defaultView.location.href !== beforeUrl;
+    const domChanged = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0) !== htmlBefore;
+    if (urlChanged || domChanged) {
+      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: true, resolver: 'custom', level: cand.level, modelCalls: 0, control: lbl, detail: `Clicked "${lbl}"` } };
+    }
+    return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
   }
 
   if (skName === 'github-top-repo' && stepIdx === 1) {

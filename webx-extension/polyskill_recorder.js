@@ -65,6 +65,15 @@
     const before = snapshotSummary();
     const target = semanticTarget(el);
     const mutBefore = pendingMutations;
+    const last = events[events.length - 1];
+    if (kind === "input" && last && last.kind === "input" && last.target && last.target.role === target.role && last.target.name === target.name) {
+      last.ts = Date.now();
+      last.value = extra.value;
+      if (typeof onEventCb === "function") {
+        try { onEventCb({ ...last, replaceLastInput: true }); } catch (_e) {}
+      }
+      return;
+    }
     const entry = {
       kind,
       ts: Date.now(),
