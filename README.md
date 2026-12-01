@@ -17,7 +17,6 @@ Webx — a voice-controlled AI browser agent for privacy, navigation, and cross-
 - `webx/providers/__init__.py` — Local-first, cloud-ready provider abstraction package for Webx.
 - `webx/__init__.py` — Webx — an AI browser agent that shields, navigates, and orchestrates.
 - `webx/cli.py` — Webx command line: demo, mission control, doctor.
-- `webx/demo_server.py` — Zero-dependency local server for the demo storefront and research form.
 
 ## Architecture & Trust Model
 
@@ -37,8 +36,6 @@ Key entrypoints:
 - `webx/providers/__init__.py`: Local-first, cloud-ready provider abstraction package for Webx.
 - `webx/__init__.py`: Webx — an AI browser agent that shields, navigates, and orchestrates.
 - `webx/cli.py`: Webx command line: demo, mission control, doctor.
-- `webx/demo_server.py`: Zero-dependency local server for the demo storefront and research form.
-- `webx/mcp_server.py`: Zero-dependency MCP JSON-RPC 2.0 stdio server for Webx.
 
 ## Commands / Integrations
 
@@ -100,8 +97,6 @@ Key entrypoints:
 - `webx/providers/__init__.py`: Local-first, cloud-ready provider abstraction package for Webx.
 - `webx/__init__.py`: Webx — an AI browser agent that shields, navigates, and orchestrates.
 - `webx/cli.py`: Webx command line: demo, mission control, doctor.
-- `webx/demo_server.py`: Zero-dependency local server for the demo storefront and research form.
-- `webx/mcp_server.py`: Zero-dependency MCP JSON-RPC 2.0 stdio server for Webx.
 
 ## Datasets / Knowledge Sources
 
