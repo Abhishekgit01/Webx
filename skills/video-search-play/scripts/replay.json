@@ -1,0 +1,12 @@
+{
+  "name": "video-search-play",
+  "steps": ["search(query)", "open_video(query)"],
+  "params": { "query": "neural networks explained" },
+  "manifest": {
+    "id": "video-search-play",
+    "allowedDomains": ["youtube.com", "www.youtube.com", "m.youtube.com"],
+    "allowedActions": ["search", "open_video", "read_snapshot", "dismiss_consent"],
+    "piiFields": [],
+    "consequentialActions": ["subscribe", "delete", "remove", "buy", "pay", "checkout", "login"]
+  }
+}

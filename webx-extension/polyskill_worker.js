@@ -92,7 +92,7 @@
     } catch (err) {
       return { ok: false, error: String((err && err.message) || err) };
     } finally {
-      try { await chrome.debugger.detach(target); } catch (_e) {}
+      try { await chrome.debugger.detach(target); } catch (_e) { }
     }
   }
 
@@ -166,8 +166,22 @@
     };
     chrome.tabs.onCreated.addListener(onTabCreated);
 
+    const SKILL_STEPS = {
+      cheapest_under: ["search", "sort", "open_result"],
+      "shopping-cheapest-under": ["search", "sort", "open_result"],
+      video_search_play: ["search", "open_video"],
+      "video-search-play": ["search", "open_video"],
+      "docs-research-brief": ["search", "open_article"],
+      "github-top-repo": ["search", "sort", "open_repo"],
+      "safe-form-guard": ["fill_safe_fields", "guard_submit"],
+      form_fill: ["fill_fields"],
+    };
+    const stepNames = SKILL_STEPS[skill] || ["search", "sort", "open_result"];
+    let haltedByPolicy = false;
+    let guardianPinRequired = false;
+
     try {
-      for (let stepIdx = 0; stepIdx < 3; stepIdx += 1) {
+      for (let stepIdx = 0; stepIdx < stepNames.length; stepIdx += 1) {
         const tabInfo = await chrome.tabs.get(tabId).catch(() => null);
         const site = (() => {
           try { const u = new URL((tabInfo && tabInfo.url) || ""); return u.host || u.pathname.split("/").pop(); }
@@ -177,13 +191,14 @@
         await chrome.storage.local.set({ [runKey]: { runId, tabId, skill, params, stepIdx, phase: "exec", adapters, receipts, startedAt: Date.now() } });
         await setRunState({ status: "running", site, skill, params, steps: steps.slice(), stats: { modelCalls: 0, learned: 0, healed: 0, reused: 0, reuseRate: 0 } });
 
-        const actionName = stepIdx === 0 ? "search" : (stepIdx === 1 ? "sort" : "open_result");
-        const cap = await sendToTab(tabId, "polyskill:enforceTrust", { manifest, ctx: { site, action: actionName } }).catch(() => ({ allowed: true }));
+        const actionName = stepNames[stepIdx] || "open_result";
+        const cap = await sendToTab(tabId, "polyskill:enforceTrust", { manifest, ctx: { site, action: actionName, skill } }).catch(() => ({ allowed: true }));
         if (cap && cap.allowed === false) {
           const blocked = { id: actionName, ok: false, reason: cap.reason || "capability_blocked", guardianPinRequired: Boolean(cap.guardianPinRequired), modelCalls: 0, tries: 0 };
           steps.push(blocked);
           await appendReceipt(receipts, { skill, site, step: blocked.id, ok: false, resolver: "policy_gate", level: 0, modelCalls: 0, guardianPinRequired: blocked.guardianPinRequired });
           ok = false;
+          if (cap.guardianPinRequired) { haltedByPolicy = true; guardianPinRequired = true; }
           break;
         }
 
@@ -214,7 +229,8 @@
           const pendingCand = (await chrome.storage.local.get(`webx_polyskill_cand_${tabId}`))[`webx_polyskill_cand_${tabId}`] || null;
           const candidate = (execRes && execRes.candidate) || pendingCand || { resolver: hadAdapter ? "adapter" : "learned", level: hadAdapter ? 1 : 0 };
 
-          if (stepIdx === 2) {
+          const isLastOpen = stepIdx === stepNames.length - 1 && actionName.startsWith("open_");
+          if (isLastOpen) {
             await new Promise((r) => setTimeout(r, 900));
             if (!newTabId && candidate.href) {
               const curTabs = await chrome.tabs.query({}).catch(() => []);
@@ -222,12 +238,12 @@
               if (matchNt) newTabId = matchNt.id;
             }
           }
-          if (stepIdx === 2 && newTabId) {
+          if (isLastOpen && newTabId) {
             await waitForTabComplete(newTabId, 12000);
             const nt = await chrome.tabs.get(newTabId).catch(() => null);
             const okNewTab = Boolean(nt && nt.url && nt.url !== preUrl && (!candidate.price || candidate.price <= params.budget));
             stepRec = {
-              id: "open_result", ok: okNewTab, resolver: "generic", level: 0, modelCalls: 0, tries: 1,
+              id: actionName, ok: okNewTab, resolver: "generic", level: 0, modelCalls: 0, tries: 1,
               control: candidate.title || (nt && nt.title) || "", price: candidate.price, detail: candidate.detail || "", newTabId,
               reason: okNewTab ? undefined : "open_not_verified",
             };
@@ -258,6 +274,8 @@
         });
         if (!stepRec.ok) {
           ok = false;
+          if (stepRec.haltedByPolicy) haltedByPolicy = true;
+          if (stepRec.guardianPinRequired) guardianPinRequired = true;
           if (stepRec.id === "sort") {
             await sendToTab(tabId, "polyskill:promptClickToFix", { stepId: "sort", item: params.item || "", adapters }).catch(() => null);
           }
@@ -284,7 +302,9 @@
 
     const errReason = ok ? undefined : ((steps[steps.length - 1] && (steps[steps.length - 1].reason || steps[steps.length - 1].error)) || "run_failed");
     const finalState = {
-      ok, status: ok ? "completed" : "failed", error: errReason, steps, logs: steps, adapters, receipts,
+      ok, status: haltedByPolicy ? "halted_by_policy" : (ok ? "completed" : "failed"), error: errReason,
+      haltedByPolicy, guardianPinRequired,
+      steps, logs: steps, adapters, receipts,
       signedBundle: signRes && signRes.signedBundle ? signRes.signedBundle : null,
       needsHuman: ok ? null : steps[steps.length - 1],
       stats,
@@ -333,10 +353,86 @@
         const d = await chrome.storage.local.get(SKILLS_KEY);
         return { ok: true, skills: Array.isArray(d && d[SKILLS_KEY]) ? d[SKILLS_KEY] : [] };
       }
+      case "polyskill:demoStart": {
+        if (!tabId) return { ok: false, error: "no_active_tab" };
+        const recKey = `polyskill_recording_${tabId}`;
+        const tInfo = await chrome.tabs.get(tabId).catch(() => null);
+        await chrome.storage.local.set({ [recKey]: { active: true, startUrl: (tInfo && tInfo.url) || "", narration: (payload && payload.narration) || "", events: [] } });
+        return await sendToTab(tabId, "polyskill:demoStart", payload || {}).catch(() => ({ ok: true }));
+      }
+      case "polyskill:demoAppendEvent": {
+        if (!tabId) return { ok: false, error: "no_active_tab" };
+        const recKey = `polyskill_recording_${tabId}`;
+        const d = await chrome.storage.local.get(recKey);
+        const rec = (d && d[recKey]) || { active: true, narration: "", events: [] };
+        if (payload && payload.event) rec.events.push(payload.event);
+        await chrome.storage.local.set({ [recKey]: rec });
+        return { ok: true, count: rec.events.length };
+      }
+      case "polyskill:demoStopAndCompile": {
+        if (!tabId) return { ok: false, error: "no_active_tab" };
+        const recKey = `polyskill_recording_${tabId}`;
+        const d = await chrome.storage.local.get(recKey);
+        const rec = (d && d[recKey]) || { events: [] };
+        await chrome.storage.local.remove(recKey);
+        const localStop = await sendToTab(tabId, "polyskill:demoStopLocal", {}).catch(() => ({ events: [] }));
+        const events = Array.isArray(rec.events) && rec.events.length ? rec.events : (Array.isArray(localStop && localStop.events) ? localStop.events : []);
+        return await sendToTab(tabId, "polyskill:demoCompileEvents", {
+          events,
+          startUrl: rec.startUrl || "",
+          narration: (payload && payload.narration) || rec.narration || "",
+        });
+      }
+      case "polyskill:selfTest": {
+        if (!tabId) return { ok: false, error: "no_active_tab" };
+        const sk = (payload && payload.skill) || {};
+        const tabInfo = await chrome.tabs.get(tabId).catch(() => null);
+        const tabOrigin = (() => { try { return new URL((tabInfo && tabInfo.url) || "").origin; } catch (_e) { return ""; } })();
+        if (sk.origin && tabOrigin && sk.origin !== tabOrigin) {
+          return { ok: false, error: `Origin mismatch: expected ${sk.origin}, got ${tabOrigin}` };
+        }
+        if (sk.startUrl && tabInfo && tabInfo.url !== sk.startUrl) {
+          await chrome.tabs.update(tabId, { url: sk.startUrl });
+          await waitForTabComplete(tabId, 12000, tabInfo.url || "");
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        const runRes = await runOrchestrated({
+          tabId,
+          skill: "cheapest_under",
+          params: (payload && payload.params) || { item: "headphones", budget: 5000 },
+          rankMode: "none",
+        });
+        let saved = false;
+        if (runRes && runRes.ok && sk.id) {
+          const d = await chrome.storage.local.get(SKILLS_KEY);
+          const list = Array.isArray(d && d[SKILLS_KEY]) ? d[SKILLS_KEY] : [];
+          const next = [sk, ...list.filter((x) => x && x.id !== sk.id)].slice(0, 20);
+          await chrome.storage.local.set({ [SKILLS_KEY]: next });
+          saved = true;
+        }
+        return { ...(runRes || { ok: false }), saved };
+      }
+      case "polyskill:demoSelfTest":
+        if (!tabId) return { ok: false, error: "no_active_tab" };
+        return await sendToTab(tabId, type, payload || {});
       default:
         return { ok: false, error: `Unknown polyskill message: ${type}` };
     }
   }
+
+  chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+    if (!changeInfo || changeInfo.status !== "complete" || !tab || !tab.url) return;
+    const recKey = `polyskill_recording_${tabId}`;
+    const d = await chrome.storage.local.get(recKey).catch(() => null);
+    const rec = d && d[recKey];
+    if (!rec || !rec.active) return;
+    const last = rec.events[rec.events.length - 1];
+    if (tab.url !== rec.startUrl && (!last || last.kind !== "navigate" || last.url !== tab.url)) {
+      rec.events.push({ kind: "navigate", url: tab.url, title: tab.title || "", ts: Date.now() });
+      await chrome.storage.local.set({ [recKey]: rec }).catch(() => { });
+    }
+    await sendToTab(tabId, "polyskill:demoResume", { narration: rec.narration || "", events: rec.events }).catch(() => { });
+  });
 
   root.__webxPolySkillWorker = { handleMessage, runOrchestrated, getAdapters, setAdapters, clearSiteAdapter, getRunState };
 })(typeof self !== "undefined" ? self : globalThis);

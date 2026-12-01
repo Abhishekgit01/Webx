@@ -1,0 +1,12 @@
+{
+  "name": "github-top-repo",
+  "steps": ["search(query)", "sort(stars_desc)", "open_repo(query)"],
+  "params": { "query": "local llm browser agent" },
+  "manifest": {
+    "id": "github-top-repo",
+    "allowedDomains": ["github.com", "www.github.com"],
+    "allowedActions": ["search", "sort", "open_repo", "read_snapshot", "dismiss_consent"],
+    "piiFields": [],
+    "consequentialActions": ["delete", "fork", "star", "merge", "push", "login", "submit"]
+  }
+}

@@ -102,12 +102,12 @@ def test_voice_router_polyskill_triggers() -> None:
     r1 = route_deterministic("run skill for headphones under 5000")
     assert r1 is not None and r1["ok"] is True
     assert r1["action"] == "polyskill_run"
-    assert r1["params"] == {"item": "headphones", "budget": 5000}
+    assert r1["params"] == {"skill": "shopping-cheapest-under", "item": "headphones", "budget": 5000}
 
     r2 = route_deterministic("find cheapest wireless mouse under 1500")
     assert r2 is not None and r2["ok"] is True
     assert r2["action"] == "polyskill_run"
-    assert r2["params"] == {"item": "wireless mouse", "budget": 1500}
+    assert r2["params"] == {"skill": "shopping-cheapest-under", "item": "wireless mouse", "budget": 1500}
 
 
 def test_webx_extension_polyskill_end_to_end() -> None:
@@ -234,7 +234,170 @@ def test_webx_extension_polyskill_end_to_end() -> None:
         srv.shutdown()
 
 
+def test_webx_multipage_teach_by_demo_and_self_test() -> None:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _ShopHandler)
+    srv_other = ThreadingHTTPServer(("127.0.0.1", 0), _ShopHandler)
+    port = srv.server_address[1]
+    other_port = srv_other.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv_other.serve_forever, daemon=True).start()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_polyskill_m4_mp_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in (
+                    "/usr/bin/brave",
+                    "/usr/bin/chromium",
+                    "/usr/bin/chromium-browser",
+                    "/opt/google/chrome/google-chrome",
+                ):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found for extension test"
+
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=[
+                        "--headless=new",
+                        f"--disable-extensions-except={EXT_DIR}",
+                        f"--load-extension={EXT_DIR}",
+                    ],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+                    ext_id = sw.url.split("/")[2]
+                    sp_page = ctx.new_page()
+                    sp_page.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+
+                    base_url = f"http://127.0.0.1:{port}/"
+                    shop_page = ctx.new_page()
+                    shop_page.goto(base_url, wait_until="domcontentloaded")
+
+                    tab_id = sp_page.evaluate(
+                        """async ([u]) => {
+                          const t = (await chrome.tabs.query({})).find(x => x.url && x.url.startsWith(u));
+                          return t ? t.id : null;
+                        }""",
+                        [base_url],
+                    )
+                    assert tab_id is not None
+
+                    # 0-event Stop & Compile must return explicit error
+                    sp_page.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({ __webx: true, type: 'polyskill:demoStart', payload: { tabId: tid } })""",
+                        [tab_id],
+                    )
+                    empty_res = sp_page.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({ __webx: true, type: 'polyskill:demoStopAndCompile', payload: { tabId: tid } })""",
+                        [tab_id],
+                    )
+                    assert empty_res.get("ok") is False
+                    assert "No actions were recorded" in (empty_res.get("error") or "")
+
+                    # Real multi-page recording across full HTTP reloads
+                    started = sp_page.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:demoStart',
+                          payload: { tabId: tid, narration: 'search headphones sort by price low to high under 5000' }
+                        })""",
+                        [tab_id],
+                    )
+                    assert started.get("ok") is True
+
+                    # Step 1: search triggers full HTTP reload
+                    shop_page.fill("input[name='q']", "headphones")
+                    with shop_page.expect_navigation(wait_until="domcontentloaded"):
+                        shop_page.click("button[type='submit']")
+                    shop_page.wait_for_timeout(250)
+
+                    # Verify events survived reload in chrome.storage.local
+                    stored_after_nav = sp_page.evaluate(
+                        """async ([tid]) => {
+                          const k = 'polyskill_recording_' + tid;
+                          const d = await chrome.storage.local.get(k);
+                          return d[k] || null;
+                        }""",
+                        [tab_id],
+                    )
+                    assert stored_after_nav and stored_after_nav.get("active") is True
+                    assert len(stored_after_nav.get("events") or []) >= 2
+                    assert any(e.get("kind") == "navigate" for e in stored_after_nav["events"])
+
+                    # Step 2: sort triggers second reload
+                    shop_page.eval_on_selector("#s-result-sort-select", "el => { el.style.display = 'block'; }")
+                    with shop_page.expect_navigation(wait_until="domcontentloaded"):
+                        shop_page.select_option("#s-result-sort-select", "price-asc-rank")
+                    shop_page.wait_for_timeout(250)
+
+                    # Stop & Compile
+                    compiled = sp_page.evaluate(
+                        """async ([tid]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:demoStopAndCompile',
+                          payload: { tabId: tid }
+                        })""",
+                        [tab_id],
+                    )
+                    assert compiled.get("ok") is True, f"Compile failed: {compiled}"
+                    assert compiled.get("eventsCount", 0) >= 3
+                    sk = compiled.get("skill") or {}
+                    assert sk.get("blueprint") == "shopping_search_sort_open"
+                    assert sk.get("teachBack")
+
+                    # Self-Test & Save across multi-page reloads with fresh parameter
+                    self_test = sp_page.evaluate(
+                        """async ([tid, skillObj]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:selfTest',
+                          payload: { tabId: tid, skill: skillObj, params: { item: 'studio', budget: 5000 } }
+                        })""",
+                        [tab_id, sk],
+                    )
+                    assert self_test.get("ok") is True, f"Self-test failed: {json.dumps(self_test)}"
+                    assert self_test.get("saved") is True
+                    assert self_test.get("signedBundle") is not None
+
+                    skills_list = sp_page.evaluate(
+                        """async () => await chrome.runtime.sendMessage({ __webx: true, type: 'polyskill:skillsList', payload: {} })"""
+                    )
+                    assert any(s.get("id") == sk.get("id") for s in (skills_list.get("skills") or []))
+
+                    # Mismatched origin must fail closed with explicit error
+                    other_url = f"http://127.0.0.1:{other_port}/"
+                    other_page = ctx.new_page()
+                    other_page.goto(other_url, wait_until="domcontentloaded")
+                    other_tid = sp_page.evaluate(
+                        """async ([u]) => {
+                          const t = (await chrome.tabs.query({})).find(x => x.url && x.url.startsWith(u));
+                          return t ? t.id : null;
+                        }""",
+                        [other_url],
+                    )
+                    bad_test = sp_page.evaluate(
+                        """async ([tid, skillObj]) => await chrome.runtime.sendMessage({
+                          __webx: true,
+                          type: 'polyskill:selfTest',
+                          payload: { tabId: tid, skill: skillObj }
+                        })""",
+                        [other_tid, sk],
+                    )
+                    assert bad_test.get("ok") is False
+                    assert "origin mismatch" in (bad_test.get("error") or "").lower()
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+        srv_other.shutdown()
+
+
 if __name__ == "__main__":
     test_voice_router_polyskill_triggers()
     test_webx_extension_polyskill_end_to_end()
+    test_webx_multipage_teach_by_demo_and_self_test()
     print("PASS: webx-extension PolySkill integration (UI + cold->warm + Ed25519 + PolicyGate + Voice)")

@@ -136,7 +136,43 @@
 
     if (msg.type === "polyskill:demoStart") {
       const rec = root.__polySkillRecorder;
-      sendResponse(rec ? rec.start(p.narration || "") : { ok: false, error: "recorder_unavailable" });
+      sendResponse(rec ? rec.start(p.narration || "", {
+        onEvent: (entry) => { sendWorker("polyskill:demoAppendEvent", { event: entry }); },
+      }) : { ok: false, error: "recorder_unavailable" });
+      return false;
+    }
+
+    if (msg.type === "polyskill:demoResume") {
+      const rec = root.__polySkillRecorder;
+      sendResponse(rec ? rec.start(p.narration || "", {
+        resume: true,
+        events: Array.isArray(p.events) ? p.events : [],
+        onEvent: (entry) => { sendWorker("polyskill:demoAppendEvent", { event: entry }); },
+      }) : { ok: false, error: "recorder_unavailable" });
+      return false;
+    }
+
+    if (msg.type === "polyskill:demoStopLocal") {
+      const rec = root.__polySkillRecorder;
+      sendResponse(rec ? rec.stop() : { ok: false, events: [] });
+      return false;
+    }
+
+    if (msg.type === "polyskill:demoCompileEvents") {
+      const comp = root.__polySkillCompiler;
+      if (!comp) { sendResponse({ ok: false, error: "compiler_unavailable" }); return false; }
+      const evs = Array.isArray(p.events) ? p.events : [];
+      if (!evs.length) {
+        sendResponse({ ok: false, error: "No actions were recorded. Stay on the target site while recording." });
+        return false;
+      }
+      const skill = comp.compileDemo(evs, {
+        narration: p.narration || "",
+        site: p.site || siteKeyForLocation(root.location),
+        startUrl: p.startUrl || root.location.href,
+        origin: p.origin || root.location.origin,
+      });
+      sendResponse({ ok: true, eventsCount: evs.length, skill, skillMd: skill.bundle && skill.bundle["SKILL.md"] });
       return false;
     }
 
@@ -145,8 +181,17 @@
       const comp = root.__polySkillCompiler;
       if (!rec || !comp) { sendResponse({ ok: false, error: "recorder_unavailable" }); return false; }
       const stopped = rec.stop();
-      const skill = comp.compileDemo(stopped.events, { narration: p.narration || stopped.narration || "", site: siteKeyForLocation(root.location) });
-      sendResponse({ ok: true, eventsCount: stopped.events.length, skill });
+      if (!stopped.events || !stopped.events.length) {
+        sendResponse({ ok: false, error: "No actions were recorded. Stay on the target site while recording." });
+        return false;
+      }
+      const skill = comp.compileDemo(stopped.events, {
+        narration: p.narration || stopped.narration || "",
+        site: siteKeyForLocation(root.location),
+        startUrl: root.location.href,
+        origin: root.location.origin,
+      });
+      sendResponse({ ok: true, eventsCount: stopped.events.length, skill, skillMd: skill.bundle && skill.bundle["SKILL.md"] });
       return false;
     }
 
@@ -166,4 +211,14 @@
 
     return false;
   });
+  // Auto-resume recording across full-page navigations as soon as content script loads
+  sendWorker("polyskill:demoQueryActive", {}).then((res) => {
+    if (res && res.active && root.__polySkillRecorder && !root.__polySkillRecorder.isRecording()) {
+      root.__polySkillRecorder.start(res.narration || "", {
+        resume: true,
+        events: Array.isArray(res.events) ? res.events : [],
+        onEvent: (entry) => { sendWorker("polyskill:demoAppendEvent", { event: entry }); },
+      });
+    }
+  }).catch(() => {});
 })(typeof window !== "undefined" ? window : globalThis);

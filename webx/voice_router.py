@@ -309,7 +309,37 @@ def route_deterministic(
             "spoken_reply": reply,
         }
 
-    # 3b. PolySkill runs ("run skill for headphones under 5000", "find cheapest headphones under 5000")
+    # 3b. PolySkill runs
+    vid_match = re.search(r"\brun\s+video\s+skill\s+(?:for\s+)?(.+?)\s*$", low)
+    if vid_match:
+        q = vid_match.group(1).strip(" .?!,")
+        if q:
+            return {
+                "ok": True,
+                "action": "polyskill_run",
+                "params": {"skill": "video-search-play", "query": q},
+                "spoken_reply": f"Running video PolySkill for {q}.",
+            }
+    doc_match = re.search(r"\bresearch\s+skill\s+(?:for\s+|on\s+)?(.+?)\s*$", low)
+    if doc_match:
+        topic = doc_match.group(1).strip(" .?!,")
+        if topic:
+            return {
+                "ok": True,
+                "action": "polyskill_run",
+                "params": {"skill": "docs-research-brief", "topic": topic},
+                "spoken_reply": f"Running research PolySkill for {topic}.",
+            }
+    gh_match = re.search(r"\bgithub\s+skill\s+(?:for\s+)?(.+?)\s*$", low)
+    if gh_match:
+        q = gh_match.group(1).strip(" .?!,")
+        if q:
+            return {
+                "ok": True,
+                "action": "polyskill_run",
+                "params": {"skill": "github-top-repo", "query": q},
+                "spoken_reply": f"Running GitHub PolySkill for {q}.",
+            }
     ps_match = re.search(
         r"\b(?:run\s+(?:poly)?skill\s+(?:for\s+)?|find\s+(?:the\s+)?cheapest\s+)(.+?)(?:\s+under\s+(?:rs\.?|inr|₹|\$)?\s*([\d,]+))?\s*$",
         low,
@@ -322,7 +352,7 @@ def route_deterministic(
             return {
                 "ok": True,
                 "action": "polyskill_run",
-                "params": {"item": item, "budget": budget},
+                "params": {"skill": "shopping-cheapest-under", "item": item, "budget": budget},
                 "spoken_reply": f"Running PolySkill for {item} under {budget}.",
             }
 

@@ -1,0 +1,12 @@
+{
+  "name": "safe-form-guard",
+  "steps": ["fill_safe_fields(name, note)", "guard_submit()"],
+  "params": { "name": "Abhishek", "note": "Webx Dry-Run Check" },
+  "manifest": {
+    "id": "safe-form-guard",
+    "allowedDomains": ["*"],
+    "allowedActions": ["fill_safe_fields", "guard_submit", "read_snapshot", "dismiss_consent"],
+    "piiFields": [],
+    "consequentialActions": ["pay", "purchase", "checkout", "place order", "buy now", "delete", "remove", "submit", "send", "login"]
+  }
+}

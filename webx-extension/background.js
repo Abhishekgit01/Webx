@@ -1875,6 +1875,14 @@ async function handleMessage(message, sender) {
     "dryrun:mint_receipt",
     "dryrun:verify_receipt",
     "guardian:verify",
+    "polyskill:demoAppendEvent",
+    "polyskill:demoQueryActive",
+    "polyskill:ollamaRank",
+    "polyskill:debuggerClick",
+    "polyskill:setCandidate",
+    "polyskill:adaptersSet",
+    "polyskill:runStateSet",
+    "polyskill:skillSave",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -7913,17 +7921,15 @@ async function executeVoiceCommand(payload = {}) {
         actionPill = "! PolySkill unavailable";
         spokenReply = "PolySkill worker is not loaded.";
       } else {
+        const skillId = String(params.skill || "shopping-cheapest-under");
         const res = await self.__webxPolySkillWorker.runOrchestrated({
           tabId: activeTab.id,
-          skill: "cheapest_under",
-          params: {
-            item: String(params.item || "headphones"),
-            budget: Number(params.budget || 5000),
-          },
+          skill: skillId,
+          params,
         }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
         if (res && res.ok) {
           actionPill = res.cacheHit ? "✓ PolySkill (0 calls)" : "✓ PolySkill verified";
-          spokenReply = `Found ${params.item || "item"} under ${params.budget || 5000} with ${res.modelCalls || 0} model calls.`;
+          spokenReply = `Completed ${skillId} with ${res.modelCalls || 0} model calls.`;
         } else {
           actionPill = "! PolySkill stopped";
           spokenReply = (res && (res.error || res.status)) || "PolySkill could not complete on this page.";

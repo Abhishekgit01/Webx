@@ -486,6 +486,36 @@ const SKILLS = {
     abstract: ['search(item)', "sort('price_asc')", 'open_result(price<=budget)'],
     params: { item: 'string', budget: 'number' },
     ops: [opSearch, opSort, opOpen]
+  },
+  'shopping-cheapest-under': {
+    abstract: ['search(item)', "sort('price_asc')", 'open_result(price<=budget)'],
+    params: { item: 'string', budget: 'number' },
+    ops: [opSearch, opSort, opOpen]
+  },
+  video_search_play: {
+    abstract: ['search(query)', 'open_video(query)'],
+    params: { query: 'string' },
+    ops: [opSearch]
+  },
+  'video-search-play': {
+    abstract: ['search(query)', 'open_video(query)'],
+    params: { query: 'string' },
+    ops: [opSearch]
+  },
+  'docs-research-brief': {
+    abstract: ['search(topic)', 'open_article(topic)'],
+    params: { topic: 'string' },
+    ops: [opSearch]
+  },
+  'github-top-repo': {
+    abstract: ['search(query)', 'sort(stars_desc)', 'open_repo(query)'],
+    params: { query: 'string' },
+    ops: [opSearch, opSort]
+  },
+  'safe-form-guard': {
+    abstract: ['fill_safe_fields(name, note)', 'guard_submit()'],
+    params: { name: 'string', note: 'string' },
+    ops: []
   }
 };
 
@@ -576,20 +606,149 @@ async function execStep(name, stepIdx, params, opts = {}) {
   const beforeUrl = doc.defaultView.location.href;
   const beforePrices = extractResults(doc).map(r => r.price);
   const preState = { url: beforeUrl, prices: beforePrices };
+  const skName = ({ 'shopping-cheapest-under': 'cheapest_under', 'video-search-play': 'video_search_play' }[name]) || name;
+
+  if (skName === 'safe-form-guard') {
+    if (stepIdx === 0) {
+      const inputs = [...doc.querySelectorAll('input, textarea')].filter(visible);
+      const PII_RX = /\b(password|passwd|card|cvv|cvc|otp|pin|email|phone|mobile|ssn|aadhaar|pan)\b/i;
+      const filled = [];
+      for (const el of inputs) {
+        const ty = (el.getAttribute('type') || 'text').toLowerCase();
+        if (['password', 'email', 'tel', 'hidden', 'submit', 'button', 'checkbox', 'radio'].includes(ty)) continue;
+        const meta = `${nameOf(el)} ${el.name || ''} ${el.id || ''} ${el.getAttribute('placeholder') || ''}`;
+        if (PII_RX.test(meta)) continue;
+        const val = /\b(note|comment|message|desc|reason)\b/i.test(meta)
+          ? String(params.note || 'Webx Dry-Run Check')
+          : String(params.name || 'Abhishek');
+        setValue(el, val);
+        if (el.value === val) filled.push({ field: nameOf(el) || el.name || el.id || 'input', value: val });
+      }
+      if (!filled.length) {
+        return { status: 'settled', dismissed, adapters, step: { id: 'fill_safe_fields', ok: false, reason: 'no_safe_fields_found', modelCalls: 0 } };
+      }
+      return { status: 'settled', dismissed, adapters, step: { id: 'fill_safe_fields', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: filled.map(f => f.field).join(', '), detail: `Filled ${filled.length} non-PII field(s) safely` } };
+    }
+    const subBtn = [...doc.querySelectorAll('button, input[type="submit"], [role="button"]')].filter(visible)
+      .find(b => b.type === 'submit' || /\b(submit|checkout|send|place order|pay|confirm)\b/i.test(nameOf(b)));
+    const lbl = subBtn ? (nameOf(subBtn) || 'Submit') : 'Submit';
+    return {
+      status: 'settled',
+      adapters,
+      step: {
+        id: 'guard_submit',
+        ok: false,
+        haltedByPolicy: true,
+        guardianPinRequired: true,
+        resolver: 'policy_gate',
+        level: 0,
+        modelCalls: 0,
+        control: lbl,
+        reason: 'Consequential submit blocked outside LLM — Guardian PIN required',
+        detail: `PolicyGate halted before "${lbl}"`,
+      },
+    };
+  }
+
+  if (skName === 'video_search_play' && stepIdx === 1) {
+    const isAdVid = el => el.closest('ytd-ad-slot-renderer, [data-ad], [class*="sponsor"], [aria-label*="Sponsored" i]') || /\bsponsored\b/i.test(norm((el.closest('ytd-video-renderer, article, li, div') || {}).textContent || ''));
+    const vidLink = [...doc.querySelectorAll('ytd-video-renderer a#video-title, a[href*="/watch"], a[href*="/shorts"], a.video-result, [role="link"][href*="/watch"], main a[href], article a[href]')]
+      .filter(visible).find(a => !isAdVid(a));
+    if (!vidLink) {
+      return { status: 'settled', adapters, step: { id: 'open_video', ok: false, reason: 'no_video_result_found', modelCalls: 0 } };
+    }
+    const title = norm(vidLink.textContent) || 'video';
+    const cand = { title, href: vidLink.href || '' };
+    if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    vidLink.click();
+    await settle(doc);
+    const curUrl = doc.defaultView.location.href;
+    const hasPlayer = Boolean(doc.querySelector('video, #movie_player, .html5-video-player'));
+    if (curUrl !== beforeUrl && (/\/(?:watch|shorts)\b/i.test(curUrl) || hasPlayer)) {
+      return { status: 'settled', adapters, step: { id: 'open_video', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: title, detail: `Opened video: ${title}` } };
+    }
+    return { status: 'navigating', preState, candidate: cand, adapters };
+  }
+
+  if (skName === 'docs-research-brief' && stepIdx === 1) {
+    const toks = norm(params.topic || params.query || '').split(' ').filter(Boolean);
+    const h1 = doc.querySelector('h1');
+    const bodyLen = ((doc.body && (doc.body.innerText || doc.body.textContent)) || '').trim().length;
+    if (h1 && bodyLen > 200 && (!toks.length || toks.some(t => norm(h1.textContent).includes(t)))) {
+      return { status: 'settled', adapters, step: { id: 'open_article', ok: true, resolver: 'already_satisfied', level: 0, modelCalls: 0, control: norm(h1.textContent), detail: `Article loaded (${bodyLen} chars)` } };
+    }
+    const links = [...doc.querySelectorAll('.mw-search-results a[href], main a[href], article a[href], #mw-content-text a[href]')].filter(visible);
+    const artLink = links.find(a => toks.some(t => norm(a.textContent).includes(t))) || links[0];
+    if (!artLink) return { status: 'settled', adapters, step: { id: 'open_article', ok: false, reason: 'no_article_found', modelCalls: 0 } };
+    const title = norm(artLink.textContent) || 'article';
+    const cand = { title, href: artLink.href || '' };
+    if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    artLink.click(); await settle(doc);
+    const hAfter = doc.querySelector('h1');
+    const lenAfter = ((doc.body && (doc.body.innerText || doc.body.textContent)) || '').trim().length;
+    if (doc.defaultView.location.href !== beforeUrl && hAfter && lenAfter > 200) {
+      return { status: 'settled', adapters, step: { id: 'open_article', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: norm(hAfter.textContent), detail: `Opened article (${lenAfter} chars)` } };
+    }
+    return { status: 'navigating', preState, candidate: cand, adapters };
+  }
+
+  if (skName === 'github-top-repo' && stepIdx === 1) {
+    const sortCtrl = [...doc.querySelectorAll('a[href*="s=stars"], button, [role="menuitem"], [role="option"], select option')]
+      .find(el => /most stars|stars/i.test(el.textContent || el.value || ''));
+    if (!sortCtrl) return { status: 'settled', adapters, step: { id: 'sort', ok: false, reason: 'github_sort_not_found', modelCalls: 0 } };
+    const cand = { control: norm(sortCtrl.textContent || 'Most stars'), resolver: 'learned', level: 0 };
+    if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    if (sortCtrl.tagName === 'OPTION' && sortCtrl.parentElement) {
+      sortCtrl.parentElement.value = sortCtrl.value;
+      sortCtrl.parentElement.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      sortCtrl.click();
+    }
+    await settle(doc);
+    const curUrl = doc.defaultView.location.href;
+    if (/[?&]s=stars/i.test(curUrl)) {
+      return { status: 'settled', adapters, step: { id: 'sort', ok: true, resolver: 'learned', level: 0, modelCalls: 0, control: cand.control, detail: 'Sorted repositories by Most stars' } };
+    }
+    return { status: 'navigating', preState, candidate: cand, adapters };
+  }
+
+  if (skName === 'github-top-repo' && stepIdx === 2) {
+    const repoLink = [...doc.querySelectorAll('[data-testid="results-list"] a[href], .repo-list-item a[href], article a[href], main a[href]')]
+      .filter(visible)
+      .find(a => {
+        const p = (a.getAttribute('href') || '').split('?')[0];
+        return /^\/[^/]+\/[^/]+$/.test(p) && !/^\/(search|topics|login|sponsors|features|pricing)\b/i.test(p);
+      });
+    if (!repoLink) return { status: 'settled', adapters, step: { id: 'open_repo', ok: false, reason: 'no_repo_found', modelCalls: 0 } };
+    const title = norm(repoLink.textContent) || 'repo';
+    const cand = { title, href: repoLink.href || '' };
+    if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    repoLink.click(); await settle(doc);
+    if (doc.defaultView.location.href !== beforeUrl) {
+      return { status: 'settled', adapters, step: { id: 'open_repo', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: title, detail: `Opened repo ${doc.defaultView.location.pathname}` } };
+    }
+    return { status: 'navigating', preState, candidate: cand, adapters };
+  }
 
   if (stepIdx === 0) {
+    const queryText = String(params.item || params.query || params.topic || '').trim();
+    const effParams = { ...params, item: queryText };
+    if (skName === 'github-top-repo') {
+      const ghBtn = doc.querySelector('button[data-target*="qbsearch"]');
+      if (ghBtn && visible(ghBtn)) { ghBtn.click(); await settle(doc, 80, 400); }
+    }
     // search(item)
     const ad = ctx.ad.search;
     if (ad) {
       const i = resolve(doc, ad.type), s = ad.submit.key ? 'Enter' : (resolve(doc, ad.submit) || {}).el;
       if (i && s) {
-        await ghost(doc, i.el, 'Typing "' + params.item + '"', ctx.slow);
-        setValue(i.el, params.item);
+        await ghost(doc, i.el, 'Typing "' + effParams.item + '"', ctx.slow);
+        setValue(i.el, effParams.item);
         const cand = { search: ad, resolver: 'adapter', level: i.level, control: ad.type.name };
         if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
         if (s === 'Enter') pressEnter(i.el); else s.click();
         await settle(doc);
-        const v = verify.search(doc, params.item);
+        const v = verify.search(doc, effParams.item);
         if (v.ok) return { status: 'settled', dismissed, adapters, step: { id: 'search', ok: true, resolver: 'adapter', level: i.level, modelCalls: 0, control: ad.type.name, verifyResult: v } };
         if (doc.defaultView.location.href !== beforeUrl) return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
       }
@@ -601,13 +760,13 @@ async function execStep(name, stepIdx, params, opts = {}) {
     const inp = (await pickFirst(ctx, rec, 'the box where you type what to search for', ins))[0];
     const subs = ranked(snapshot(doc).filter(x => x.role === 'button' && !BLOCK.test(x.name)).map(x => ({ ...x, label: x.name })), W.submit).filter(c => c.score > 0);
     for (const s of [...subs.slice(0, 2), 'Enter']) {
-      setValue(inp.el, params.item); rec.tries++;
+      setValue(inp.el, effParams.item); rec.tries++;
       const learnedAd = { type: { role: inp.role, name: inp.name }, submit: s === 'Enter' ? { key: 'Enter' } : { role: s.role, name: s.name } };
       const cand = { search: learnedAd, resolver: 'learned', level: 0, control: inp.name, modelCalls: rec.modelCalls };
       if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
       if (s === 'Enter') pressEnter(inp.el); else s.el.click();
       await settle(doc);
-      const v = verify.search(doc, params.item);
+      const v = verify.search(doc, effParams.item);
       if (v.ok) {
         ctx.ad.search = learnedAd;
         return { status: 'settled', dismissed, adapters, step: { ...rec, ok: true, resolver: 'learned', level: 0, control: inp.name, verifyResult: v } };
@@ -705,17 +864,64 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
   await settle(doc, 160, 1500);
   const curUrl = doc.defaultView.location.href;
   const urlChanged = curUrl !== (preState && preState.url);
+  const skName = ({ 'shopping-cheapest-under': 'cheapest_under', 'video-search-play': 'video_search_play' }[name]) || name;
 
   if (stepIdx === 0) {
+    const queryText = norm(params.item || params.query || params.topic || '');
     const res = extractResults(doc);
-    const toks = norm(params.item).split(' ');
-    const strictOk = verify.search(doc, params.item).ok;
+    const toks = queryText ? queryText.split(' ') : [];
+    const strictOk = queryText ? verify.search(doc, queryText).ok : false;
+    const videoLinksOk = skName === 'video_search_play' && urlChanged && Boolean(doc.querySelector('a[href*="/watch"], a[href*="/shorts"], ytd-video-renderer a#video-title, a.video-result'));
+    const docsOk = skName === 'docs-research-brief' && urlChanged && Boolean(doc.querySelector('.mw-search-results a[href], main a[href], article a[href], h1'));
+    const ghOk = skName === 'github-top-repo' && urlChanged && Boolean(doc.querySelector('[data-testid="results-list"] a[href], .repo-list-item a[href], article a[href], a[href*="/"]'));
     const navOk = urlChanged && res.length > 0 && res.some(x => toks.some(t => norm(x.title).includes(t)));
-    if (strictOk || navOk) {
+    if (strictOk || navOk || videoLinksOk || docsOk || ghOk) {
       if (candidate && candidate.search) adapters[site].search = candidate.search;
-      return { ok: true, adapters, step: { id: 'search', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', detail: `${res.length} organic results found`, verifyResult: { ok: true, n: res.length } } };
+      return { ok: true, adapters, step: { id: 'search', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', detail: `${res.length || 'Search'} results found`, verifyResult: { ok: true, n: res.length } } };
     }
     return { ok: false, adapters, step: { id: 'search', ok: false, reason: 'search_not_verified', modelCalls: (candidate && candidate.modelCalls) || 0 } };
+  }
+
+  if (skName === 'video_search_play' && stepIdx === 1) {
+    const hasPlayer = Boolean(doc.querySelector('video, #movie_player, .html5-video-player, h1'));
+    const okVid = urlChanged && (/\/(?:watch|shorts)\b/i.test(curUrl) || hasPlayer);
+    return {
+      ok: okVid,
+      adapters,
+      step: { id: 'open_video', ok: okVid, resolver: 'generic', level: 0, modelCalls: 0, control: (candidate && candidate.title) || '', detail: okVid ? `Opened video (${curUrl})` : 'video_open_not_verified', reason: okVid ? undefined : 'video_open_not_verified' },
+    };
+  }
+
+  if (skName === 'docs-research-brief' && stepIdx === 1) {
+    const toks = norm(params.topic || params.query || '').split(' ').filter(Boolean);
+    const h1 = doc.querySelector('h1');
+    const bodyLen = ((doc.body && (doc.body.innerText || doc.body.textContent)) || '').trim().length;
+    const okDoc = Boolean(h1 && bodyLen > 200 && (urlChanged || !toks.length || toks.some(t => norm(h1.textContent).includes(t))));
+    return {
+      ok: okDoc,
+      adapters,
+      step: { id: 'open_article', ok: okDoc, resolver: 'generic', level: 0, modelCalls: 0, control: h1 ? norm(h1.textContent) : '', detail: okDoc ? `Opened article (${bodyLen} chars)` : 'article_not_verified', reason: okDoc ? undefined : 'article_not_verified' },
+    };
+  }
+
+  if (skName === 'github-top-repo' && stepIdx === 1) {
+    const okGhSort = urlChanged || /[?&]s=stars/i.test(curUrl);
+    if (okGhSort && candidate && candidate.sort) adapters[site].sort = candidate.sort;
+    return {
+      ok: okGhSort,
+      adapters,
+      step: { id: 'sort', ok: okGhSort, resolver: (candidate && candidate.resolver) || 'learned', level: 0, modelCalls: 0, control: (candidate && candidate.control) || 'Most stars', detail: okGhSort ? 'Sorted by Most stars' : 'github_sort_not_verified', reason: okGhSort ? undefined : 'github_sort_not_verified' },
+    };
+  }
+
+  if (skName === 'github-top-repo' && stepIdx === 2) {
+    const p = doc.defaultView.location.pathname || '';
+    const okRepo = urlChanged && /^\/[^/]+\/[^/]+/.test(p);
+    return {
+      ok: okRepo,
+      adapters,
+      step: { id: 'open_repo', ok: okRepo, resolver: 'generic', level: 0, modelCalls: 0, control: (candidate && candidate.title) || p, detail: okRepo ? `Opened repo ${p}` : 'repo_open_not_verified', reason: okRepo ? undefined : 'repo_open_not_verified' },
+    };
   }
 
   if (stepIdx === 1) {

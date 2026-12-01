@@ -6755,11 +6755,103 @@ async function init() {
     }
   }).catch(() => { });
   // --- PolySkill Unified Panel ---
+  const POLYSKILL_CATALOG = {
+    "shopping-cheapest-under": {
+      label: "🛒 Cheapest Under Budget",
+      demoUrl: "https://www.amazon.in",
+      capStrip: "Domains: * | Actions: search, sort, open_result | PII: None | Ed25519 + PolicyGate",
+      fields: [
+        { key: "item", id: "polyskill-item-input", type: "text", default: "headphones", placeholder: "Item (e.g. headphones)" },
+        { key: "budget", id: "polyskill-budget-input", type: "number", default: 10000, placeholder: "Budget" },
+      ],
+    },
+    "video-search-play": {
+      label: "▶ Video Search & Play",
+      demoUrl: "https://www.youtube.com",
+      capStrip: "Domains: youtube.com | Actions: search, open_video | PII: None | Ed25519 + PolicyGate",
+      fields: [
+        { key: "query", id: "polyskill-query-input", type: "text", default: "neural networks explained", placeholder: "Video search query" },
+      ],
+    },
+    "docs-research-brief": {
+      label: "📚 Docs & Wiki Deep-Dive",
+      demoUrl: "https://en.wikipedia.org",
+      capStrip: "Domains: wikipedia.org, developer.mozilla.org, docs.python.org | Actions: search, open_article | PII: None | Ed25519 + PolicyGate",
+      fields: [
+        { key: "topic", id: "polyskill-topic-input", type: "text", default: "Transformer architecture", placeholder: "Topic to research" },
+      ],
+    },
+    "github-top-repo": {
+      label: "🐙 GitHub Top Repo",
+      demoUrl: "https://github.com/search",
+      capStrip: "Domains: github.com | Actions: search, sort, open_repo | PII: None | Ed25519 + PolicyGate",
+      fields: [
+        { key: "query", id: "polyskill-gh-query-input", type: "text", default: "local llm browser agent", placeholder: "GitHub search query" },
+      ],
+    },
+    "safe-form-guard": {
+      label: "🛡 Safe Form Guard (PolicyGate)",
+      demoUrl: "https://httpbin.org/forms/post",
+      capStrip: "Domains: * | Actions: fill_safe_fields, guard_submit | PII: Blocked | Ed25519 + PolicyGate",
+      fields: [
+        { key: "name", id: "polyskill-name-input", type: "text", default: "Abhishek", placeholder: "Name" },
+        { key: "note", id: "polyskill-note-input", type: "text", default: "Webx Dry-Run Check", placeholder: "Note" },
+      ],
+    },
+  };
+
   const psState = {
     totalRuns: 0,
     warmRuns: 0,
     lastCompiled: null,
+    selectedSkill: "shopping-cheapest-under",
   };
+
+  function renderSelectedSkillInputs() {
+    const sel = $("polyskill-skill-select");
+    const skillId = (sel && sel.value) || psState.selectedSkill || "shopping-cheapest-under";
+    psState.selectedSkill = skillId;
+    const meta = POLYSKILL_CATALOG[skillId] || POLYSKILL_CATALOG["shopping-cheapest-under"];
+    if ($("polyskill-cap-strip")) $("polyskill-cap-strip").textContent = meta.capStrip;
+    const box = $("polyskill-dynamic-inputs");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    for (const f of meta.fields) {
+      const inp = document.createElement("input");
+      inp.id = f.id;
+      inp.type = f.type || "text";
+      inp.value = String(f.default);
+      inp.placeholder = f.placeholder || f.key;
+      inp.setAttribute("data-ps-param", f.key);
+      inp.style.flex = f.type === "number" ? "1" : "2";
+      if (f.type === "number") inp.style.maxWidth = "110px";
+      box.appendChild(inp);
+    }
+  }
+
+  function collectSelectedSkillParams() {
+    const box = $("polyskill-dynamic-inputs");
+    const params = {};
+    if (!box) return { item: "headphones", budget: 10000 };
+    box.querySelectorAll("input[data-ps-param]").forEach((inp) => {
+      const k = inp.getAttribute("data-ps-param");
+      if (!k) return;
+      params[k] = inp.type === "number" ? Number(inp.value || 0) : String(inp.value || "").trim();
+    });
+    return params;
+  }
+
+  if ($("polyskill-skill-select")) {
+    $("polyskill-skill-select").addEventListener("change", renderSelectedSkillInputs);
+  }
+  if ($("polyskill-open-demo-btn")) {
+    $("polyskill-open-demo-btn").addEventListener("click", () => {
+      const meta = POLYSKILL_CATALOG[psState.selectedSkill] || POLYSKILL_CATALOG["shopping-cheapest-under"];
+      if (chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: meta.demoUrl, active: true }).catch(() => { });
+      }
+    });
+  }
 
   async function getActiveHttpTabId() {
     if (!chrome.tabs || !chrome.tabs.query) return null;
@@ -6856,13 +6948,13 @@ async function init() {
         if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Open an http/https tab first.";
         return;
       }
-      const item = String(($("polyskill-item-input") && $("polyskill-item-input").value) || "headphones").trim();
-      const budget = Number(($("polyskill-budget-input") && $("polyskill-budget-input").value) || 5000);
-      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Running PolySkill…";
+      const skillId = ($("polyskill-skill-select") && $("polyskill-skill-select").value) || psState.selectedSkill || "shopping-cheapest-under";
+      const params = collectSelectedSkillParams();
+      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = `Running ${skillId}…`;
       const res = await chrome.runtime.sendMessage({
         __webx: true,
         type: "polyskill:run",
-        payload: { tabId, skill: "cheapest_under", params: { item, budget } },
+        payload: { tabId, skill: skillId, params },
       }).catch((e) => ({ ok: false, error: `${(e && e.name) || "Error"}: ${(e && e.message) || e}` }));
 
       psState.totalRuns += 1;
@@ -6891,7 +6983,7 @@ async function init() {
     $("polyskill-record-btn").addEventListener("click", async () => {
       const tabId = await getActiveHttpTabId();
       if (!tabId) return;
-      await chrome.tabs.sendMessage(tabId, { __webx: true, type: "polyskill:demoStart", payload: {} }).catch(() => { });
+      await send("polyskill:demoStart", { tabId }).catch(() => { });
       if ($("polyskill-compile-btn")) $("polyskill-compile-btn").disabled = false;
       if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Recording demo on page…";
     });
@@ -6901,16 +6993,22 @@ async function init() {
     $("polyskill-compile-btn").addEventListener("click", async () => {
       const tabId = await getActiveHttpTabId();
       if (!tabId) return;
-      const compiled = await chrome.tabs.sendMessage(tabId, {
-        __webx: true,
-        type: "polyskill:demoStopAndCompile",
-        payload: { name: "custom_demo" },
+      const compiled = await send("polyskill:demoStopAndCompile", {
+        tabId,
+        name: "custom_demo",
       }).catch(() => null);
-      psState.lastCompiled = compiled;
-      if ($("polyskill-selftest-btn")) $("polyskill-selftest-btn").disabled = !compiled;
-      if ($("polyskill-export-btn")) $("polyskill-export-btn").disabled = !compiled;
+      const ok = Boolean(compiled && compiled.ok && compiled.skill);
+      psState.lastCompiled = ok ? compiled : null;
+      if ($("polyskill-selftest-btn")) $("polyskill-selftest-btn").disabled = !ok;
+      if ($("polyskill-export-btn")) $("polyskill-export-btn").disabled = !ok;
       if ($("polyskill-run-status")) {
-        $("polyskill-run-status").textContent = compiled ? "Demo compiled — ready to Self-Test & Save" : "Compile failed";
+        if (ok) {
+          const sk = compiled.skill;
+          const cnt = Number(compiled.eventsCount || 0);
+          $("polyskill-run-status").textContent = `Compiled: ${sk.blueprint} (${cnt} steps) — "${sk.teachBack || ""}"`;
+        } else {
+          $("polyskill-run-status").textContent = (compiled && compiled.error) || "Compile failed";
+        }
       }
     });
   }
@@ -6919,29 +7017,43 @@ async function init() {
     $("polyskill-selftest-btn").addEventListener("click", async () => {
       const tabId = await getActiveHttpTabId();
       if (!tabId || !psState.lastCompiled) return;
-      const res = await chrome.tabs.sendMessage(tabId, {
-        __webx: true,
-        type: "polyskill:demoSelfTest",
-        payload: { skill: psState.lastCompiled.skill },
-      }).catch(() => null);
+      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Running multi-page self-test…";
+      const itemVal = ($("polyskill-item") && $("polyskill-item").value.trim()) || "";
+      const budgetVal = Number(($("polyskill-budget") && $("polyskill-budget").value) || 0) || undefined;
+      const res = await send("polyskill:selfTest", {
+        tabId,
+        skill: psState.lastCompiled.skill,
+        params: {
+          ...(itemVal ? { item: itemVal } : {}),
+          ...(budgetVal ? { budget: budgetVal } : {}),
+        },
+      }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+      const logs = (res && (res.logs || (res.runResult && res.runResult.steps))) || [];
+      renderPolySkillLog(logs);
       if (res && res.ok) {
-        await send("polyskill:skillSave", {
-          id: `demo_${Date.now()}`,
-          name: (psState.lastCompiled.skill && psState.lastCompiled.skill.name) || "custom_demo",
-          skill: psState.lastCompiled.skill,
-          skillMd: psState.lastCompiled.skillMd || "",
-        }).catch(() => { });
+        if ($("polyskill-trust-badge") && res.signedBundle) {
+          $("polyskill-trust-badge").textContent = "PolicyGate + Ed25519 Verified";
+        }
         if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Self-test passed & saved!";
       } else if ($("polyskill-run-status")) {
-        $("polyskill-run-status").textContent = "Self-test failed";
+        const failedStep = logs.find((s) => s && s.ok === false);
+        const detail = failedStep
+          ? `Self-test failed at [${failedStep.id}]: ${failedStep.reason || (res && res.error) || "failed"}`
+          : `Self-test failed: ${(res && res.error) || "unknown"}`;
+        $("polyskill-run-status").textContent = detail;
       }
     });
   }
 
   if ($("polyskill-export-btn")) {
     $("polyskill-export-btn").addEventListener("click", () => {
-      if (!psState.lastCompiled || !psState.lastCompiled.skillMd) return;
-      const blob = new Blob([psState.lastCompiled.skillMd], { type: "text/markdown" });
+      let md = psState.lastCompiled && psState.lastCompiled.skillMd;
+      if (!md) {
+        const skillId = ($("polyskill-skill-select") && $("polyskill-skill-select").value) || psState.selectedSkill || "shopping-cheapest-under";
+        const meta = POLYSKILL_CATALOG[skillId] || POLYSKILL_CATALOG["shopping-cheapest-under"];
+        md = `---\nname: ${skillId}\ndescription: ${meta.capStrip}\n---\n\n# ${meta.label}\n\n- Demo site: ${meta.demoUrl}\n- Capability: ${meta.capStrip}\n`;
+      }
+      const blob = new Blob([md], { type: "text/markdown" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -6950,6 +7062,8 @@ async function init() {
       setTimeout(() => URL.revokeObjectURL(url), 1500);
     });
   }
+
+  renderSelectedSkillInputs();
 
   refreshPolySkillAdapters().catch(() => { });
 

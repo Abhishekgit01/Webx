@@ -783,16 +783,27 @@
             <h2 id="polyskill-title">PolySkill (Self-Healing Agent)</h2>
             <span class="tag" id="polyskill-trust-badge">PolicyGate + Ed25519 Verified</span>
           </div>
-          <div class="action-row" style="gap:8px;margin-bottom:8px;">
+          <div class="action-row" style="gap:6px;margin-bottom:6px;">
+            <select id="polyskill-skill-select" aria-label="Select PolySkill" style="flex:1;">
+              <option value="shopping-cheapest-under">🛒 Cheapest Under Budget</option>
+              <option value="video-search-play">▶ Video Search &amp; Play</option>
+              <option value="docs-research-brief">📚 Docs &amp; Wiki Deep-Dive</option>
+              <option value="github-top-repo">🐙 GitHub Top Repo</option>
+              <option value="safe-form-guard">🛡 Safe Form Guard (PolicyGate)</option>
+            </select>
+            <button class="btn-secondary" id="polyskill-open-demo-btn" type="button" title="Open supported site">Open Demo Site ↗</button>
+          </div>
+          <p class="field-note" id="polyskill-cap-strip" style="font-size:11px;margin:0 0 8px 0;">Domains: * | Actions: search, sort, open_result | PII: None | Ed25519 + PolicyGate</p>
+          <div class="action-row" id="polyskill-dynamic-inputs" style="gap:8px;margin-bottom:8px;">
             <input id="polyskill-item-input" type="text" value="headphones" placeholder="Item (e.g. headphones)" aria-label="Skill item" style="flex:2;" />
-            <input id="polyskill-budget-input" type="number" value="5000" placeholder="Budget" aria-label="Max budget" style="flex:1;max-width:110px;" />
+            <input id="polyskill-budget-input" type="number" value="10000" placeholder="Budget" aria-label="Max budget" style="flex:1;max-width:110px;" />
           </div>
           <div class="action-row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
             <button class="btn-primary" id="polyskill-run-btn" type="button">Run Skill</button>
             <button class="btn-secondary" id="polyskill-record-btn" type="button">Record Demo</button>
             <button class="btn-secondary" id="polyskill-compile-btn" type="button" disabled>Stop &amp; Compile</button>
             <button class="btn-secondary" id="polyskill-selftest-btn" type="button" disabled>Self-Test &amp; Save</button>
-            <button class="btn-secondary" id="polyskill-export-btn" type="button" disabled>Export SKILL.md</button>
+            <button class="btn-secondary" id="polyskill-export-btn" type="button">Export SKILL.md</button>
           </div>
           <div class="action-row" id="polyskill-stats-strip" style="gap:10px;font-size:12px;margin-bottom:8px;flex-wrap:wrap;">
             <span>Model Calls: <strong id="polyskill-model-calls">0</strong></span>

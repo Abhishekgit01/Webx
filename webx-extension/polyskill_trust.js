@@ -7,11 +7,46 @@
 
   const DEFAULT_MANIFESTS = {
     cheapest_under: {
-      id: "cheapest_under",
+      id: "shopping-cheapest-under",
       allowedDomains: ["*"],
       allowedActions: ["search", "sort", "open_result", "read_snapshot", "dismiss_consent"],
       piiFields: [],
-      consequentialActions: ["pay", "purchase", "checkout", "place order", "buy now", "delete", "remove", "submit", "login"],
+      consequentialActions: ["buy", "pay", "purchase", "checkout", "place order", "buy now", "cart", "order", "delete", "remove", "submit", "login"],
+    },
+    "shopping-cheapest-under": {
+      id: "shopping-cheapest-under",
+      allowedDomains: ["*"],
+      allowedActions: ["search", "sort", "open_result", "read_snapshot", "dismiss_consent"],
+      piiFields: [],
+      consequentialActions: ["buy", "pay", "purchase", "checkout", "place order", "buy now", "cart", "order", "delete", "remove", "submit", "login"],
+    },
+    "video-search-play": {
+      id: "video-search-play",
+      allowedDomains: ["youtube.com", "www.youtube.com", "m.youtube.com", "127.0.0.1", "localhost"],
+      allowedActions: ["search", "open_video", "read_snapshot", "dismiss_consent"],
+      piiFields: [],
+      consequentialActions: ["subscribe", "delete", "remove", "buy", "pay", "checkout", "login"],
+    },
+    "docs-research-brief": {
+      id: "docs-research-brief",
+      allowedDomains: ["en.wikipedia.org", "wikipedia.org", "developer.mozilla.org", "docs.python.org", "127.0.0.1", "localhost"],
+      allowedActions: ["search", "open_article", "read_snapshot", "dismiss_consent"],
+      piiFields: [],
+      consequentialActions: ["edit", "delete", "login", "submit", "pay"],
+    },
+    "github-top-repo": {
+      id: "github-top-repo",
+      allowedDomains: ["github.com", "www.github.com", "127.0.0.1", "localhost"],
+      allowedActions: ["search", "sort", "open_repo", "read_snapshot", "dismiss_consent"],
+      piiFields: [],
+      consequentialActions: ["delete", "fork", "star", "merge", "push", "login", "submit"],
+    },
+    "safe-form-guard": {
+      id: "safe-form-guard",
+      allowedDomains: ["*"],
+      allowedActions: ["fill_safe_fields", "guard_submit", "read_snapshot", "dismiss_consent"],
+      piiFields: [],
+      consequentialActions: ["pay", "purchase", "checkout", "place order", "buy now", "delete", "remove", "submit", "send", "login"],
     },
   };
 
@@ -109,7 +144,7 @@
   function domainAllowed(allowedDomains, site) {
     const list = Array.isArray(allowedDomains) ? allowedDomains : [];
     if (list.includes("*")) return true;
-    const host = String(site || "").toLowerCase();
+    const host = String(site || "").toLowerCase().split(":")[0];
     return list.some((d) => {
       const pat = String(d || "").toLowerCase().trim();
       return pat && (host === pat || host.endsWith(`.${pat}`));
@@ -122,8 +157,8 @@
     return words.some((w) => low.includes(String(w).toLowerCase()));
   }
 
-  function enforceCapability(manifest, { site = "", action = "", targetName = "", targetRole = "", piiFieldsRequested = [] } = {}) {
-    const mf = manifest || DEFAULT_MANIFESTS.cheapest_under;
+  function enforceCapability(manifest, { site = "", action = "", targetName = "", targetRole = "", piiFieldsRequested = [], skill = "" } = {}) {
+    const mf = manifest || DEFAULT_MANIFESTS[skill] || DEFAULT_MANIFESTS.cheapest_under;
     if (!domainAllowed(mf.allowedDomains, site)) {
       return { allowed: false, reason: "domain_not_allowed", guardianPinRequired: false };
     }

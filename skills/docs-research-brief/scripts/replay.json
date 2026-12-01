@@ -1,0 +1,12 @@
+{
+  "name": "docs-research-brief",
+  "steps": ["search(topic)", "open_article(topic)"],
+  "params": { "topic": "Transformer architecture" },
+  "manifest": {
+    "id": "docs-research-brief",
+    "allowedDomains": ["en.wikipedia.org", "wikipedia.org", "developer.mozilla.org", "docs.python.org"],
+    "allowedActions": ["search", "open_article", "read_snapshot", "dismiss_consent"],
+    "piiFields": [],
+    "consequentialActions": ["edit", "delete", "login", "submit", "pay"]
+  }
+}

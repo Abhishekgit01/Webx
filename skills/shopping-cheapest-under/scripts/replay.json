@@ -1,0 +1,12 @@
+{
+  "name": "shopping-cheapest-under",
+  "steps": ["search(item)", "sort(price_asc)", "open_result(price <= budget)"],
+  "params": { "item": "headphones", "budget": 10000 },
+  "manifest": {
+    "id": "shopping-cheapest-under",
+    "allowedDomains": ["*"],
+    "allowedActions": ["search", "sort", "open_result", "read_snapshot", "dismiss_consent"],
+    "piiFields": [],
+    "consequentialActions": ["buy", "pay", "purchase", "checkout", "place order", "buy now", "cart", "order", "delete", "remove", "submit", "login"]
+  }
+}
