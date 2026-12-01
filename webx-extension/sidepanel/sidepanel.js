@@ -2653,6 +2653,7 @@ function bindEvents() {
     passphrase: "",
     data: null,
   };
+  window.__webxVaultState = vaultState;
 
   function readProfileFromInputs() {
     const profile = {};
@@ -2696,6 +2697,7 @@ function bindEvents() {
     if (badge) badge.textContent = vaultState.unlocked ? "Unlocked" : "Locked";
     if (btn) btn.textContent = vaultState.unlocked ? "Lock" : "Unlock";
   }
+  window.__webxUpdateVaultLockUi = updateVaultLockUi;
 
   async function persistEncryptedVaultIfActive() {
     if (!vaultState.unlocked || !vaultState.passphrase || !vaultState.data || typeof WebxVault === "undefined") {
@@ -5147,11 +5149,12 @@ async function init() {
       }
       if (panel) panel.hidden = !active;
     }
-    if (name === "vault" && !vaultState.data && chrome.storage && chrome.storage.local) {
+    const vs = window.__webxVaultState;
+    if (name === "vault" && vs && !vs.data && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get("webxEncryptedVault").then((st) => {
-        if (st && st.webxEncryptedVault && !vaultState.data) {
-          vaultState.unlocked = false;
-          updateVaultLockUi();
+        if (st && st.webxEncryptedVault && !vs.data) {
+          vs.unlocked = false;
+          if (typeof window.__webxUpdateVaultLockUi === "function") window.__webxUpdateVaultLockUi();
         }
       }).catch(() => { });
     }

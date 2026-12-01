@@ -415,8 +415,8 @@
     const langBtn = document.createElement("button");
     langBtn.type = "button";
     langBtn.className = "cin-btn";
-    const meta = global.__webxI18n && typeof global.__webxI18n.getMeta === "function"
-      ? global.__webxI18n.getMeta(currentLang)
+    const meta = window.__webxI18n && typeof window.__webxI18n.getMeta === "function"
+      ? window.__webxI18n.getMeta(currentLang)
       : { badge: currentLang.toUpperCase() };
     langBtn.textContent = meta.badge;
     langBtn.addEventListener("click", () => {
@@ -427,18 +427,18 @@
     const stopBtn = document.createElement("button");
     stopBtn.type = "button";
     stopBtn.className = "cin-btn";
-    stopBtn.textContent = (global.__webxI18n && global.__webxI18n.t("stop_esc")) || "✕ Stop (Esc)";
+    stopBtn.textContent = (window.__webxI18n && window.__webxI18n.t("stop_esc")) || "✕ Stop (Esc)";
     stopBtn.addEventListener("click", stop);
 
     rightGrp.appendChild(langBtn);
-    if (global.__webxNarratedDiagram && typeof global.__webxNarratedDiagram.hasProcessStructure === "function" && global.__webxNarratedDiagram.hasProcessStructure()) {
+    if (window.__webxNarratedDiagram && typeof window.__webxNarratedDiagram.hasProcessStructure === "function" && window.__webxNarratedDiagram.hasProcessStructure()) {
       const diagBtn = document.createElement("button");
       diagBtn.type = "button";
       diagBtn.className = "cin-btn";
-      diagBtn.textContent = (global.__webxI18n && global.__webxI18n.t("diagram_toggle")) || "Diagram";
+      diagBtn.textContent = (window.__webxI18n && window.__webxI18n.t("diagram_toggle")) || "Diagram";
       diagBtn.addEventListener("click", () => {
         stop();
-        global.__webxNarratedDiagram.openFromPage("explain", { lang: currentLang });
+        window.__webxNarratedDiagram.openFromPage("explain", { lang: currentLang });
       });
       rightGrp.appendChild(diagBtn);
     }
