@@ -117,6 +117,7 @@ def _filter_candidates(
 
     is_appliance_query = any(k in q_low for k in ("washing machine", "washer", "fridge", "refrigerator", "laptop", "tv"))
     accessory_re = re.compile(r"\b(cover|stand|trolley|inlet\s*pipe|drain\s*pipe|hose|descaler|detergent|filter|cleaner|bracket)\b", re.I)
+    mini_washer_re = re.compile(r"\b(mini|portable|folding|foldable|usb\s*power|travel|bucket)\b", re.I)
 
     prices = sorted(_parse_num(it.get("price_num") or it.get("priceValue") or it.get("price")) for it in items)
     valid_prices = [p for p in prices if p > 0]
@@ -124,14 +125,25 @@ def _filter_candidates(
 
     qualifying: list[dict[str, Any]] = []
     excluded: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, float]] = set()
 
     for it in items:
         title = str(it.get("title") or "")
+        site_low = str(it.get("site") or "").lower()
         price_val = _parse_num(it.get("price_num") or it.get("priceValue") or it.get("price"))
+        dedup_key = (site_low, title[:45].lower(), price_val)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
         reason = None
         code = None
 
-        if is_appliance_query and accessory_re.search(title) and not any(k in title.lower() for k in ("washing machine", "refrigerator", "laptop")):
+        is_main_appliance = any(
+            k in title.lower()
+            for k in ("washing machine", "washer", "top load", "front load", "semi automatic", "semi-automatic", "fully automatic", "refrigerator", "laptop")
+        )
+        if is_appliance_query and accessory_re.search(title) and not is_main_appliance and (price_val <= 0 or median_p <= 0 or price_val < 0.35 * median_p):
             code = "accessory"
             reason = "Accessory / spare part rather than main product"
         elif q_cap_kg is not None:
@@ -141,6 +153,9 @@ def _filter_candidates(
                 if abs(t_cap - q_cap_kg) > 1.5:
                     code = "wrong_capacity"
                     reason = f"Capacity mismatch (query ~{q_cap_kg:g} kg, item {t_cap:g} kg)"
+            elif q_cap_kg >= 4.0 and mini_washer_re.search(title):
+                code = "mini_washer"
+                reason = f"Mini / portable washer (does not match {q_cap_kg:g} kg query)"
 
         if reason is None and len(valid_prices) >= 4 and median_p > 0 and price_val > 0:
             if price_val < 0.22 * median_p or price_val > 3.5 * median_p:

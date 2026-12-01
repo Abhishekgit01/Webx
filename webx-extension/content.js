@@ -1983,33 +1983,39 @@
     const parsed = parsePrice(priceRaw, metaCurrency());
     if (!parsed) return null;
 
-    const heading = card.querySelector("h2 a span, h2 a, h2, .KzDlHZ, .wjcEIp, h1, h3, h4, a[title], a");
-    const title = clampText(
+    let heading = null;
+    for (const hSel of ["h2 a span", "h2 a", "h2", ".KzDlHZ", ".wjcEIp", "a[title]", "h1", "h3", "h4"]) {
+      heading = card.querySelector(hSel);
+      if (heading) break;
+    }
+    let title = clampText(
       (heading && (heading.getAttribute("title") || heading.innerText || heading.textContent)) || txt,
-      160
+      140
     );
+    title = title.replace(/^Add to Compare\s*/i, "").trim();
     if (!title) return null;
 
-    // Rating: check aria-label / .a-icon-alt / Flipkart rating pill first, then text
+    // Rating: check aria-label / .a-icon-alt / Flipkart rating pill first, then text (avoiding BEE "5 Star" energy labels)
     let rating = null;
-    const ratingEl = card.querySelector("[aria-label*='out of 5'], .a-icon-alt, ._3LWZlK, .XQDdHH, [data-testid*='rating']");
+    const ratingEl = card.querySelector("[aria-label*='out of 5'], .a-icon-alt, .XQDdHH, ._3LWZlK, [data-testid*='rating']");
     const ratingAria = ratingEl ? (ratingEl.getAttribute("aria-label") || ratingEl.textContent || "") : "";
-    const rm = ratingAria.match(/(\d(?:\.\d)?)\s*(?:out of 5|\/\s*5|stars?)?/i) || txt.match(ratingRe);
+    const rm = ratingAria.match(/^(\d(?:\.\d)?)\s*(?:out of 5|\/\s*5)?/i) || txt.match(/(\d\.\d)\s*(?:out of 5|\/\s*5|\u2605)/i) || txt.match(ratingRe);
     if (rm) {
       const rv = Number.parseFloat(rm[1]);
-      if (Number.isFinite(rv) && rv >= 0 && rv <= 5) rating = rv;
+      if (Number.isFinite(rv) && rv > 0 && rv <= 5) rating = rv;
     }
 
-    // Review count: check Amazon review count link / aria-label / Flipkart ._2_R_DZ / text
+    // Review count: match explicit "Ratings/Reviews" count first so rating digits never concatenate
     let reviewCount = null;
-    const revEl = card.querySelector("a[href*='#customerReviews'] span, span.a-size-base.s-underline-text, [aria-label*='ratings'], ._2_R_DZ, .Wphh3N");
+    const revEl = card.querySelector("a[href*='#customerReviews'] span, span.a-size-base.s-underline-text, [aria-label*='ratings'], .Wphh3N, ._2_R_DZ");
     const revRaw = revEl ? (revEl.getAttribute("aria-label") || revEl.textContent || "") : "";
-    const revNumM = revRaw.match(/(\d[\d,]*)/);
-    if (revNumM) {
-      reviewCount = Number.parseInt(revNumM[1].replace(/,/g, ""), 10);
-    } else {
-      const revTxtM = txt.match(reviewsRe) || txt.match(/\b\d\.\d\s*\((\d[\d,]*)\)/);
-      if (revTxtM) reviewCount = Number.parseInt(revTxtM[1].replace(/,/g, ""), 10);
+    const revExplicit = revRaw.match(/(\d[\d,]*)\s*(?:Ratings?|Reviews?)/i) || txt.match(reviewsRe);
+    if (revExplicit) {
+      reviewCount = Number.parseInt(revExplicit[1].replace(/,/g, ""), 10);
+    } else if (revRaw) {
+      const revClean = revRaw.replace(/^\d\.\d\s*/, "");
+      const revNumM = revClean.match(/(\d[\d,]*)/);
+      if (revNumM) reviewCount = Number.parseInt(revNumM[1].replace(/,/g, ""), 10);
     }
 
     const bought = parseBoughtCount(txt);
@@ -2069,8 +2075,18 @@
 
   function extractListingCards(maxCards = 60) {
     const priceRe = /(?:US\$|\$|£|€|₹|¥|Rs\.?\s?|INR\s?)\s?\d[\d.,]*/i;
-    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?|\u2605)/i;
+    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|\u2605)/i;
     const reviewsRe = /\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b/i;
+
+    const seenKeys = new Set();
+    const pushUnique = (item, node, cards, els) => {
+      if (!item) return;
+      const key = `${item.title.slice(0, 48).toLowerCase()}::${item.priceValue}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      els.push(node);
+      cards.push(item);
+    };
 
     // 1. Amazon & Flipkart structured search-result cards first
     const structuredSelectors = [
@@ -2085,11 +2101,7 @@
         const cards = [];
         const els = [];
         for (const node of nodes.slice(0, maxCards)) {
-          const item = extractCardQuality(node, cards.length, priceRe, ratingRe, reviewsRe);
-          if (item) {
-            els.push(node);
-            cards.push(item);
-          }
+          pushUnique(extractCardQuality(node, cards.length, priceRe, ratingRe, reviewsRe), node, cards, els);
         }
         if (cards.length >= 2) {
           lastCardElements = els;
@@ -2156,40 +2168,55 @@
     });
   }
 
+  function readCartBadgeCount() {
+    const badge = document.querySelector(".shopping_cart_badge, [data-test='shopping-cart-badge'], .cart-count, #cart-count");
+    if (!badge) return 0;
+    const n = Number.parseInt(String(badge.textContent || "").replace(/\D+/g, ""), 10);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function snapshotElementState(el) {
+    if (!el) return {};
+    return {
+      text: String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim(),
+      ariaPressed: el.getAttribute ? el.getAttribute("aria-pressed") : null,
+      ariaChecked: el.getAttribute ? el.getAttribute("aria-checked") : null,
+      checked: typeof el.checked === "boolean" ? el.checked : null,
+      cartBadge: readCartBadgeCount(),
+      url: location.href,
+    };
+  }
+
   async function performAccessibilityAction(payload) {
     const action = String((payload && payload.action) || "").toLowerCase();
     const ref = String((payload && payload.ref) || "");
     const targetRole = String((payload && payload.targetRole) || "").toLowerCase();
     const targetName = String((payload && payload.targetName) || "").toLowerCase();
     const nearbyText = String((payload && payload.nearbyText) || "").toLowerCase();
+    const instruction = String((payload && payload.instruction) || "");
     const index = payload && payload.index !== undefined ? payload.index : undefined;
     const value = payload && payload.value !== undefined && payload.value !== null ? String(payload.value) : "";
 
-    const beforeSnap = getAccessibilitySnapshot(50);
-    const urlBefore = location.href;
-
-    // Rebuild element map immediately before each action
     const resolver = window.__webxTargetResolver;
-    let el = null;
-    let healed = false;
-    let resolveErr = null;
-
-    if (resolver && typeof resolver.buildElementMap === "function") {
-      const freshMap = resolver.buildElementMap(document, isVisible, 80);
-      const res = resolver.resolveElementFromMap(
-        freshMap,
-        { index, ref, targetRole, targetName, nearbyText },
-        location.href
-      );
-      if (res.ok) {
-        el = res.el;
-        healed = Boolean(res.healed);
-      } else {
-        resolveErr = res;
+    const resolveFresh = () => {
+      if (resolver && typeof resolver.buildElementMap === "function") {
+        const freshMap = resolver.buildElementMap(document, isVisible, 80);
+        const res = resolver.resolveElementFromMap(
+          freshMap,
+          { index, ref, targetRole, targetName, nearbyText, instruction },
+          location.href
+        );
+        return { res, snapLen: freshMap.length, first5: freshMap.slice(0, 5).map((e) => e.name || `(${e.role})`) };
       }
-    } else {
-      el = ref ? document.querySelector(`[data-webx-ref="${CSS.escape(ref)}"]`) : null;
-    }
+      const fallbackEl = ref ? document.querySelector(`[data-webx-ref="${CSS.escape(ref)}"]`) : null;
+      return { res: fallbackEl ? { ok: true, el: fallbackEl, healed: false } : { ok: false }, snapLen: 0, first5: [] };
+    };
+
+    const beforeSnap = getAccessibilitySnapshot(50);
+    const firstResolve = resolveFresh();
+    let el = firstResolve.res.ok ? firstResolve.res.el : null;
+    let healed = Boolean(firstResolve.res.healed);
+    const resolveErr = firstResolve.res.ok ? null : firstResolve.res;
 
     if (!el) {
       return {
@@ -2203,30 +2230,97 @@
       };
     }
 
-    let observedValue = "";
-    if (action === "fill" || action === "select") {
-      el.focus();
-      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : (el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype);
-      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-      if (setter) setter.call(el, value);
-      else el.value = value;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      observedValue = String(el.value || "");
-    } else if (action === "click") {
-      el.click();
-      await new Promise((r) => setTimeout(r, 120));
+    const executeAndVerify = async (targetEl) => {
+      const beforeState = snapshotElementState(targetEl);
+      const snap0 = getAccessibilitySnapshot(50);
+      const snap0Str = JSON.stringify(snap0);
+      let observedValue = "";
+
+      if (action === "fill" || action === "select") {
+        targetEl.focus();
+        const proto = targetEl.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : (targetEl.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype);
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+        if (setter) setter.call(targetEl, value);
+        else targetEl.value = value;
+        targetEl.dispatchEvent(new Event("input", { bubbles: true }));
+        targetEl.dispatchEvent(new Event("change", { bubbles: true }));
+        observedValue = String(targetEl.value || "");
+        const okFill = observedValue === value;
+        return {
+          verified: okFill,
+          observedValue,
+          urlChanged: location.href !== beforeState.url,
+          beforeBadge: beforeState.cartBadge,
+          afterBadge: readCartBadgeCount(),
+          afterSnap: getAccessibilitySnapshot(50),
+        };
+      }
+
+      if (action === "click") {
+        targetEl.click();
+        const deadline = Date.now() + 1500;
+        let verified = false;
+        let afterSnap = snap0;
+        let afterState = beforeState;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 100));
+          afterState = snapshotElementState(targetEl);
+          afterSnap = getAccessibilitySnapshot(50);
+          const urlChanged = afterState.url !== beforeState.url;
+          const elChanged = (
+            afterState.text !== beforeState.text ||
+            afterState.ariaPressed !== beforeState.ariaPressed ||
+            afterState.ariaChecked !== beforeState.ariaChecked ||
+            afterState.checked !== beforeState.checked ||
+            afterState.cartBadge !== beforeState.cartBadge
+          );
+          const dialogOpen = Boolean(document.querySelector("dialog[open], [role='dialog']"));
+          if (urlChanged || elChanged || dialogOpen || JSON.stringify(afterSnap) !== snap0Str) {
+            verified = true;
+            break;
+          }
+        }
+        return {
+          verified,
+          observedValue,
+          urlChanged: afterState.url !== beforeState.url,
+          beforeBadge: beforeState.cartBadge,
+          afterBadge: afterState.cartBadge,
+          afterSnap,
+        };
+      }
+
+      return { verified: true, observedValue, urlChanged: false, beforeBadge: beforeState.cartBadge, afterBadge: beforeState.cartBadge, afterSnap: snap0 };
+    };
+
+    let attempt = await executeAndVerify(el);
+    if (!attempt.verified && action === "click") {
+      // Retry once with a freshly re-resolved target
+      const retryResolve = resolveFresh();
+      if (retryResolve.res.ok && retryResolve.res.el) {
+        el = retryResolve.res.el;
+        healed = healed || Boolean(retryResolve.res.healed);
+        attempt = await executeAndVerify(el);
+      }
     }
 
-    const afterSnap = getAccessibilitySnapshot(50);
-    const urlChanged = location.href !== urlBefore;
-    let verified = true;
-    if (action === "fill" || action === "select") {
-      verified = observedValue === value;
-    } else if (action === "click") {
-      verified = urlChanged || JSON.stringify(beforeSnap) !== JSON.stringify(afterSnap) || Boolean(document.querySelector("dialog[open], [role='dialog']"));
-    }
-    return { ok: true, verified, healed, observedValue, urlChanged, snapshot: afterSnap };
+    const resolvedTag = String(el.tagName || "").toLowerCase();
+    const resolvedRole = String(el.getAttribute("role") || resolvedTag).toLowerCase();
+    const resolvedText = String(el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
+
+    return {
+      ok: Boolean(attempt.verified),
+      verified: Boolean(attempt.verified),
+      healed,
+      observedValue: attempt.observedValue,
+      urlChanged: attempt.urlChanged,
+      beforeBadge: attempt.beforeBadge,
+      afterBadge: attempt.afterBadge,
+      url: location.href,
+      resolvedTarget: { tag: resolvedTag, role: resolvedRole, text: resolvedText },
+      snapshot: attempt.afterSnap,
+      error: attempt.verified ? undefined : `Click on ${resolvedTag} '${resolvedText}' had no observable effect within 1.5s`,
+    };
   }
 
   // --- Step 4 Feature A: Task Mode ---

@@ -930,7 +930,7 @@
   let currentData = null;
   let lastRenderedData = null;
   let hiddenByUser = false;
-  let sortState = { key: "priceValue", asc: true };
+  let sortState = { key: "score", asc: false };
   let filterInStock = false;
   let filterStructured = false;
   let priceWeight = 50;
@@ -1413,10 +1413,11 @@
       const thead = document.createElement("thead");
       const headTr = document.createElement("tr");
       const cols = [
-        ["Retailer", "host"],
+        ["Rank", "rank"],
+        ["Product", "title"],
         ["Price", "priceValue"],
-        ["Avail.", "availability"],
-        ["Conf.", "confidence"],
+        ["Rating (reviews)", "rating"],
+        ["Score", "score"],
         ["Tab", null],
       ];
       for (const [label, key] of cols) {
@@ -1425,7 +1426,7 @@
         if (key) {
           th.setAttribute("data-k", key);
           th.addEventListener("click", () => {
-            sortState = { key, asc: sortState.key === key ? !sortState.asc : true };
+            sortState = { key, asc: sortState.key === key ? !sortState.asc : (key === "priceValue" || key === "rank") };
             renderContent();
           });
         }
@@ -1437,23 +1438,44 @@
       table.appendChild(tbody);
       let rows = currentData.items.filter((item) => {
         if (filterInStock && item.availability === "OutOfStock") return false;
-        if (filterStructured && item.confidence !== "high") return false;
+        if (filterStructured && item.confidence !== "high" && !item.rating) return false;
         return true;
+      });
+      const validPrices = rows.map((r) => Number(r.price_num || r.priceValue || 0)).filter((p) => p > 0);
+      const minP = validPrices.length ? Math.min(...validPrices) : 1;
+      const pw = priceWeight / 100;
+      rows = rows.map((r) => {
+        const baseScore = Number(r.score || r.valueIndex || 50);
+        const pVal = Number(r.price_num || r.priceValue || 0);
+        const pNorm = pVal > 0 ? Math.min(100, (minP / pVal) * 100) : 50;
+        return { ...r, _dynScore: Math.round(baseScore * (1 - pw * 0.65) + pNorm * (pw * 0.65)) };
       });
       rows.sort((a, b) => {
         if (sortState.key === "priceValue") {
-          const na = typeof a.priceValue === "number" ? a.priceValue : Infinity;
-          const nb = typeof b.priceValue === "number" ? b.priceValue : Infinity;
+          const na = Number(a.price_num || a.priceValue || Infinity);
+          const nb = Number(b.price_num || b.priceValue || Infinity);
           return sortState.asc ? na - nb : nb - na;
+        }
+        if (sortState.key === "rating") {
+          const ra = Number(a.rating || 0);
+          const rb = Number(b.rating || 0);
+          return sortState.asc ? ra - rb : rb - ra;
+        }
+        if (sortState.key === "rank" || sortState.key === "score") {
+          return (b._dynScore || 0) - (a._dynScore || 0);
         }
         return sortState.asc
           ? String(a[sortState.key] || "").localeCompare(String(b[sortState.key] || ""))
           : String(b[sortState.key] || "").localeCompare(String(a[sortState.key] || ""));
       });
 
-      for (const item of rows) {
+      rows.forEach((item, idx) => {
         const tr = document.createElement("tr");
-        for (const val of [item.host || item.title || "—", item.price || "couldn't read", item.availability || "Unknown", item.confidence || "none"]) {
+        const ratText = item.rating
+          ? `★ ${Number(item.rating).toFixed(1)} (${Number(item.review_count || item.reviewCount || 0).toLocaleString()})`
+          : "no rating on card";
+        const prodText = `[${item.site || item.host || "Web"}] ${String(item.title || "—").slice(0, 44)}`;
+        for (const val of [`#${idx + 1}`, prodText, item.price || "couldn't read", ratText, `${item._dynScore}/100`]) {
           const td = document.createElement("td");
           td.textContent = val;
           tr.appendChild(td);
@@ -1478,7 +1500,7 @@
         tdBtn.appendChild(openBtn);
         tr.appendChild(tdBtn);
         tbody.appendChild(tr);
-      }
+      });
 
       body.appendChild(table);
       tray.appendChild(body);
