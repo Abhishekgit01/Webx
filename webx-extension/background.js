@@ -1760,6 +1760,12 @@ async function handleMessage(message, sender) {
     "circle:followup",
     "circle:searchCompare",
     "table:openSheets",
+    "ambient:runSuggestion",
+    "voice:execute",
+    "voice:transcribe",
+    "video:seek",
+    "hopper:push",
+    "context:runPrimary",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
