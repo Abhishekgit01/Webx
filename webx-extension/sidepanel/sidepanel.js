@@ -5212,6 +5212,22 @@ async function init() {
     if (typeof window.__webxRenderProactiveCtx === "function") window.__webxRenderProactiveCtx();
     if ($("page-brief-title")) $("page-brief-title").textContent = t("page_brief");
     if ($("refresh-brief-btn")) $("refresh-brief-btn").textContent = t("refresh_brief");
+    const moreToolsSpan = document.querySelector("#more-tools-dropdown summary span");
+    if (moreToolsSpan) moreToolsSpan.textContent = t("more_tools");
+    if ($("memory-title")) $("memory-title").textContent = t("local_web_memory");
+    if ($("memory-clear-btn")) $("memory-clear-btn").textContent = t("clear_local_memory");
+    if ($("memory-query-input")) $("memory-query-input").placeholder = t("memory_placeholder");
+    if ($("memory-search-btn")) $("memory-search-btn").textContent = t("search_btn");
+    if ($("dropzone-title")) $("dropzone-title").textContent = t("dropzone_title");
+    const dzTag = document.querySelector("#dropzone-card .card-head .tag");
+    if (dzTag) dzTag.textContent = t("local_zero_cloud");
+    const dzHint = document.querySelector("#dropzone-area .field-note");
+    if (dzHint) dzHint.textContent = t("dropzone_hint");
+    if ($("dropzone-autofill-btn")) $("dropzone-autofill-btn").textContent = t("autofill_active_form");
+    if ($("dropzone-mindmap-btn")) $("dropzone-mindmap-btn").textContent = t("turn_into_mindmap");
+    if ($("dropzone-explain-btn")) $("dropzone-explain-btn").textContent = t("explain_juno_mira");
+    const allToolsSpan = document.querySelector("#all-tools-dropdown summary span");
+    if (allToolsSpan) allToolsSpan.textContent = t("all_tools");
     if ($("state-label") && $("state-pill") && $("state-pill").dataset.state === "idle") {
       $("state-label").textContent = t("status_ready");
     }
