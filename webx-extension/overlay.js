@@ -2707,76 +2707,156 @@
         if (capEl && cap) { capEl.hidden = false; capEl.textContent = cap; }
       });
 
-      // Interrupt any active speech immediately when user presses the voice button
+      // Interrupt any active speech immediately when user presses the voice button / Shift+PageUp
       try {
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       } catch (_e) { }
 
+      const activeMic = micBtnRef || (ambientEl && ambientEl.querySelector(".ambient-mic-btn"));
+
+      // If already recording via MediaRecorder -> stop now & transcribe immediately
+      if (ambientState.listening && ambientState.mediaRecorder && ambientState.mediaRecorder.state === "recording") {
+        try { ambientState.mediaRecorder.stop(); } catch (_e) { }
+        return true;
+      }
       if (ambientState.listening && ambientState.recognition) {
         try { ambientState.recognition.stop(); } catch (_e) { }
         ambientState.listening = false;
-        if (micBtnRef) micBtnRef.setAttribute("data-listening", "false");
+        if (activeMic) activeMic.setAttribute("data-listening", "false");
         setProg(100, "Voice paused");
         return false;
       }
 
-      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!Recognition) {
-        chrome.runtime.sendMessage({ __webx: true, type: "sidepanel:open", intent: "voice_copilot" }).catch(() => { });
-        setProg(100, "Opening Webx Voice Co-Pilot…");
-        return true;
-      }
-
-      try {
-        const rec = new Recognition();
-        ambientState.recognition = rec;
-        ambientState.listening = true;
-        if (micBtnRef) micBtnRef.setAttribute("data-listening", "true");
-        rec.lang = "en-US";
-        rec.continuous = false;
-        rec.interimResults = true;
-        let finalText = "";
-        setProg(20, "Listening… speak now");
-        rec.onresult = (ev) => {
-          let interim = "";
-          for (let k = ev.resultIndex; k < ev.results.length; k += 1) {
-            if (ev.results[k].isFinal) finalText += `${ev.results[k][0].transcript} `;
-            else interim += ev.results[k][0].transcript;
-          }
-          const preview = `${finalText}${interim}`.trim();
-          if (preview) setProg(45, `“${preview}”`);
-        };
-        rec.onend = () => {
-          ambientState.listening = false;
-          ambientState.recognition = null;
-          if (micBtnRef) micBtnRef.setAttribute("data-listening", "false");
-          const utt = finalText.trim();
-          if (!utt) {
-            setProg(100, "No speech detected");
-            return;
-          }
-          setProg(70, `Running: “${utt}”`);
-          chrome.runtime.sendMessage(
-            { __webx: true, type: "voice:execute", payload: { utterance: utt } },
-            (res) => {
-              const pill = (res && res.action_pill) || "✓ Done";
-              const spoken = (res && res.spoken_reply) || "";
-              setProg(100, `100% · ${pill}`, spoken);
-              if (spoken && "speechSynthesis" in window) {
-                try {
-                  window.speechSynthesis.cancel();
-                  window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
-                } catch (_e) { }
-              }
+      const executeSpoken = (utt) => {
+        if (!utt) {
+          setProg(100, "No speech detected — tap 🎙️ or Shift+PgUp to try again");
+          return;
+        }
+        setProg(70, `Running: “${utt}”`);
+        chrome.runtime.sendMessage(
+          { __webx: true, type: "voice:execute", payload: { utterance: utt } },
+          (res) => {
+            const pill = (res && res.action_pill) || "✓ Done";
+            const spoken = (res && res.spoken_reply) || "";
+            setProg(100, `100% · ${pill}`, spoken);
+            if (spoken && "speechSynthesis" in window) {
+              try {
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
+              } catch (_e) { }
             }
-          );
-        };
-        rec.start();
-        return true;
-      } catch (_e) {
-        ambientState.listening = false;
-        return false;
-      }
+          }
+        );
+      };
+
+      const startLocalWhisperVoice = async () => {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          setProg(100, "Mic unavailable on this page");
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const chunks = [];
+          const rec = new MediaRecorder(stream);
+          ambientState.mediaRecorder = rec;
+          ambientState.listening = true;
+          if (activeMic) activeMic.setAttribute("data-listening", "true");
+          setProg(25, "Listening… (Shift+PgUp or pause to send)");
+
+          let vadRaf = 0;
+          let audioCtx = null;
+          const cleanupStream = () => {
+            if (vadRaf) cancelAnimationFrame(vadRaf);
+            if (audioCtx) audioCtx.close().catch(() => { });
+            try { stream.getTracks().forEach((t) => t.stop()); } catch (_e) { }
+            ambientState.listening = false;
+            ambientState.mediaRecorder = null;
+            if (activeMic) activeMic.setAttribute("data-listening", "false");
+          };
+
+          rec.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+          rec.onstop = () => {
+            cleanupStream();
+            if (!chunks.length) {
+              executeSpoken("");
+              return;
+            }
+            setProg(55, "Transcribing locally…");
+            const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const dataUrl = String(reader.result || "");
+              const b64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : "";
+              if (!b64) {
+                executeSpoken("");
+                return;
+              }
+              chrome.runtime.sendMessage(
+                { __webx: true, type: "voice:transcribe", payload: { audioBase64: b64, mimeType: blob.type || "audio/webm" } },
+                (tr) => {
+                  if (tr && tr.ok && tr.text) {
+                    executeSpoken(tr.text);
+                  } else {
+                    setProg(100, (tr && tr.error) || "Start bridge_server.py for local Whisper STT");
+                  }
+                }
+              );
+            };
+            reader.readAsDataURL(blob);
+          };
+
+          rec.start(250);
+
+          // RMS silence-detection VAD (auto-stops 1.2s after speech ends, max 10s)
+          try {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const src = audioCtx.createMediaStreamSource(stream);
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 512;
+            src.connect(analyser);
+            const buf = new Uint8Array(analyser.fftSize);
+            let heardSpeech = false;
+            let silenceStart = 0;
+            const startedAt = Date.now();
+            const tick = () => {
+              if (!ambientState.listening || rec.state !== "recording") return;
+              analyser.getByteTimeDomainData(buf);
+              let sum = 0;
+              for (let k = 0; k < buf.length; k += 1) {
+                const v = (buf[k] - 128) / 128;
+                sum += v * v;
+              }
+              const rms = Math.sqrt(sum / buf.length);
+              const now = Date.now();
+              if (rms > 0.025) {
+                heardSpeech = true;
+                silenceStart = 0;
+              } else if (heardSpeech) {
+                if (!silenceStart) silenceStart = now;
+                if (now - silenceStart > 1200) {
+                  rec.stop();
+                  return;
+                }
+              } else if (now - startedAt > 9000) {
+                rec.stop();
+                return;
+              }
+              vadRaf = requestAnimationFrame(tick);
+            };
+            vadRaf = requestAnimationFrame(tick);
+          } catch (_e) { }
+        } catch (_err) {
+          ambientState.listening = false;
+          if (activeMic) activeMic.setAttribute("data-listening", "false");
+          setProg(100, "Mic permission denied — allow mic for this site");
+        }
+      };
+
+      // Use MediaRecorder + Local Whisper directly (works reliably in Brave without Google STT)
+      startLocalWhisperVoice();
+      return true;
     },
 
     renderSelectionMicroPill: (rect, selectedText) => {

@@ -1858,6 +1858,8 @@ async function handleMessage(message, sender) {
       return detectAndBroadcastPageContext(payload && payload.tabId);
     case "ambient:runSuggestion":
       return runAmbientSuggestion(payload || {}, sender);
+    case "voice:transcribe":
+      return transcribeAudioBase64(payload || {});
     case "voice:execute":
       return executeVoiceCommand(payload || {});
     case "context:runPrimary": {
@@ -6751,6 +6753,30 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
     spoken_reply: spokenReply,
     receipt: logged.receipt,
   };
+}
+
+async function transcribeAudioBase64(payload = {}) {
+  const b64 = String(payload.audioBase64 || "");
+  if (!b64) return { ok: false, error: "Empty audio payload" };
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const resp = await fetch("http://127.0.0.1:8766/stt", {
+      method: "POST",
+      headers: { "content-type": String(payload.mimeType || "audio/webm") },
+      body: bytes,
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.ok) {
+      return { ok: false, error: (data && data.error) || `STT HTTP ${resp.status}` };
+    }
+    return { ok: true, text: String(data.text || "").trim() };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err || "STT bridge unavailable") };
+  }
 }
 
 log("info", "Service worker ready");

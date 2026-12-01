@@ -5390,6 +5390,7 @@ async function init() {
       rec.maxAlternatives = 1;
       let finalText = "";
       let fellBack = false;
+      const startedAt = Date.now();
 
       rec.onresult = (event) => {
         let interim = "";
@@ -5404,7 +5405,7 @@ async function init() {
 
       rec.onerror = (ev) => {
         const reason = (ev && ev.error) || "";
-        if (reason === "network" || reason === "service-not-allowed") {
+        if (reason === "network" || reason === "service-not-allowed" || reason === "not-allowed" || reason === "audio-capture") {
           fellBack = true;
           stopJarvisListening();
           startOfflineVadRecording();
@@ -5417,6 +5418,10 @@ async function init() {
         const text = finalText.trim();
         if (text) {
           handleJarvisUtterance(text);
+        } else if (Date.now() - startedAt < 1500) {
+          // Brave blocks Google Speech API and ends immediately -> use local Whisper
+          fellBack = true;
+          startOfflineVadRecording();
         } else {
           setTimeout(() => {
             if (jarvis.active && jarvis.state === "listening") startJarvisListening();

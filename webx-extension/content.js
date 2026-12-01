@@ -3891,7 +3891,9 @@
   function detectAmbientContext(openTabCount = 1) {
     const videoEl = document.querySelector("video");
     const isYt = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(location.href);
-    const hasVideo = Boolean(videoEl || isYt);
+    const vRect = videoEl ? videoEl.getBoundingClientRect() : null;
+    const hasRealVideo = Boolean(videoEl && ((vRect && vRect.width >= 200 && vRect.height >= 120) || (videoEl.duration && videoEl.duration > 15)));
+    const hasVideo = Boolean(isYt || hasRealVideo);
     const hasCaptions = Boolean(
       document.querySelector("track[kind='captions'], track[kind='subtitles'], .ytp-subtitles-button[aria-pressed='true']") || isYt
     );
@@ -3989,6 +3991,14 @@
       scheduleAmbientDetect(400);
     }
     window.addEventListener("popstate", () => scheduleAmbientDetect(400), { passive: true });
+    window.addEventListener("keydown", (e) => {
+      if (e.shiftKey && e.key === "PageUp" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        if (window.__webxOverlay && typeof window.__webxOverlay.toggleAmbientVoice === "function") {
+          window.__webxOverlay.toggleAmbientVoice();
+        }
+      }
+    }, true);
     let lastAmbientUrl = location.href;
     setInterval(() => {
       if (location.href !== lastAmbientUrl) {
