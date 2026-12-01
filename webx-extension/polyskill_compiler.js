@@ -80,8 +80,25 @@
           (ev.after && ev.before && ev.after.url && ev.before.url && ev.after.url !== ev.before.url)
         );
         const t = ev.target || {};
+        if (t.tag === "form" || t.nameAttr === "crid" || t.nameAttr === "sprefix" || t.type === "hidden") continue;
         const tLabel = t.name || t.text || t.ariaLabel || t.placeholder || t.id || t.role || "control";
         if ((act === "type" || act === "input") && ev.target && ev.value !== undefined) {
+          const prevStep = customSteps[customSteps.length - 1];
+          const pt = prevStep && prevStep.target;
+          const sameTarget = pt && (
+            (pt.id && t.id && pt.id === t.id) ||
+            (pt.nameAttr && t.nameAttr && pt.nameAttr === t.nameAttr) ||
+            (pt.placeholder && t.placeholder && pt.placeholder === t.placeholder) ||
+            (pt.name && t.name && pt.name === t.name)
+          );
+          if (prevStep && prevStep.op === "custom_type" && sameTarget) {
+            customParams[prevStep.paramKey] = String(ev.value);
+            prevStep.value = String(ev.value);
+            prevStep.label = `Type "${String(ev.value).slice(0, 30)}" into ${tLabel}`;
+            prevStep.expectedUrlChange = prevStep.expectedUrlChange || expectedUrlChange;
+            summaryParts[summaryParts.length - 1] = `${customSteps.length}. Type "${String(ev.value).slice(0, 30)}"`;
+            continue;
+          }
           inputCount += 1;
           const pk = `input_${inputCount}`;
           customParams[pk] = String(ev.value);
@@ -99,7 +116,7 @@
           summaryParts.push(`${customSteps.length}. Click "${tLabel}"`);
         } else if ((act === "submit" || act === "key") && ev.target) {
           const prevStep = customSteps[customSteps.length - 1];
-          if (prevStep && (prevStep.op === "custom_submit" || (prevStep.op === "custom_click" && Math.abs((ev.ts || 0) - (evs[i - 1]?.ts || 0)) < 350))) {
+          if (prevStep && (prevStep.op === "custom_submit" || (prevStep.op === "custom_click" && Math.abs((ev.ts || 0) - (evs[i - 1]?.ts || 0)) < 1000))) {
             continue;
           }
           const label = `Submit "${tLabel}"`;

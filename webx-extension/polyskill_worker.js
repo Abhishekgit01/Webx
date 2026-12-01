@@ -123,6 +123,15 @@
     });
   }
 
+  const recLocks = new Map();
+  function withRecLock(tabId, fn) {
+    const key = tabId || "global";
+    const prev = recLocks.get(key) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    recLocks.set(key, next);
+    return next;
+  }
+
   async function sendToTab(tabId, type, payload = {}) {
     return await chrome.tabs.sendMessage(tabId, { __webx: true, type, payload });
   }
@@ -432,18 +441,20 @@
       case "polyskill:demoAppendEvent": {
         const recTabId = (sender && sender.tab && sender.tab.id) || tabId;
         if (!recTabId) return { ok: false, error: "no_active_tab" };
-        const recKey = `polyskill_recording_${recTabId}`;
-        const d = await chrome.storage.local.get(recKey);
-        const rec = (d && d[recKey]) || { active: true, tabId: recTabId, narration: "", events: [] };
-        if (payload && payload.event) {
-          if (payload.event.replaceLastInput && rec.events.length && rec.events[rec.events.length - 1].kind === "input") {
-            rec.events[rec.events.length - 1] = payload.event;
-          } else {
-            rec.events.push(payload.event);
+        return await withRecLock(recTabId, async () => {
+          const recKey = `polyskill_recording_${recTabId}`;
+          const d = await chrome.storage.local.get(recKey);
+          const rec = (d && d[recKey]) || { active: true, tabId: recTabId, narration: "", events: [] };
+          if (payload && payload.event) {
+            if (payload.event.replaceLastInput && rec.events.length && rec.events[rec.events.length - 1].kind === "input") {
+              rec.events[rec.events.length - 1] = payload.event;
+            } else {
+              rec.events.push(payload.event);
+            }
           }
-        }
-        await chrome.storage.local.set({ [recKey]: rec });
-        return { ok: true, count: rec.events.length };
+          await chrome.storage.local.set({ [recKey]: rec });
+          return { ok: true, count: rec.events.length };
+        });
       }
       case "polyskill:stopAndCompile":
       case "polyskill:demoStopAndCompile": {
@@ -558,17 +569,19 @@
 
   chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     if (!changeInfo || changeInfo.status !== "complete" || !tab || !tab.url) return;
-    const recKey = `polyskill_recording_${tabId}`;
-    const d = await chrome.storage.local.get(recKey).catch(() => null);
-    const rec = d && d[recKey];
-    if (!rec || !rec.active) return;
-    const last = rec.events[rec.events.length - 1];
-    if (tab.url !== rec.startUrl && (!last || last.kind !== "navigate" || last.url !== tab.url)) {
-      rec.events.push({ kind: "navigate", url: tab.url, title: tab.title || "", ts: Date.now() });
-      await chrome.storage.local.set({ [recKey]: rec }).catch(() => { });
-    }
-    await ensurePolySkillContent(tabId);
-    await sendToTab(tabId, "polyskill:demoResume", { narration: rec.narration || "", events: rec.events }).catch(() => { });
+    await withRecLock(tabId, async () => {
+      const recKey = `polyskill_recording_${tabId}`;
+      const d = await chrome.storage.local.get(recKey).catch(() => null);
+      const rec = d && d[recKey];
+      if (!rec || !rec.active) return;
+      const last = rec.events[rec.events.length - 1];
+      if (tab.url !== rec.startUrl && (!last || last.kind !== "navigate" || last.url !== tab.url)) {
+        rec.events.push({ kind: "navigate", url: tab.url, title: tab.title || "", ts: Date.now() });
+        await chrome.storage.local.set({ [recKey]: rec }).catch(() => { });
+      }
+      await ensurePolySkillContent(tabId);
+      await sendToTab(tabId, "polyskill:demoResume", { narration: rec.narration || "", events: rec.events }).catch(() => { });
+    });
   });
 
   root.__webxPolySkillWorker = { handleMessage, runOrchestrated, getAdapters, setAdapters, clearSiteAdapter, getRunState };

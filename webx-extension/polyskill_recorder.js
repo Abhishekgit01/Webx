@@ -10,9 +10,28 @@
   let mo = null;
   let pendingMutations = 0;
   let onEventCb = null;
+  let lastSubmitTrigger = { ts: 0, form: null };
 
   function norm(s) {
     return String(s || "").replace(/\s+/g, " ").trim();
+  }
+
+  function isUserTrusted(ev) {
+    return Boolean(ev && (ev.isTrusted || root.__POLYSKILL_ALLOW_UNTRUSTED_TEST__ === true));
+  }
+
+  function isHiddenOrInvisible(el) {
+    if (!el || el.nodeType !== 1) return true;
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "input" && (el.getAttribute("type") || "").toLowerCase() === "hidden") return true;
+    if (el.hidden || el.getAttribute("aria-hidden") === "true") return true;
+    try {
+      const cs = root.getComputedStyle ? root.getComputedStyle(el) : null;
+      if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") === 0)) return true;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (rect && (rect.width <= 0 || rect.height <= 0)) return true;
+    } catch (_e) {}
+    return false;
   }
 
   function isWebxOwnElement(el, ev) {
@@ -78,8 +97,20 @@
 
   function nearbyTextOf(el) {
     if (!el || !el.closest) return "";
-    const box = el.closest("label,li,article,tr,div,form");
-    return box ? norm(box.textContent).slice(0, 100) : "";
+    const box = el.closest("label,li,article,tr");
+    return box ? norm(box.textContent).slice(0, 80) : "";
+  }
+
+  function conciseTextOf(el, tag) {
+    if (!el || tag === "select" || tag === "form" || tag === "input" || tag === "textarea") return "";
+    try {
+      if (el.querySelector && el.querySelector("select, form")) {
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll("select, form, script, style, [hidden]").forEach((n) => n.remove());
+        return norm(clone.textContent).slice(0, 60);
+      }
+    } catch (_e) {}
+    return norm(el.innerText || el.textContent).slice(0, 60);
   }
 
   function semanticTarget(el) {
@@ -105,8 +136,8 @@
     const id = norm(el.id);
     const lbl = id && document.querySelector ? norm((document.querySelector(`label[for="${id.replace(/"/g, '\\"')}"]`) || {}).textContent) : "";
     const wrapLbl = el.closest && el.closest("label") ? norm(el.closest("label").textContent) : "";
-    const text = norm(el.innerText || el.textContent).slice(0, 80);
-    const name = ariaLabel || lbl || placeholder || text || title || (tag === "select" ? wrapLbl : "") || nameAttr || id;
+    const text = conciseTextOf(el, tag);
+    const name = ariaLabel || title || lbl || placeholder || text || (tag === "select" ? wrapLbl : "") || id || nameAttr;
     const hrefPath = tag === "a" && el.getAttribute("href") ? cleanHrefPath(el.getAttribute("href")) : "";
     const testId = norm(el.getAttribute("data-testid") || el.getAttribute("data-test-id"));
     const clsStr = typeof el.className === "string" ? el.className : "";
@@ -149,6 +180,7 @@
     if (!a || !b) return false;
     if (a.id && b.id && a.id === b.id) return true;
     if (a.nameAttr && b.nameAttr && a.nameAttr === b.nameAttr && a.tag === b.tag) return true;
+    if (a.placeholder && b.placeholder && a.placeholder === b.placeholder) return true;
     if (a.cssSelector && b.cssSelector && a.cssSelector === b.cssSelector) return true;
     return a.role === b.role && a.name === b.name;
   }
@@ -165,7 +197,7 @@
 
   function recordEvent(kind, el, extra = {}, ev = null) {
     if (!recording || !el) return;
-    if (isWebxOwnElement(el, ev)) return;
+    if (isWebxOwnElement(el, ev) || isHiddenOrInvisible(el)) return;
     const before = snapshotSummary();
     const target = semanticTarget(el);
     const mutBefore = pendingMutations;
@@ -225,28 +257,36 @@
   }
 
   function onClick(ev) {
+    if (!isUserTrusted(ev)) return;
     const target = resolveClickTarget(ev);
-    if (!target || isWebxOwnElement(target, ev)) return;
+    if (!target || isWebxOwnElement(target, ev) || isHiddenOrInvisible(target)) return;
     const tag = (target.tagName || "").toLowerCase();
+    if (tag === "form") return;
     const ty = tag === "input" ? (target.getAttribute("type") || "text").toLowerCase() : "";
     if (tag === "textarea" || tag === "select" || (tag === "input" && !["submit", "button", "reset", "checkbox", "radio"].includes(ty))) {
       return; // Focusing a text input or select shouldn't emit a spurious click before typing/selecting
+    }
+    const form = target.form || (target.closest && target.closest("form")) || null;
+    if (form && (ty === "submit" || tag === "button" || target.getAttribute("type") === "submit")) {
+      lastSubmitTrigger = { ts: Date.now(), form };
     }
     recordEvent("click", target, { action: "click" }, ev);
   }
 
   function onInput(ev) {
+    if (!isUserTrusted(ev)) return;
     const el = ev.target;
-    if (!el || el.nodeType !== 1) return;
+    if (!el || el.nodeType !== 1 || isHiddenOrInvisible(el)) return;
     const tag = (el.tagName || "").toLowerCase();
     const ty = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
-    if (tag === "select" || ["checkbox", "radio"].includes(ty)) return;
+    if (tag === "select" || ["checkbox", "radio", "hidden"].includes(ty)) return;
     recordEvent("input", el, { action: "type", value: el.value !== undefined ? String(el.value) : "" }, ev);
   }
 
   function onChange(ev) {
+    if (!isUserTrusted(ev)) return;
     const el = ev.target;
-    if (!el || el.nodeType !== 1) return;
+    if (!el || el.nodeType !== 1 || isHiddenOrInvisible(el)) return;
     const tag = (el.tagName || "").toLowerCase();
     if (tag === "select") {
       const optText = el.selectedIndex >= 0 && el.options[el.selectedIndex] ? norm(el.options[el.selectedIndex].textContent) : "";
@@ -254,23 +294,41 @@
       return;
     }
     const ty = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
-    if (tag === "textarea" || (tag === "input" && !["checkbox", "radio", "submit", "button", "reset"].includes(ty))) {
+    if (tag === "textarea" || (tag === "input" && !["checkbox", "radio", "submit", "button", "reset", "hidden"].includes(ty))) {
       recordEvent("input", el, { action: "type", value: el.value !== undefined ? String(el.value) : "" }, ev);
     }
   }
 
   function onSubmit(ev) {
+    if (!isUserTrusted(ev)) return;
     const form = ev.target && ev.target.closest ? ev.target.closest("form") : ev.target;
+    if (form && lastSubmitTrigger.form === form && (Date.now() - lastSubmitTrigger.ts) < 800) {
+      return; // Suppress redundant form submit (and duplicate input flush) right after search/submit button click or Enter key
+    }
     if (form && form.querySelectorAll) {
-      form.querySelectorAll("input, textarea").forEach((inp) => { if (inp.value) flushPendingInput(inp, ev); });
+      form.querySelectorAll("input:not([type='hidden']), textarea").forEach((inp) => {
+        if (inp.value && !isHiddenOrInvisible(inp)) flushPendingInput(inp, ev);
+      });
+    }
+    if (form && form.tagName === "FORM") {
+      const submitBtn = form.querySelector && form.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"])');
+      if (submitBtn && !isHiddenOrInvisible(submitBtn)) {
+        recordEvent("submit", submitBtn, { action: "submit" }, ev);
+      }
+      return;
     }
     recordEvent("submit", ev.target, { action: "submit" }, ev);
   }
 
   function onKeydown(ev) {
+    if (!isUserTrusted(ev)) return;
     if (ev.key === "Enter") {
-      flushPendingInput(ev.target, ev);
-      recordEvent("key", ev.target, { action: "submit", key: "Enter" }, ev);
+      const el = ev.target;
+      if (isHiddenOrInvisible(el)) return;
+      flushPendingInput(el, ev);
+      const form = (el && el.form) || (el && el.closest && el.closest("form")) || null;
+      if (form) lastSubmitTrigger = { ts: Date.now(), form };
+      recordEvent("key", el, { action: "submit", key: "Enter" }, ev);
     }
   }
 

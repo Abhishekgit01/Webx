@@ -727,11 +727,24 @@ async function execStep(name, stepIdx, params, opts = {}) {
     return { status: 'navigating', preState, candidate: cand, adapters };
   }
 
+  function isTrulyVisible(el) {
+    if (!visible(el)) return false;
+    if (el.closest && el.closest('[aria-hidden="true"], [hidden]')) return false;
+    try {
+      const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+      if (parseFloat(cs.opacity || '1') === 0) return false;
+      const r = el.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0) return false;
+      if (r.right <= 0 || r.bottom <= 0) return false;
+    } catch (_e) { return false; }
+    return true;
+  }
+
   function findCustomTarget(doc, target) {
     if (!doc || !target) return null;
     const isHud = (el) => Boolean(el && el.closest && el.closest('[data-polyskill-overlay], [data-webx-ui], webx-hud, [id^="webx-"]'));
     const cands = [...doc.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]')]
-      .filter((el) => visible(el) && !isHud(el) && !isClearOrVoiceBtn(el));
+      .filter((el) => isTrulyVisible(el) && !isHud(el) && !isClearOrVoiceBtn(el));
     let cssHit = null;
     if (target.cssSelector) {
       try { cssHit = doc.querySelector(target.cssSelector); } catch (_e) { cssHit = null; }
@@ -779,10 +792,22 @@ async function execStep(name, stepIdx, params, opts = {}) {
       if (target.tag && tag === target.tag) s += 2;
       if (target.role && role && role === target.role) s += 2;
       if (cssHit && el === cssHit) s += 3;
+      if (s > 0) {
+        if (el.offsetParent !== null) s += 4;
+        try {
+          const r = el.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          if (cx >= 0 && cy >= 0 && cx <= (doc.defaultView.innerWidth || 2000) && cy <= (doc.defaultView.innerHeight || 2000)) {
+            const topAt = doc.elementFromPoint(cx, cy);
+            if (topAt && (topAt === el || el.contains(topAt) || topAt.contains(el))) s += 6;
+          }
+        } catch (_e) {}
+      }
       if (s > bestScore) { bestScore = s; bestEl = el; }
     }
     if (bestEl && bestScore >= 4) return { el: bestEl, level: 1, score: bestScore };
-    if (cssHit && visible(cssHit) && !isHud(cssHit)) return { el: cssHit, level: 2, score: 3 };
+    if (cssHit && isTrulyVisible(cssHit) && !isHud(cssHit)) return { el: cssHit, level: 2, score: 3 };
     return null;
   }
 
@@ -849,7 +874,17 @@ async function execStep(name, stepIdx, params, opts = {}) {
     const domChanged = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0) !== htmlBefore;
     const ariaAfter = `${candEl.getAttribute('aria-pressed') || ''}|${candEl.getAttribute('aria-expanded') || ''}|${Boolean(candEl.checked)}`;
     const stateChanged = ariaAfter !== ariaBefore;
-    if (urlChanged || domChanged || stateChanged || !cs.expectedUrlChange) {
+    const isNavLink = candEl.tagName === 'A' && Boolean(candEl.getAttribute('href')) && !String(candEl.getAttribute('href')).startsWith('#');
+    if (isNavLink && !urlChanged && !domChanged && !stateChanged) {
+      try {
+        const targetUrl = new URL(candEl.getAttribute('href'), beforeUrl);
+        if (targetUrl.origin === doc.defaultView.location.origin && !/^javascript:/i.test(targetUrl.protocol)) {
+          doc.defaultView.location.assign(targetUrl.href);
+          return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
+        }
+      } catch (_e) {}
+    }
+    if (urlChanged || domChanged || stateChanged || (!cs.expectedUrlChange && !isNavLink)) {
       return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: true, resolver: 'custom', level: cand.level, modelCalls: 0, control: lbl, detail: `Clicked "${lbl}"` } };
     }
     return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
@@ -1075,8 +1110,8 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
         level: (candidate && candidate.level) || 1,
         modelCalls: 0,
         control: lbl,
-        detail: urlChanged ? `Navigated to ${curUrl}` : 'custom_click_not_verified',
-        reason: urlChanged ? undefined : 'custom_click_not_verified',
+        detail: urlChanged ? `Navigated to ${curUrl}` : `custom_click_not_verified (url unchanged & DOM unchanged after clicking "${lbl}")`,
+        reason: urlChanged ? undefined : `custom_click_not_verified (url unchanged & DOM unchanged after clicking "${lbl}")`,
       },
     };
   }

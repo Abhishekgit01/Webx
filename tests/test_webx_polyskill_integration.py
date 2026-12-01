@@ -903,6 +903,112 @@ def test_custom_amazon_search_submit_allowed_and_consequential_blocked() -> None
         srv.shutdown()
 
 
+def test_amazon_noise_filtering_and_bestsellers_visible_link() -> None:
+    class _AmzNoiseHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return
+
+        def do_GET(self) -> None:
+            u = urlparse(self.path)
+            if u.path == "/s":
+                html = """<!doctype html><html><head><title>Amazon.in : headphones</title></head><body>
+                  <div id="hmenu-drawer" aria-hidden="true" style="position:fixed;left:-9999px;top:0;width:200px;height:200px;">
+                    <a href="/wrong-drawer-bestsellers">Best Sellers</a>
+                  </div>
+                  <nav style="padding:12px;"><a id="top-bestsellers" href="/gp/bestsellers">Best Sellers</a></nav>
+                  <div class="s-result-item"><h2>Basic Wired Headphones</h2><span class="a-price-whole">349</span></div>
+                </body></html>"""
+            elif u.path == "/gp/bestsellers":
+                html = """<!doctype html><html><head><title>Amazon.in Bestsellers</title></head><body>
+                  <h1>Amazon Bestsellers</h1>
+                </body></html>"""
+            else:
+                html = """<!doctype html><html><head><title>Amazon.in</title></head><body>
+                  <form role="search" action="/s" method="get" onsubmit="
+                    var c = document.getElementById('crid'); c.value='293GKICTRJU9T'; c.dispatchEvent(new Event('input', {bubbles:true}));
+                    var s = document.getElementById('sprefix'); s.value='headphones,aps,321'; s.dispatchEvent(new Event('input', {bubbles:true}));
+                  ">
+                    <select aria-label="Search in"><option>All Categories</option><option>Alexa Skills</option><option>Electronics</option></select>
+                    <input id="twotabsearchtextbox" name="k" type="text" aria-label="Search Amazon.in" placeholder="Search Amazon.in" />
+                    <input id="crid" name="crid" type="hidden" value="" />
+                    <input id="sprefix" name="sprefix" type="hidden" value="" />
+                    <button id="nav-search-submit-button" type="submit" aria-label="Go">Go</button>
+                  </form>
+                </body></html>"""
+            b = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _AmzNoiseHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_amz_noise_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in ("/usr/bin/brave", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/google/chrome/google-chrome"):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found"
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=["--headless=new", f"--disable-extensions-except={EXT_DIR}", f"--load-extension={EXT_DIR}"],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+                    ext_id = sw.url.split("/")[2]
+
+                    app_page = ctx.new_page()
+                    app_page.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+
+                    sp = ctx.new_page()
+                    sp.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+                    sp.locator("#quick-skills-btn").click()
+
+                    sp.locator("#polyskill-record-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').includes('Recording on 127.0.0.1')",
+                        timeout=5000,
+                    )
+                    app_page.fill("#twotabsearchtextbox", "headphones")
+                    with app_page.expect_navigation(wait_until="domcontentloaded"):
+                        app_page.click("#nav-search-submit-button")
+                    app_page.wait_for_timeout(150)
+                    with app_page.expect_navigation(wait_until="domcontentloaded"):
+                        app_page.click("#top-bestsellers")
+                    app_page.wait_for_timeout(150)
+
+                    sp.locator("#polyskill-compile-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').startsWith('Compiled:')",
+                        timeout=5000,
+                    )
+                    draft = sp.evaluate("async () => (await chrome.storage.local.get('webx_polyskill_draft_v1')).webx_polyskill_draft_v1")
+                    assert [s["op"] for s in draft["steps"]] == ["custom_type", "custom_click", "custom_click"], f"Unexpected steps: {draft['steps']}"
+                    assert "crid" not in json.dumps(draft) and "sprefix" not in json.dumps(draft) and "Alexa Skills" not in json.dumps(draft)
+
+                    sp.locator("#polyskill-selftest-btn").click()
+                    sp.wait_for_function(
+                        "() => { const t = document.getElementById('polyskill-run-status')?.textContent || ''; return t.includes('Self-test passed') || t.includes('Self-test failed'); }",
+                        timeout=12000,
+                    )
+                    st_text = sp.locator("#polyskill-run-status").inner_text()
+                    assert "Self-test passed & saved!" in st_text, f"Unexpected self-test status: {st_text}"
+                    assert app_page.url.endswith("/gp/bestsellers"), f"Expected /gp/bestsellers, got {app_page.url}"
+                    assert sp.locator("#polyskill-skill-select").input_value().startswith("custom-")
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     test_voice_router_polyskill_triggers()
     test_webx_extension_polyskill_end_to_end()
@@ -912,4 +1018,5 @@ if __name__ == "__main__":
     test_polyskill_worker_compile_disconnect_and_restricted_url()
     test_arbitrary_custom_workflow_and_policy_halt()
     test_custom_amazon_search_submit_allowed_and_consequential_blocked()
+    test_amazon_noise_filtering_and_bestsellers_visible_link()
     print("PASS: webx-extension PolySkill integration (UI + cold->warm + Ed25519 + PolicyGate + Voice)")
