@@ -84,6 +84,7 @@
         "scamshield_scanner.js",
         "diagram_schema.js",
         "narrated_diagram.js",
+        "target_resolver.js",
         "overlay.js",
         "content.js"
       ],

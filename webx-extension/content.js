@@ -2134,58 +2134,88 @@
     return best;
   }
 
-  function performAccessibilityAction(payload) {
+  function waitForPageSettle(timeoutMs = 3000, quietMs = 300) {
+    return new Promise((resolve) => {
+      let timer = null;
+      let obs = null;
+      const done = () => {
+        if (timer) clearTimeout(timer);
+        if (obs) { try { obs.disconnect(); } catch (_e) {} }
+        resolve({ ok: true, settled: true, url: location.href });
+      };
+      const bump = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(done, quietMs);
+      };
+      if (document.body && typeof MutationObserver === "function") {
+        obs = new MutationObserver(bump);
+        obs.observe(document.body, { childList: true, subtree: true, attributes: true });
+      }
+      bump();
+      setTimeout(done, timeoutMs);
+    });
+  }
+
+  async function performAccessibilityAction(payload) {
     const action = String((payload && payload.action) || "").toLowerCase();
     const ref = String((payload && payload.ref) || "");
     const targetRole = String((payload && payload.targetRole) || "").toLowerCase();
     const targetName = String((payload && payload.targetName) || "").toLowerCase();
+    const nearbyText = String((payload && payload.nearbyText) || "").toLowerCase();
+    const index = payload && payload.index !== undefined ? payload.index : undefined;
     const value = payload && payload.value !== undefined && payload.value !== null ? String(payload.value) : "";
 
     const beforeSnap = getAccessibilitySnapshot(50);
     const urlBefore = location.href;
 
-    let el = ref ? document.querySelector(`[data-webx-ref="${CSS.escape(ref)}"]`) : null;
+    // Rebuild element map immediately before each action
+    const resolver = window.__webxTargetResolver;
+    let el = null;
     let healed = false;
-    if (!el || !isVisible(el)) {
-      // E3 similarity fallback by role + accessible name
-      let bestScore = 0;
-      for (const cand of document.querySelectorAll("button, a[href], input, select, textarea, [role='button'], [role='textbox'], [role='combobox']")) {
-        if (!isVisible(cand)) continue;
-        const cTag = cand.tagName.toLowerCase();
-        const cRole = (cand.getAttribute("role") || (cTag === "a" ? "link" : cTag)).toLowerCase();
-        const cName = (
-          cand.getAttribute("aria-label") ||
-          cand.innerText ||
-          cand.getAttribute("placeholder") ||
-          cand.getAttribute("name") ||
-          cand.value ||
-          ""
-        ).replace(/\s+/g, " ").trim().toLowerCase();
-        let score = 0;
-        if (targetRole && cRole === targetRole) score += 0.35;
-        if (targetName && cName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName))) score += 0.65;
-        if (score > bestScore) {
-          bestScore = score;
-          el = cand;
-        }
+    let resolveErr = null;
+
+    if (resolver && typeof resolver.buildElementMap === "function") {
+      const freshMap = resolver.buildElementMap(document, isVisible, 80);
+      const res = resolver.resolveElementFromMap(
+        freshMap,
+        { index, ref, targetRole, targetName, nearbyText },
+        location.href
+      );
+      if (res.ok) {
+        el = res.el;
+        healed = Boolean(res.healed);
+      } else {
+        resolveErr = res;
       }
-      if (bestScore >= 0.45 && el) healed = true;
-      else el = null;
+    } else {
+      el = ref ? document.querySelector(`[data-webx-ref="${CSS.escape(ref)}"]`) : null;
     }
 
     if (!el) {
-      return { ok: false, verified: false, error: `Target not found (${targetRole} '${targetName}')` };
+      return {
+        ok: false,
+        verified: false,
+        error: (resolveErr && resolveErr.error) || `Target not found (${targetRole} '${targetName}', snapshot_size=${beforeSnap.length}, url=${location.href})`,
+        index: resolveErr ? resolveErr.index : index,
+        snapshot_size: resolveErr ? resolveErr.snapshot_size : beforeSnap.length,
+        url: location.href,
+        first_5_labels: resolveErr ? resolveErr.first_5_labels : beforeSnap.slice(0, 5).map((s) => s.name),
+      };
     }
 
     let observedValue = "";
     if (action === "fill" || action === "select") {
       el.focus();
-      el.value = value;
+      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : (el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype);
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(el, value);
+      else el.value = value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       observedValue = String(el.value || "");
     } else if (action === "click") {
       el.click();
+      await new Promise((r) => setTimeout(r, 120));
     }
 
     const afterSnap = getAccessibilitySnapshot(50);
@@ -2873,6 +2903,8 @@
         return { ok: true, pong: true, url: location.href, top: TOP };
       case "a11y:snapshot":
         return { ok: true, snapshot: getAccessibilitySnapshot((payload && payload.limit) || 50) };
+      case "a11y:waitSettle":
+        return waitForPageSettle((payload && payload.timeoutMs) || 3000, (payload && payload.quietMs) || 300);
       case "a11y:act":
         return performAccessibilityAction(payload || {});
       case "a11y:heal":
@@ -4302,14 +4334,31 @@
       : { decision: "allow", matched_rule: "fallback_allow", reason: "Allowed." };
   }
 
-  function triggerNumberedClick(num) {
+  function triggerNumberedClick(num, labelHint = "") {
     if (!numberedActive) toggleNumberedClickMode();
-    const idx = Number(num) - 1;
-    const target = idx >= 0 && idx < numberedTargets.length ? numberedTargets[idx] : null;
+    const rawNum = Number(num);
+    // Support both 0-based index 0 (maps to 0) and 1-based UI badge numbers (1..N -> 0..N-1)
+    const idx = rawNum === 0 ? 0 : rawNum - 1;
+    let target = (Number.isInteger(idx) && idx >= 0 && idx < numberedTargets.length) ? numberedTargets[idx] : null;
+    if (!target && labelHint && window.__webxTargetResolver) {
+      const freshMap = window.__webxTargetResolver.buildElementMap(document, isVisible, 80);
+      const res = window.__webxTargetResolver.resolveElementFromMap(freshMap, { index: rawNum, targetName: labelHint }, location.href);
+      if (res.ok) target = res.el;
+    }
     numberedActive = false;
     numberedDigits = "";
     if (window.__webxSuperpowersUI) window.__webxSuperpowersUI.clearClickNumbers();
-    if (!target) return { ok: false, error: `Target #${num} not found` };
+    if (!target) {
+      const first5 = numberedTargets.slice(0, 5).map((el) => String(el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim());
+      return {
+        ok: false,
+        error: `Target #${num} not found (snapshot_size=${numberedTargets.length}, url=${location.href}, first_5_labels=[${first5.join(" | ")}])`,
+        index: num,
+        snapshot_size: numberedTargets.length,
+        url: location.href,
+        first_5_labels: first5,
+      };
+    }
     const label = String(target.innerText || target.textContent || target.value || target.getAttribute("aria-label") || target.getAttribute("title") || "").replace(/\s+/g, " ").trim();
     const decision = numberedClickPolicyDecision(target, label);
     if (decision.decision !== "allow") {

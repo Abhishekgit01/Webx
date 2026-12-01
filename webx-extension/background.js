@@ -537,7 +537,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT, frame
 async function injectContentScript(tabId, frameId = null) {
   try {
     const target = frameId === null ? { tabId } : { tabId, frameIds: [frameId] };
-    await chrome.scripting.executeScript({ target, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "diagram_schema.js", "narrated_diagram.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "diagram_schema.js", "narrated_diagram.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "target_resolver.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -2071,6 +2071,13 @@ async function handleMessage(message, sender) {
       return followUpCircleExplain(payload || {});
     case "circle:searchCompare":
       return circleSearchCompare(payload || {});
+    case "circle:webSearch": {
+      const q = String((payload && payload.query) || "").trim();
+      if (!q) return { ok: false, error: "Empty search query" };
+      const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+      const created = await chrome.tabs.create({ url, active: true }).catch(() => null);
+      return { ok: Boolean(created), tabId: created && created.id, url };
+    }
     case "tabs:organize":
       return organizeCurrentWindowTabs(payload || {});
     case "tabs:focusGroup":
@@ -2723,14 +2730,21 @@ async function executeLoopFromCursor(approvedStepId = null) {
       await ensureContentScript(tabId);
       const actRes = await sendToTab(tabId, "a11y:act", {
         action: step.action,
+        index: step.index,
         ref: step.ref,
         targetRole: step.target_role,
         targetName: step.target_name,
+        nearbyText: step.nearby_text || step.description || "",
         value: resolvedVal,
       }, 5000);
-      verified = Boolean(actRes && actRes.verified);
+      verified = Boolean(actRes && actRes.ok && actRes.verified);
       healed = Boolean(actRes && actRes.healed);
       detail = verified ? "read-back verified" : (actRes && actRes.error) || "read-back failed";
+      if (actRes && actRes.urlChanged) {
+        await waitForTabLoad(tabId, 4000).catch(() => { });
+        await ensureContentScript(tabId).catch(() => { });
+        await sendToTab(tabId, "a11y:waitSettle", { quietMs: 300, timeoutMs: 3000 }, 3500).catch(() => { });
+      }
     }
 
     step.status = verified ? "verified" : "failed";
@@ -5307,6 +5321,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
     kind: "ui",
   };
   let out = null;
+  const activeLang = await getActiveLang().catch(() => "en");
   await withKeepAlive(async () => {
     try {
       const ctrl = new AbortController();
@@ -5320,6 +5335,7 @@ async function callBridgeVisionExplain({ imageBase64, prompt = "", selectedText 
             prompt: prompt || "",
             selected_text: selectedText || "",
             surrounding_context: surroundingContext || "",
+            lang: activeLang,
           }),
           signal: ctrl.signal,
         });
