@@ -537,7 +537,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT, frame
 async function injectContentScript(tabId, frameId = null) {
   try {
     const target = frameId === null ? { tabId } : { tabId, frameIds: [frameId] };
-    await chrome.scripting.executeScript({ target, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "diagram_schema.js", "narrated_diagram.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "target_resolver.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target, files: ["i18n.js", "policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "scam_rules_data.js", "scamshield_scanner.js", "diagram_schema.js", "narrated_diagram.js", "compare_ui.js", "explain_visuals.js", "dry_run.js", "prereq_graph.js", "target_resolver.js", "voice_clicker.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1987,6 +1987,19 @@ async function handleMessage(message, sender) {
       return transcribeAudioBase64(payload || {});
     case "voice:speak":
       return synthesizeVoiceBase64(payload || {});
+    case "voice:resolveTarget": {
+      try {
+        const resp = await fetch("http://127.0.0.1:8766/voice/resolve-target", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload || {}),
+        });
+        const data = await resp.json().catch(() => null);
+        return data || { ok: false, id: null };
+      } catch (_e) {
+        return { ok: false, id: null };
+      }
+    }
     case "prereq:extract":
     case "prereq:explain":
     case "prereq:graph":
@@ -5300,8 +5313,8 @@ async function cropPngDataUrl(fullDataUrl, rect, dpr = 1) {
     const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(rect.height * scaleY)));
 
     const maxEdge = Math.max(sw, sh);
-    const maxDim = 512;
-    // Upscale tiny selections (< 160px) cleanly so gemma3:4b can read small words/labels
+    const maxDim = 1024;
+    // Upscale tiny selections (< 160px) cleanly so vision model / OCR can read small words/labels
     const scale = maxEdge < 160 ? Math.min(2.5, 224 / maxEdge) : Math.min(1, maxDim / maxEdge);
     const cw = Math.max(1, Math.round(sw * scale));
     const ch = Math.max(1, Math.round(sh * scale));
@@ -5421,8 +5434,8 @@ async function logCircleToSearchReceipt({ title, prompt, vision }) {
     policyDecision: "allow",
     providerCalls: [{
       capability: "vision",
-      provider: "ollama",
-      model: "gemma3:4b",
+      provider: (vision && vision.provider) || "ollama",
+      model: (vision && vision.model) || "gemma3:4b",
       local: true,
     }],
     details: { prompt: String(prompt || "").slice(0, 120), kind: (vision && vision.kind) || "image" },
@@ -7472,25 +7485,81 @@ async function executeVoiceCommand(payload = {}) {
         } else if (cmd === "circle_search") {
           await startCircleSearch({ pageUrl: activeUrl });
           actionPill = "✓ Circle-to-Search active";
-        } else if (cmd === "scroll_down" || cmd === "scroll_up") {
-          await sendToTab(activeTab.id, "page:scroll", { direction: cmd === "scroll_up" ? "up" : "down" }, 2500);
-          actionPill = cmd === "scroll_up" ? "✓ Scrolled up" : "✓ Scrolled down";
+        } else if (cmd === "scroll_down" || cmd === "scroll_up" || cmd === "scroll_top" || cmd === "scroll_bottom") {
+          const dir = cmd === "scroll_up" ? "up" : (cmd === "scroll_top" ? "top" : (cmd === "scroll_bottom" ? "bottom" : "down"));
+          await sendToTab(activeTab.id, "page:scroll", { direction: dir }, 2500);
+          actionPill = `✓ Scrolled ${dir}`;
         } else if (cmd === "go_back") {
           await chrome.tabs.goBack(activeTab.id).catch(() => { });
           actionPill = "✓ Went back";
+        } else if (cmd === "go_forward") {
+          await chrome.tabs.goForward(activeTab.id).catch(() => { });
+          actionPill = "✓ Went forward";
+        } else if (cmd === "refresh_page") {
+          await chrome.tabs.reload(activeTab.id).catch(() => { });
+          actionPill = "✓ Refreshed page";
+        } else if (cmd === "new_tab") {
+          await chrome.tabs.create({ active: true }).catch(() => { });
+          actionPill = "✓ Opened new tab";
+        } else if (cmd === "close_tab") {
+          await chrome.tabs.remove(activeTab.id).catch(() => { });
+          actionPill = "✓ Closed tab";
+        } else if (cmd === "next_tab" || cmd === "prev_tab") {
+          const curIdx = allTabs.findIndex((t) => t.id === activeTab.id);
+          if (allTabs.length > 1 && curIdx >= 0) {
+            const nextIdx = cmd === "next_tab" ? (curIdx + 1) % allTabs.length : (curIdx - 1 + allTabs.length) % allTabs.length;
+            await chrome.tabs.update(allTabs[nextIdx].id, { active: true }).catch(() => { });
+          }
+          actionPill = cmd === "next_tab" ? "✓ Next tab" : "✓ Previous tab";
+        } else if (cmd === "switch_tab") {
+          const q = String(params.query || "").toLowerCase();
+          const matchTab = allTabs.find((t) => (`${t.title || ""} ${t.url || ""}`).toLowerCase().includes(q));
+          if (matchTab) {
+            await chrome.tabs.update(matchTab.id, { active: true }).catch(() => { });
+            actionPill = `✓ Switched to ${(matchTab.title || q).slice(0, 24)}`;
+          } else {
+            actionPill = "! Tab not found";
+            spokenReply = `Could not find an open tab matching ${params.query || "that"}.`;
+          }
         } else if (cmd === "show_numbers") {
-          await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleNumbers", payload: {} });
+          await sendToTab(activeTab.id, "voice:showNumbers", {}, 3000).catch(() => { });
           actionPill = "✓ Click numbers active";
-        } else if (cmd === "click_number") {
-          const clickRes = await sendToActiveTabSafe(activeTab.id, { type: "sp:clickNumber", payload: { number: params.number } });
+        } else if (cmd === "hide_numbers") {
+          await sendToTab(activeTab.id, "voice:hideNumbers", {}, 2500).catch(() => { });
+          actionPill = "✓ Numbers hidden";
+        } else if (cmd === "click_number" || cmd === "voice_click") {
+          const clickRes = await sendToTab(activeTab.id, "voice:clickTarget", {
+            command: cmd === "click_number" ? `click number ${params.number}` : String(params.target || utterance || ""),
+            number: params.number,
+          }, 6000).catch(() => null);
           if (clickRes && clickRes.blockedByPolicy) {
             actionPill = "! Policy Gate paused";
-            spokenReply = clickRes.error || `Policy Gate paused irreversible action #${params.number}.`;
+            spokenReply = clickRes.reason || `Policy Gate paused irreversible action.`;
+          } else if (clickRes && clickRes.ambiguous) {
+            actionPill = `✓ ${clickRes.count} matches`;
+            spokenReply = clickRes.spoken || `Found ${clickRes.count} matches — say a number to click.`;
           } else if (!clickRes || clickRes.ok === false) {
             actionPill = "! Click failed";
-            spokenReply = (clickRes && clickRes.error) || `Could not click #${params.number}.`;
+            spokenReply = (clickRes && clickRes.error) || "Could not find that element.";
           } else {
-            actionPill = `✓ Clicked #${params.number}`;
+            actionPill = `✓ Clicked ${(clickRes.label || "").slice(0, 24)}`;
+            spokenReply = clickRes.spoken || `Clicked ${clickRes.label || "element"}.`;
+          }
+        } else if (cmd === "voice_type") {
+          const typeRes = await sendToTab(activeTab.id, "voice:typeText", {
+            text: params.text || "",
+            field: params.field || "",
+            submit: Boolean(params.submit),
+          }, 4000).catch(() => null);
+          if (typeRes && typeRes.blockedByPolicy) {
+            actionPill = "! Policy Gate paused";
+            spokenReply = typeRes.reason || "Policy Gate paused form submission.";
+          } else if (!typeRes || typeRes.ok === false) {
+            actionPill = "! Type failed";
+            spokenReply = (typeRes && typeRes.error) || "Could not find an input field.";
+          } else {
+            actionPill = `✓ ${typeRes.submitted ? "Searched" : "Typed"}`;
+            spokenReply = typeRes.spoken || `Typed ${params.text || ""}.`;
           }
         }
       }

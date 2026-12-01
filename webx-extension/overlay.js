@@ -251,6 +251,17 @@
     @keyframes circleBoxPop { from { opacity: 0; transform: translateY(14px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
     @keyframes circleSkeleton { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
     @keyframes circleEqPulse { from { height: 4px; } to { height: 12px; } }
+    @keyframes circleSpin { to { transform: rotate(360deg); } }
+    .circle-loading-row {
+      display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+    }
+    .circle-spinner {
+      width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid rgba(13, 148, 98, 0.25);
+      border-top-color: #0D9462;
+      animation: circleSpin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
     @media (prefers-color-scheme: dark) {
       .circle-hint-pill, .circle-answer-box {
         background: rgba(11, 17, 23, 0.92); color: #F1F5F9; border-color: rgba(255, 255, 255, 0.14);
@@ -1846,21 +1857,22 @@
     let selectedLen = 0;
     let anchorEl = null;
 
+    const isGenericAlt = (txt) => /^(?:pin|image|photo|picture|thumbnail|avatar|icon|logo|graphic|untitled|\d+)$/i.test(String(txt || "").trim());
     const pushImgMeta = (el) => {
       if (!el || el.nodeType !== 1) return;
       const img = el.tagName === "IMG" ? el : (el.querySelector && el.querySelector("img"));
       if (img) {
         const alt = String(img.getAttribute("alt") || img.getAttribute("title") || "").replace(/\s+/g, " ").trim();
-        if (alt && !imgLabels.includes(alt)) imgLabels.push(alt.slice(0, 120));
+        if (alt && !isGenericAlt(alt) && !imgLabels.includes(alt)) imgLabels.push(alt.slice(0, 120));
       }
       const fig = el.closest ? el.closest("figure, .infobox, .thumb") : null;
       if (fig) {
         const cap = fig.querySelector("figcaption, .thumbcaption, .infobox-caption");
         const capTxt = cap ? String(cap.innerText || cap.textContent || "").replace(/\s+/g, " ").trim() : "";
-        if (capTxt && !imgLabels.includes(capTxt)) imgLabels.push(capTxt.slice(0, 140));
+        if (capTxt && !isGenericAlt(capTxt) && !imgLabels.includes(capTxt)) imgLabels.push(capTxt.slice(0, 140));
       }
       const aria = String(el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-      if (aria && !imgLabels.includes(aria)) imgLabels.push(aria.slice(0, 120));
+      if (aria && !isGenericAlt(aria) && !imgLabels.includes(aria)) imgLabels.push(aria.slice(0, 120));
     };
 
     const pushLinkMeta = (el) => {
@@ -2402,10 +2414,17 @@
     body.className = "circle-body";
 
     if (circleState.loading) {
+      const loadRow = document.createElement("div");
+      loadRow.className = "circle-loading-row";
+      const spinner = document.createElement("span");
+      spinner.className = "circle-spinner";
+      spinner.setAttribute("aria-hidden", "true");
       const statusEl = document.createElement("div");
       statusEl.className = "circle-title";
-      statusEl.textContent = "Answering…";
-      body.appendChild(statusEl);
+      statusEl.textContent = "Analyzing image…";
+      loadRow.appendChild(spinner);
+      loadRow.appendChild(statusEl);
+      body.appendChild(loadRow);
       const sk1 = document.createElement("div");
       sk1.className = "circle-skeleton-line";
       sk1.style.width = "88%";
@@ -2472,14 +2491,18 @@
       });
       actions.appendChild(speakBtn);
 
-      if (v.search_query) {
+      const isGenericQuery = (q) => /^(?:pin|image|photo|picture|thumbnail|avatar|icon|logo|graphic|untitled|visual selection|no selection|no vision model|vision error|couldn't read this region)$/i.test(String(q || "").trim());
+      const searchTarget = (!isGenericQuery(v.search_query) ? String(v.search_query || "").trim() : "")
+        || String(v.extracted_text || "").trim().slice(0, 80)
+        || (!isGenericQuery(v.title) ? String(v.title || "").trim() : "");
+      if (searchTarget) {
         const searchBtn = document.createElement("button");
         searchBtn.type = "button";
         searchBtn.className = "circle-action-btn circle-action-btn-primary circle-act-compare";
         searchBtn.textContent = "Search this";
         searchBtn.addEventListener("click", () => {
           try {
-            chrome.runtime.sendMessage({ __webx: true, type: "circle:webSearch", payload: { query: v.search_query } });
+            chrome.runtime.sendMessage({ __webx: true, type: "circle:webSearch", payload: { query: searchTarget } });
           } catch (_e) { }
         });
         actions.appendChild(searchBtn);

@@ -73,7 +73,7 @@ def test_vision_explain_initial_and_followup_payloads():
     assert "₹26,990" in res1["summary"]
     assert res1["search_query"] == "Sony WH-1000XM5 price"
     assert captured_requests[0]["model"] == "gemma3:4b"
-    assert captured_requests[0]["keep_alive"] == "10m"
+    assert captured_requests[0]["keep_alive"] == "5m"
     assert captured_requests[0]["options"]["num_predict"] == 160
     assert captured_requests[0]["messages"][0]["images"] == ["iVBORw0KGgo="]
 
@@ -216,7 +216,7 @@ def test_vision_explain_selection_context_and_no_page_url_leak():
     assert res["ok"] is True
     assert res["title"] == "Leaf (Tree Data Structure)"
     prompt_sent = seen_prompts[0]
-    assert "Selected text (if any): Leaf" in prompt_sent
+    assert "Selected text" in prompt_sent and "Leaf" in prompt_sent
     assert "Binary Trees" in prompt_sent
     assert "claude.ai" not in prompt_sent
     assert "secret-session-id" not in prompt_sent

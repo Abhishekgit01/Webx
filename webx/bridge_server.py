@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -53,6 +54,7 @@ from webx.voice_router import (
     generate_jarvis_briefing,
     generate_spoken_page_brief,
     resolve_default_ollama_model,
+    resolve_voice_target,
     route_voice_utterance,
 )
 import httpx
@@ -267,7 +269,7 @@ def create_bridge_server(
     tts = _CachedTTSProxy(raw_tts, max_entries=64, cache_dir=resolved_cache_dir)
     stt = stt_provider or WhisperLocalSTTProvider()
     explain_engine = CursorExplainEngine(router=_BridgeLLMRouter(llm))
-    vision = vision_engine or VisionExplainEngine(model=DEFAULT_OLLAMA_MODEL)
+    vision = vision_engine or VisionExplainEngine()
     briefing = briefing_engine or TabBriefingEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
     canvas = canvas_composer or CanvasComposer(model=DEFAULT_OLLAMA_MODEL)
     visual = visual_explainer or VisualExplainerEngine(model=DEFAULT_OLLAMA_MODEL, tts_provider=tts)
@@ -502,13 +504,26 @@ def create_bridge_server(
                     data = json.loads(raw.decode("utf-8") or "{}")
                 except Exception:
                     data = {}
-                res = vision.explain(
-                    image_base64=str(data.get("image_base64") or ""),
-                    prompt=str(data.get("prompt") or ""),
-                    selected_text=str(data.get("selected_text") or ""),
-                    surrounding_context=str(data.get("surrounding_context") or ""),
-                    lang=str(data.get("lang") or "en"),
-                )
+                explain_kwargs: dict[str, Any] = {
+                    "image_base64": str(data.get("image_base64") or ""),
+                    "prompt": str(data.get("prompt") or ""),
+                    "selected_text": str(data.get("selected_text") or ""),
+                    "surrounding_context": str(data.get("surrounding_context") or ""),
+                }
+                try:
+                    sig = inspect.signature(vision.explain)
+                    if "lang" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    ):
+                        explain_kwargs["lang"] = str(data.get("lang") or "en")
+                except (TypeError, ValueError):
+                    pass
+                res = vision.explain(**explain_kwargs)
+                if not res.get("ok"):
+                    print(
+                        f"[Webx :: Bridge] /vision_explain failed (model={res.get('model')}): {res.get('error') or res.get('summary')}",
+                        flush=True,
+                    )
                 status = 200 if (res.get("ok") or res.get("empty_result")) else (502 if res.get("offline") else 400)
                 self._send_json(status, res)
                 return
