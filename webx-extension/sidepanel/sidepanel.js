@@ -1737,6 +1737,16 @@ async function submitCommand(text, options = {}) {
   const transcript = $("transcript");
   if (transcript) transcript.textContent = `“${command}”`;
 
+  const formTask = /\b(fill|complete|register|registration|apply(?:ing)?|application|book(?:ing)?|appointment|reservation|find|search|flight|passenger|shoes|filter)\b/i.test(command) &&
+    /\b(form|register|hackathon|event|internship|job|application|book|appointment|reservation|flight|passenger|shoes|size|filter|contact|service request)\b/i.test(command);
+  const legacyPriceMission = (/\b(price|capture|product)\b/i.test(command) && /\b(target|research|price\s+watch|form)\b/i.test(command)) ||
+    /^(?:fill the target form|apply stored capture)$/i.test(command);
+  if (formTask && !legacyPriceMission && typeof window.__webxRunFormAutopilot === "function") {
+    const input = $("command-input");
+    if (input) input.value = "";
+    return window.__webxRunFormAutopilot(command);
+  }
+
   if (/^(?:what\s+did\s+i\s+compare|which\s+sites\s+got\s+my\s+phone|find\s+from\s+memory\b)/i.test(command)) {
     const input = $("command-input");
     if (input) input.value = "";
@@ -2585,6 +2595,7 @@ function bindEvents() {
     passphrase: "",
     data: null,
   };
+  let activeAutopilotReview = null;
 
   function readProfileFromInputs() {
     const profile = {};
@@ -2693,6 +2704,335 @@ function bindEvents() {
     return res;
   }
 
+  function setAutopilotProgress(activeStep, completedSteps = []) {
+    document.querySelectorAll("[data-form-step]").forEach((item) => {
+      const step = item.dataset.formStep;
+      item.dataset.state = completedSteps.includes(step) ? "done" : step === activeStep ? "active" : "idle";
+    });
+  }
+
+  function addAutopilotWarning(parent, text, isError = false) {
+    if (!text) return;
+    const item = document.createElement("p");
+    item.className = `autopilot-review-warning${isError ? " is-error" : ""}`;
+    item.textContent = text;
+    parent.appendChild(item);
+  }
+
+  function renderAutopilotReview(review, stage = "review", errorText = "") {
+    const box = $("autopilot-mapping");
+    const fieldsBox = $("autopilot-review-fields");
+    const warnings = $("autopilot-review-warnings");
+    const actions = $("autopilot-review-actions");
+    if (!box || !fieldsBox || !warnings || !actions) return;
+    box.hidden = false;
+    fieldsBox.replaceChildren();
+    warnings.replaceChildren();
+    actions.replaceChildren();
+
+    const status = $("autopilot-review-status");
+    const title = $("autopilot-review-title");
+    const context = $("autopilot-review-context");
+    const takeover = $("autopilot-takeover-btn");
+    if (takeover) takeover.hidden = !review.tabId;
+    const phaseCopy = {
+      review: ["Review values before filling", "Review this form"],
+      filled: ["Fields filled · awaiting your approval", "Review before submitting"],
+      submitting: ["Submitting after your approval", "Submitting form"],
+      verified: ["Completion verified", "Form submitted"],
+      pending: ["Submission not verified", "Check the website"],
+      error: ["Form task paused", "Review needed"],
+    }[stage] || ["Review values before filling", "Review this form"];
+    if (status) status.textContent = phaseCopy[0];
+    if (title) title.textContent = phaseCopy[1];
+    const url = String(review.url || "");
+    let host = url;
+    try { host = new URL(url).host; } catch (_error) { }
+    if (context) {
+      context.textContent = stage === "filled"
+        ? `${review.goal || "Fill the form"} · ${host}. Review the values below. Clicking ${String((review.submitButton && review.submitButton.text) || "Submit")} on ${host} sends them to this website.`
+        : `${review.goal || "Fill the form"} · ${host} · ${review.formLabel || "Website form"}. Values are sent only after you choose Fill reviewed fields.`;
+    }
+
+    if (stage === "review") setAutopilotProgress("review", ["inspect"]);
+    else if (stage === "filled") setAutopilotProgress("submit", ["inspect", "review", "fill"]);
+    else if (stage === "submitting") setAutopilotProgress("verify", ["inspect", "review", "fill", "submit"]);
+    else if (stage === "verified") setAutopilotProgress("verify", ["inspect", "review", "fill", "submit", "verify"]);
+    else if (stage === "pending") setAutopilotProgress("verify", ["inspect", "review", "fill", "submit"]);
+    else setAutopilotProgress("review", ["inspect"]);
+
+    if (errorText) addAutopilotWarning(warnings, errorText, true);
+    if (review.humanGate) addAutopilotWarning(warnings, review.humanGate, true);
+    for (const item of review.skippedSensitive || []) addAutopilotWarning(warnings, `Sensitive field left untouched: ${item.label}.`);
+    for (const item of review.manualFields || []) addAutopilotWarning(warnings, `${item.label}: ${item.reason}.`);
+    const fillResultByRef = new Map((review.fillResults || []).map((result) => [result.ref, result]));
+    const requiredMissing = (review.fields || []).filter((field) => {
+      if (!field.required) return false;
+      const result = fillResultByRef.get(field.ref);
+      if (result) return !(String(result.observed || "").trim() && result.verified);
+      if (field.type === "checkbox") return !field.currentValue;
+      const current = stage === "filled" ? field.currentValue : (field.value || field.currentValue);
+      return !(String(current || "").trim());
+    });
+    for (const field of requiredMissing) addAutopilotWarning(warnings, `Required information needed: ${field.label}.`);
+
+    for (const field of review.fields || []) {
+      const row = document.createElement("div");
+      row.className = "autopilot-review-field";
+      const fieldLabel = document.createElement("label");
+      fieldLabel.textContent = `${field.label}${field.required ? " · required" : ""}`;
+      row.appendChild(fieldLabel);
+
+      const includeLabel = document.createElement("label");
+      includeLabel.className = "check-row";
+      const include = document.createElement("input");
+      include.type = "checkbox";
+      include.checked = stage === "review" ? Boolean(field.mapped) : true;
+      include.disabled = stage !== "review" || Boolean(field.blockedByFirewall);
+      include.dataset.include = "true";
+      include.dataset.ref = field.ref;
+      const includeText = document.createElement("span");
+      includeText.textContent = field.blockedByFirewall ? "Blocked by your site data firewall" : field.mapped ? `Include · ${field.source}` : `Include this value · ${field.source}`;
+      includeLabel.append(include, includeText);
+      row.appendChild(includeLabel);
+
+      const fillResult = fillResultByRef.get(field.ref);
+      let valueControl;
+      const isSelect = field.type === "select-one" || field.type === "radio";
+      if (field.type === "checkbox") {
+        valueControl = document.createElement("select");
+        for (const [value, label] of [["", "Leave unchanged"], ["check", "Select this option"], ["uncheck", "Clear this option"]]) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          valueControl.appendChild(option);
+        }
+      } else if (isSelect) {
+        valueControl = document.createElement("select");
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = field.type === "radio" ? "Leave unchanged / choose an option" : "Choose an option";
+        valueControl.appendChild(blank);
+        for (const optionData of field.options || []) {
+          if (optionData.disabled) continue;
+          const option = document.createElement("option");
+          option.value = String(optionData.value || "");
+          option.textContent = String(optionData.label || optionData.value || "Option");
+          valueControl.appendChild(option);
+        }
+      } else if (field.type === "textarea") {
+        valueControl = document.createElement("textarea");
+      } else {
+        valueControl = document.createElement("input");
+        const allowedInputTypes = new Set(["date", "datetime-local", "email", "month", "number", "tel", "time", "url", "week"]);
+        valueControl.type = allowedInputTypes.has(field.type) ? field.type : "text";
+      }
+      valueControl.dataset.value = "true";
+      valueControl.dataset.ref = field.ref;
+      valueControl.disabled = stage !== "review" || Boolean(field.blockedByFirewall);
+      if (field.type === "checkbox") {
+        valueControl.value = "";
+        if (field.currentValue) {
+          const current = document.createElement("small");
+          current.textContent = "This option is currently selected on the page. Webx will leave it as is unless you choose an action.";
+          row.appendChild(current);
+        }
+      } else if (isSelect) {
+        const targetValue = stage === "review" ? String(field.value || "") : String(fillResult && fillResult.observed || field.currentValue || "");
+        if (Array.from(valueControl.options).some((option) => option.value === targetValue)) valueControl.value = targetValue;
+        else if (field.type === "radio" && targetValue) {
+          const current = document.createElement("small");
+          current.textContent = `Currently selected on the page: ${targetValue}`;
+          row.appendChild(current);
+        } else if (field.mapped && targetValue) {
+          const suggestion = document.createElement("small");
+          suggestion.textContent = `Suggested from ${field.source}: ${targetValue}. Choose a matching website option.`;
+          row.appendChild(suggestion);
+        }
+      } else {
+        valueControl.value = stage === "review" ? String(field.value || "") : String(fillResult && fillResult.observed || field.value || "");
+      }
+      if (stage === "filled" && fillResult && !fillResult.verified) {
+        const failed = document.createElement("small");
+        failed.textContent = "The website did not confirm this value.";
+        row.appendChild(failed);
+      }
+      if (field.uncertain) {
+        const uncertain = document.createElement("small");
+        uncertain.textContent = "This label match is uncertain. Check the value before continuing.";
+        row.appendChild(uncertain);
+      }
+      row.appendChild(valueControl);
+      if (stage === "review") {
+        valueControl.addEventListener("input", () => { if (valueControl.value && !include.checked && !include.disabled) include.checked = true; });
+        valueControl.addEventListener("change", () => { if (valueControl.value && !include.checked && !include.disabled) include.checked = true; });
+      }
+      fieldsBox.appendChild(row);
+    }
+
+    function actionButton(text, className, onClick) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.textContent = text;
+      button.addEventListener("click", onClick);
+      actions.appendChild(button);
+    }
+    if (stage === "review") {
+      actionButton("Cancel", "btn-secondary", () => cancelFormAutopilot());
+      actionButton("Fill reviewed fields", "btn-primary", () => applyFormReviewValues());
+    } else if (stage === "filled") {
+      actionButton("Cancel", "btn-secondary", () => cancelFormAutopilot());
+      if (review.submitButton && !review.humanGate && !(review.skippedSensitive || []).length) {
+        actionButton(`${String(review.submitButton.text || "Submit")} on ${host}`, "btn-primary", () => submitReviewedForm());
+      } else {
+        addAutopilotWarning(warnings, "Review the completed fields and finish this form in the browser.");
+      }
+    } else if (stage === "pending") {
+      actionButton("Take over in browser", "btn-primary", () => focusFormTab(review.tabId));
+      actionButton("Close review", "btn-secondary", () => cancelFormAutopilot());
+    } else if (stage === "verified") {
+      const result = document.createElement("p");
+      result.className = "autopilot-review-warning";
+      result.textContent = review.submitResult && review.submitResult.confirmation || "The website displayed a submission confirmation.";
+      warnings.appendChild(result);
+      actionButton("Close", "btn-secondary", () => cancelFormAutopilot());
+    }
+  }
+
+  async function focusFormTab(tabId) {
+    try { await send("tab:focus", { tabId }); } catch (error) { showToast(messageOf(error), true); }
+  }
+
+  async function cancelFormAutopilot() {
+    if (activeAutopilotReview && activeAutopilotReview.reviewToken) {
+      await send("autopilot:cancelReview", { reviewToken: activeAutopilotReview.reviewToken }).catch(() => null);
+    }
+    activeAutopilotReview = null;
+    const box = $("autopilot-mapping");
+    if (box) box.hidden = true;
+    showToast("Form review closed. Any values already filled remain on the page.");
+  }
+
+  async function startFormAutopilot(goal = "Fill the form on this page") {
+    if (!vaultState.unlocked) {
+      if (typeof window.__webxSetTab === "function") window.__webxSetTab("vault");
+      showToast("Unlock your local profile vault before using saved details.", true);
+      return null;
+    }
+    const box = $("autopilot-mapping");
+    if (box) box.hidden = false;
+    const progress = $("autopilot-review-status");
+    const title = $("autopilot-review-title");
+    const context = $("autopilot-review-context");
+    if (progress) progress.textContent = "Finding the form on your current page";
+    if (title) title.textContent = "Inspecting website form";
+    if (context) context.textContent = String(goal || "Fill the form on this page");
+    if ($("autopilot-review-fields")) $("autopilot-review-fields").replaceChildren();
+    if ($("autopilot-review-warnings")) $("autopilot-review-warnings").replaceChildren();
+    if ($("autopilot-review-actions")) $("autopilot-review-actions").replaceChildren();
+    setAutopilotProgress("inspect", []);
+    if (typeof window.__webxSetTab === "function") window.__webxSetTab("vault");
+    ui.actionPending = true;
+    syncControls();
+    try {
+      const profile = await saveProfileVault(true);
+      const persona = ($("vault-persona-select") && $("vault-persona-select").value) || "Active profile";
+      const review = await send("autopilot:prepare", { profile, persona, goal, allowedFields: getFirewallAllowedFields() });
+      if (!review || !review.ok) throw new Error((review && review.error) || "Could not inspect the form.");
+      activeAutopilotReview = review;
+      renderAutopilotReview(review, "review");
+      if (review.humanGate) showToast("Webx paused for a human verification step.", true);
+      return review;
+    } catch (error) {
+      renderAutopilotReview({ url: "", goal, fields: [], skippedSensitive: [], manualFields: [], unmapped: [] }, "error", messageOf(error));
+      showToast(messageOf(error), true);
+      return null;
+    } finally {
+      ui.actionPending = false;
+      syncControls();
+    }
+  }
+
+  async function applyFormReviewValues() {
+    if (!activeAutopilotReview) return;
+    const box = $("autopilot-review-fields");
+    const assignments = [];
+    box.querySelectorAll("[data-include]").forEach((include) => {
+      if (!include.checked || include.disabled) return;
+      const ref = include.dataset.ref;
+      const valueControl = box.querySelector(`[data-value][data-ref="${CSS.escape(ref)}"]`);
+      if (!valueControl) return;
+      if ((valueControl.tagName === "SELECT") && !valueControl.value) return;
+      assignments.push({ ref, value: valueControl.value });
+    });
+    ui.actionPending = true;
+    syncControls();
+    try {
+      const res = await send("autopilot:applyReview", { reviewToken: activeAutopilotReview.reviewToken, assignments });
+      if (!res.ok) {
+        renderAutopilotReview(activeAutopilotReview, "review", res.error || "Some values were not accepted.");
+        return;
+      }
+      activeAutopilotReview = { ...activeAutopilotReview, ...res };
+      if (vaultState.data) {
+        vaultState.data.ledger = vaultState.data.ledger || [];
+        vaultState.data.ledger.push({
+          timestamp: new Date().toISOString(),
+          origin: new URL(res.url).origin,
+          persona: res.persona || "Active profile",
+          fields_shared: (res.fillResults || []).map((item) => item.profileField).filter((field) => field && field !== "user_review"),
+          receipt_hash: "",
+        });
+        renderLedger(vaultState.data.ledger);
+        await persistEncryptedVaultIfActive();
+      }
+      if (res.dynamicReviewRequired) {
+        renderAutopilotReview(activeAutopilotReview, "review", res.error || "The form changed; review its new fields.");
+        showToast("The form added or changed fields. Review them before continuing.");
+        return;
+      }
+      renderAutopilotReview(activeAutopilotReview, "filled", res.error || "");
+      showToast("Reviewed fields filled. Check them on the page before submitting.");
+    } catch (error) {
+      renderAutopilotReview(activeAutopilotReview, "review", messageOf(error));
+      showToast(messageOf(error), true);
+    } finally {
+      ui.actionPending = false;
+      syncControls();
+    }
+  }
+
+  async function submitReviewedForm() {
+    if (!activeAutopilotReview) return;
+    renderAutopilotReview(activeAutopilotReview, "submitting");
+    ui.actionPending = true;
+    syncControls();
+    try {
+      const res = await send("autopilot:submitReview", { reviewToken: activeAutopilotReview.reviewToken, approved: true });
+      if (res.status === "verified") {
+        activeAutopilotReview = { ...activeAutopilotReview, submitResult: res.submitResult };
+        renderAutopilotReview(activeAutopilotReview, "verified");
+        showToast("The website displayed a submission confirmation.");
+      } else {
+        const error = res.error || "The website did not confirm the submission.";
+        renderAutopilotReview(activeAutopilotReview, "pending", error);
+        showToast(error, true);
+      }
+    } catch (error) {
+      renderAutopilotReview(activeAutopilotReview, "pending", messageOf(error));
+      showToast(messageOf(error), true);
+    } finally {
+      ui.actionPending = false;
+      syncControls();
+    }
+  }
+
+  window.__webxRunFormAutopilot = startFormAutopilot;
+  if ($("autopilot-takeover-btn")) {
+    $("autopilot-takeover-btn").addEventListener("click", () => activeAutopilotReview && focusFormTab(activeAutopilotReview.tabId));
+  }
+
   if ($("load-demo-vault-btn")) {
     $("load-demo-vault-btn").addEventListener("click", async () => {
       if (typeof WebxVault === "undefined") return;
@@ -2786,54 +3126,7 @@ function bindEvents() {
   }
 
   if ($("fill-form-autopilot-btn")) {
-    $("fill-form-autopilot-btn").addEventListener("click", async () => {
-      if (!vaultState.unlocked) {
-        showToast("Vault is locked. Unlock it with your passphrase first.", true);
-        return;
-      }
-      try {
-        const profile = await saveProfileVault(true);
-        const allowedFields = getFirewallAllowedFields();
-        const persona = ($("vault-persona-select") && $("vault-persona-select").value) || "Default";
-        const res = await send("autopilot:fill", { profile, persona, allowedFields });
-        const box = $("autopilot-mapping");
-        if (box) {
-          box.hidden = false;
-          box.innerHTML = "";
-          for (const r of (res && res.fillResults) || []) {
-            const row = document.createElement("div");
-            row.className = "mapping-item";
-            row.textContent = `${r.label} → ${r.observed} ${r.verified ? "✓" : "!"}`;
-            box.appendChild(row);
-          }
-          for (const sk of (res && res.skippedSensitive) || []) {
-            const row = document.createElement("div");
-            row.className = "mapping-item";
-            row.textContent = `Skipped sensitive (${sk.label}) — untouched`;
-            box.appendChild(row);
-          }
-        }
-        if (res && res.ok) {
-          if (vaultState.data) {
-            vaultState.data.ledger = vaultState.data.ledger || [];
-            vaultState.data.ledger.push({
-              timestamp: new Date().toISOString(),
-              origin: res.targetOrigin || "unknown",
-              persona,
-              fields_shared: res.fieldsShared || [],
-              receipt_hash: (res.receipt && res.receipt.head_hash) || "",
-            });
-            renderLedger(vaultState.data.ledger);
-            await persistEncryptedVaultIfActive();
-          }
-          handleLoopResponse(res);
-        } else {
-          showToast((res && res.error) || "Form Autopilot could not match fields", true);
-        }
-      } catch (err) {
-        showToast(messageOf(err), true);
-      }
-    });
+    $("fill-form-autopilot-btn").addEventListener("click", () => startFormAutopilot("Fill the form on this page"));
   }
 
   // --- Step 6: Teach-It-Once Self-Healing Skills ---

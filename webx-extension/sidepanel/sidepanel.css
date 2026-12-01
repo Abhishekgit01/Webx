@@ -509,6 +509,127 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.autopilot-review {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.autopilot-review-head,
+.autopilot-review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.autopilot-review-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.autopilot-review-head .field-note {
+  margin: 0 0 2px;
+}
+
+.autopilot-progress {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 12px;
+  padding: 0;
+  margin: 10px 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.autopilot-progress li::before {
+  content: "○";
+  margin-right: 6px;
+}
+
+.autopilot-progress li[data-state="active"] {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.autopilot-progress li[data-state="active"]::before {
+  content: "●";
+  color: var(--primary-bg);
+}
+
+.autopilot-progress li[data-state="done"]::before {
+  content: "✓";
+  color: var(--primary-bg);
+}
+
+.autopilot-review-fields {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.autopilot-review-field {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  background: var(--bg);
+}
+
+.autopilot-review-field label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.autopilot-review-field input,
+.autopilot-review-field textarea,
+.autopilot-review-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.autopilot-review-field textarea {
+  min-height: 64px;
+}
+
+.autopilot-review-field small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.autopilot-review-warning {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-row);
+  margin: 6px 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.autopilot-review-warning.is-error {
+  border-color: var(--danger, #b45309);
+  color: var(--danger, #b45309);
+}
+
+.autopilot-review-actions > button {
+  min-height: 40px;
+}
+
 .answer-quote {
   margin: 4px 0;
   color: var(--text);

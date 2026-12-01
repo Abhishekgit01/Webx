@@ -100,6 +100,17 @@ storefront and verifies the local receipt.
 See [`webx-extension/README.md`](webx-extension/README.md) for load steps,
 commands, settings, permissions, and troubleshooting.
 
+### Review and fill a general form
+
+Form Autopilot handles the form open in the active tab. Start `./run_demo.sh`,
+open <http://127.0.0.1:4173/form/autopilot.html>, unlock or load the local demo
+vault, and ask Webx to register for the hackathon. It shows matched values and
+missing details in an editable review. Fill the course/date and explicitly choose
+the workshop slot and demo terms, then choose **Fill reviewed fields**. The form
+stays unsubmitted until you click its submit action in Webx. The local fixture then
+shows a confirmation without sending data to a service. See the extension guide
+for supported fields and current navigation limits.
+
 ## Demo flow
 
 1. Opens the local Nimbus Supply Co. storefront in tab 1.
