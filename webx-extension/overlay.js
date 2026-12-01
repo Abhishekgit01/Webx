@@ -2707,6 +2707,11 @@
         if (capEl && cap) { capEl.hidden = false; capEl.textContent = cap; }
       });
 
+      // Interrupt any active speech immediately when user presses the voice button
+      try {
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      } catch (_e) { }
+
       if (ambientState.listening && ambientState.recognition) {
         try { ambientState.recognition.stop(); } catch (_e) { }
         ambientState.listening = false;
