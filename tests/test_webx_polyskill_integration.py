@@ -22,9 +22,14 @@ from webx.voice_router import route_deterministic
 EXT_DIR = ROOT / "webx-extension"
 
 PRODUCTS = [
-    {"id": 1, "t": "Studio Pro Headphones", "p": 1499},
-    {"id": 2, "t": "Basic Wired Headphones", "p": 349},
-    {"id": 3, "t": "JBL Tune Headphones", "p": 3499},
+    {"id": 1, "t": "Studio Pro Headphones", "p": 1499, "mrp": 2999, "unit": "", "deliv": 0},
+    {"id": 2, "t": "Basic Wired Headphones", "p": 69, "mrp": 399, "unit": "(₹6,900/100 g)", "deliv": 79},
+    {"id": 3, "t": "JBL Tune Headphones", "p": 3499, "mrp": 4999, "unit": "", "deliv": 0},
+    {"id": 4, "t": "Budget Earphones", "p": 89, "mrp": 299, "unit": "", "deliv": 45},
+    {"id": 5, "t": "Clip-On Headphones", "p": 199, "mrp": 599, "unit": "", "deliv": 40},
+    {"id": 6, "t": "Sport Neckband Headphones", "p": 249, "mrp": 799, "unit": "", "deliv": 0},
+    {"id": 7, "t": "Classic Foam Headphones", "p": 239, "mrp": 699, "unit": "", "deliv": 50},
+    {"id": 8, "t": "Over-Ear Studio Headphones", "p": 999, "mrp": 1999, "unit": "", "deliv": 0},
 ]
 
 
@@ -51,9 +56,12 @@ class _ShopHandler(BaseHTTPRequestHandler):
                 items = sorted(items, key=lambda x: x["p"])
             cards = "".join(
                 f'<div class="product-card s-result-item" data-component-type="s-search-result">'
-                f'<h3><a href="/product?id={x["id"]}" target="_blank">{x["t"]}</a></h3>'
-                f'<span class="a-price" data-a-strike="true"><span class="a-offscreen">₹9,999</span></span>'
-                f'<span class="a-price"><span class="a-offscreen">₹{x["p"]}</span></span></div>'
+                f'<h3><a href="/dp/B00{x["id"]}?id={x["id"]}" target="_blank">{x["t"]}</a></h3>'
+                f'<span class="a-price"><span class="a-offscreen">₹{x["p"]}</span></span>'
+                f'<span class="a-size-base a-color-secondary">{x["unit"]}</span>'
+                f'<span class="a-price" data-a-strike="true"><span class="a-offscreen">₹{x["mrp"]}</span></span>'
+                f'{("<span>₹" + str(x["deliv"]) + " delivery</span>") if x["deliv"] else ""}'
+                f'</div>'
                 for x in items
             )
             html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Results</title></head><body>
@@ -73,7 +81,7 @@ class _ShopHandler(BaseHTTPRequestHandler):
               </select>
               <div class="grid">{cards}</div>
             </body></html>"""
-        elif u.path == "/product":
+        elif u.path.startswith("/dp/") or u.path == "/product":
             pid = int((qs.get("id") or ["2"])[0])
             prod = next((x for x in PRODUCTS if x["id"] == pid), PRODUCTS[1])
             html = f"""<!doctype html><html><head><meta charset="utf-8"><title>{prod["t"]}</title></head><body>
@@ -168,7 +176,7 @@ def test_webx_extension_polyskill_end_to_end() -> None:
                     assert cold.get("ok") is True, f"Cold run failed: {json.dumps(cold)}"
                     assert cold.get("error") is None
                     assert cold["steps"][1]["id"] == "sort" and cold["steps"][1]["ok"] is True
-                    assert cold["steps"][2].get("price") == 349
+                    assert cold["steps"][2].get("price") == 69
                     assert cold["steps"][2].get("control") != "Bose QuietComfort Ultra Headphones"
                     assert cold.get("signedBundle") is not None
                     assert isinstance(cold["signedBundle"].get("publicKeyJwk"), dict)
@@ -219,7 +227,7 @@ def test_webx_extension_polyskill_end_to_end() -> None:
                     )
                     assert warm.get("ok") is True, f"Warm run failed: {json.dumps(warm)}"
                     assert warm.get("modelCalls", -1) == 0
-                    assert warm["steps"][2].get("price") == 349
+                    assert warm["steps"][2].get("price") == 69
                 finally:
                     ctx.close()
     finally:

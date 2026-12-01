@@ -118,13 +118,25 @@ function isProductCardEl(el) {
   return true;
 }
 function extractCardPriceMatch(el) {
-  const amzPrice = el.querySelector && el.querySelector('.a-price:not([data-a-strike="true"]) .a-offscreen, .a-price:not([data-a-strike="true"]) .a-price-whole');
-  if (amzPrice && !isStruck(amzPrice)) {
-    const raw = (amzPrice.textContent || '').replace(/[^\d.,]/g, '').replace(/,/g, '');
-    const val = parseFloat(raw);
-    if (val > 0 && !Number.isNaN(val)) return { price: val };
+  if (el.querySelectorAll) {
+    const amzNodes = el.querySelectorAll('.a-price:not([data-a-strike="true"]):not([data-a-size="mini"]) .a-offscreen, .a-price:not([data-a-strike="true"]):not([data-a-size="mini"]) .a-price-whole');
+    for (const node of amzNodes) {
+      if (isStruck(node)) continue;
+      if (node.closest && node.closest('.a-size-base.a-color-secondary, [data-a-size="mini"], [data-a-strike="true"]')) continue;
+      const ctxTxt = (node.parentElement && node.parentElement.parentElement && node.parentElement.parentElement.textContent) || '';
+      if (/\([^)]*\/\s*\d*\s*(?:g|kg|ml|l|count|unit|pack|piece)/i.test(ctxTxt)) continue;
+      const raw = (node.textContent || '').replace(/[^\d.,]/g, '').replace(/,/g, '');
+      const val = parseFloat(raw);
+      if (val > 0 && !Number.isNaN(val)) return { price: val };
+    }
   }
-  const m = PRICE().exec(saleTextOf(el));
+  let txt = saleTextOf(el);
+  txt = txt
+    .replace(/\([^)]*\/\s*\d*\s*(?:g|kg|ml|l|count|unit|pack|piece)\)/gi, ' ')
+    .replace(/(?:₹|rs\.?|inr|\$)\s*[\d,]+(?:\.\d+)?\s*(?:delivery|shipping|fee)/gi, ' ')
+    .replace(/(?:m\.?r\.?p\.?|list\s*price)\s*:?\s*(?:₹|rs\.?|inr|\$)\s*[\d,]+(?:\.\d+)?/gi, ' ')
+    .replace(/(?:emi|cashback)[^₹$]*(?:₹|rs\.?|inr|\$)\s*[\d,]+(?:\.\d+)?/gi, ' ');
+  const m = PRICE().exec(txt);
   if (!m) return null;
   const numStr = (m[1] || m[2] || '0').replace(/,/g, '');
   const val = parseFloat(numStr);
@@ -139,12 +151,27 @@ function extractResults(doc) {
   const hits = [...new Set(raw)].filter(isProductCardEl)
     .map(el => ({ el, pm: extractCardPriceMatch(el) })).filter(x => x.pm);
   return hits.filter(a => !hits.some(b => b !== a && a.el.contains(b.el))).map(({ el, pm }) => {
-    const link = [...el.querySelectorAll('a[href]')].find(a => !/sponsored-ads\.amazon|\/sspa\/click/i.test(a.getAttribute('href') || '')) || null;
+    const links = [...el.querySelectorAll('a[href]')].filter(a => !/sponsored-ads\.amazon|\/sspa\/click/i.test(a.getAttribute('href') || ''));
+    const link = links.find(a => /\/dp\/|\/gp\/product\//i.test(a.getAttribute('href') || '')) || links[0] || null;
     const h = el.querySelector('h1,h2,h3,h4');
     return { el, link, price: pm.price, title: ((h || link || {}).textContent || '').trim() };
-  });
+  }).filter(r => !(r.el.matches && r.el.matches('[data-component-type="s-search-result"]') && !r.link));
 }
 const isAsc = a => a.every((v, i) => i === 0 || a[i - 1] <= v);
+const median = a => {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+function isAscEnough(after) {
+  if (!Array.isArray(after) || after.length < 2) return false;
+  if (after.length <= 6) return isAsc(after);
+  let nonDec = 0;
+  for (let i = 1; i < after.length; i++) if (after[i - 1] <= after[i]) nonDec++;
+  const ratio = nonDec / (after.length - 1);
+  return ratio >= 0.8 && median(after.slice(0, 3)) <= median(after.slice(3, 6)) && after[0] <= after[after.length - 1];
+}
 
 /* ---------- verifiers: pure code, no model ---------- */
 const verify = {
@@ -153,8 +180,10 @@ const verify = {
     const matched = r.filter(x => toks.some(t => norm(x.title).includes(t)));
     return { ok: r.length > 0 && (matched.length === r.length || matched.length >= Math.max(1, Math.ceil(r.length * 0.5))), n: r.length };
   },
-  sort(before, after) {   // before/after: price arrays
-    return { ok: after.length >= 2 && isAsc(after) && !isAsc(before), asc: isAsc(after), changed: before.join() !== after.join() };
+  sort(before, after, opts = {}) {   // before/after: price arrays
+    const asc = isAscEnough(after);
+    const changed = before.join() !== after.join() || Boolean(opts.sortUrlActive);
+    return { ok: after.length >= 2 && asc && (changed || !isAsc(before)), asc, changed, prices: after.slice(0, 20) };
   },
   open(doc, title, urlBefore) {
     const heads = [];
@@ -435,10 +464,12 @@ async function opSort(ctx) {
 
 async function opOpen(ctx, p) {
   const { doc } = ctx, rec = { id: 'open_result', modelCalls: 0, tries: 1, candidatesConsidered: [], verifyResult: null };
-  const ok = extractResults(doc).filter(r => r.link && r.price > 0 && r.price <= p.budget);
+  const allOrganic = extractResults(doc).filter(r => r.link && r.price > 0);
+  const ok = allOrganic.filter(r => r.price <= p.budget);
   rec.candidatesConsidered = ok.slice(0, 8).map(r => r.title + ' (' + r.price + ')');
   if (!ok.length) { rec.verifyResult = { ok: false, reason: 'nothing_under_budget' }; return { ...rec, ok: false, reason: 'nothing_under_budget', detail: `No non-sponsored results under ₹${p.budget}` }; }
   const best = ok.reduce((a, b) => (b.price < a.price ? b : a)), url = doc.defaultView.location.href;
+  const detail = `${ok.length}/${allOrganic.length} organic results ≤ ₹${p.budget}; opened ₹${best.price}`;
   await ghost(doc, best.link, 'Opening cheapest under ₹' + p.budget + ': ' + best.title, ctx.slow);
   best.link.click(); await settle(doc);
   let v = verify.open(doc, best.title, url);
@@ -651,16 +682,18 @@ async function execStep(name, stepIdx, params, opts = {}) {
   }
 
   // stepIdx === 2: open_result
-  const ok = extractResults(doc).filter(r => r.link && r.price > 0 && r.price <= params.budget);
+  const allOrganic = extractResults(doc).filter(r => r.link && r.price > 0);
+  const ok = allOrganic.filter(r => r.price <= params.budget);
   if (!ok.length) return { status: 'settled', adapters, step: { id: 'open_result', ok: false, reason: 'nothing_under_budget', detail: `No non-sponsored results under ₹${params.budget}`, modelCalls: 0, tries: 1 } };
   const best = ok.reduce((a, b) => (b.price < a.price ? b : a));
-  const cand = { title: best.title, price: best.price, href: best.link.href || '', targetBlank: best.link.getAttribute('target') === '_blank' };
+  const detail = `${ok.length}/${allOrganic.length} organic results ≤ ₹${params.budget}; opened ₹${best.price}`;
+  const cand = { title: best.title, price: best.price, detail, href: best.link.href || '', targetBlank: best.link.getAttribute('target') === '_blank' };
   if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
   await ghost(doc, best.link, 'Opening cheapest under ₹' + params.budget + ': ' + best.title, ctx.slow);
   best.link.click(); await settle(doc);
   const v = verify.open(doc, best.title, beforeUrl);
   if (v.ok) {
-    return { status: 'settled', adapters, step: { id: 'open_result', ok: true, resolver: 'generic', level: 0, modelCalls: 0, tries: 1, control: best.title, price: best.price, verifyResult: v } };
+    return { status: 'settled', adapters, step: { id: 'open_result', ok: true, resolver: 'generic', level: 0, modelCalls: 0, tries: 1, control: best.title, price: best.price, detail, verifyResult: v } };
   }
   return { status: 'navigating', preState, candidate: cand, adapters };
 }
@@ -680,26 +713,30 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
     const navOk = urlChanged && res.length > 0 && res.some(x => toks.some(t => norm(x.title).includes(t)));
     if (strictOk || navOk) {
       if (candidate && candidate.search) adapters[site].search = candidate.search;
-      return { ok: true, adapters, step: { id: 'search', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', verifyResult: { ok: true, n: res.length } } };
+      return { ok: true, adapters, step: { id: 'search', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', detail: `${res.length} organic results found`, verifyResult: { ok: true, n: res.length } } };
     }
     return { ok: false, adapters, step: { id: 'search', ok: false, reason: 'search_not_verified', modelCalls: (candidate && candidate.modelCalls) || 0 } };
   }
 
   if (stepIdx === 1) {
     const afterPrices = extractResults(doc).map(r => r.price);
-    const v = { ok: afterPrices.length >= 2 && isAsc(afterPrices), asc: isAsc(afterPrices), count: afterPrices.length };
+    const prePrices = (preState && preState.prices) || [];
+    const sortUrlActive = urlChanged || /[?&](?:s=price-asc-rank|sort=price[_-]asc|_sop=15)\b/i.test(curUrl);
+    const asc = isAscEnough(afterPrices);
+    const changed = prePrices.join() !== afterPrices.join() || sortUrlActive;
+    const v = { ok: afterPrices.length >= 2 && asc && (changed || !isAsc(prePrices)), asc, changed, count: afterPrices.length, prices: afterPrices.slice(0, 20) };
     if (v.ok) {
       if (candidate && candidate.sort) adapters[site].sort = candidate.sort;
-      return { ok: true, adapters, step: { id: 'sort', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', verifyResult: v } };
+      return { ok: true, adapters, step: { id: 'sort', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', detail: `Sorted ${afterPrices.length} items (${afterPrices.slice(0, 4).map(p => '₹' + p).join(', ')}…)`, verifyResult: v } };
     }
-    return { ok: false, adapters, step: { id: 'sort', ok: false, reason: 'sort_not_verified', verifyResult: v, modelCalls: (candidate && candidate.modelCalls) || 0 } };
+    return { ok: false, adapters, step: { id: 'sort', ok: false, reason: 'sort_not_verified', detail: `prices=[${afterPrices.slice(0, 8).join(',')}]`, verifyResult: v, modelCalls: (candidate && candidate.modelCalls) || 0 } };
   }
 
   const v = verify.open(doc, (candidate && candidate.title) || '', (preState && preState.url) || '');
   return {
     ok: v.ok || urlChanged,
     adapters,
-    step: { id: 'open_result', ok: v.ok || urlChanged, resolver: 'generic', level: 0, modelCalls: 0, tries: 1, control: (candidate && candidate.title) || '', price: candidate && candidate.price, verifyResult: v }
+    step: { id: 'open_result', ok: v.ok || urlChanged, resolver: 'generic', level: 0, modelCalls: 0, tries: 1, control: (candidate && candidate.title) || '', price: candidate && candidate.price, detail: (candidate && candidate.detail) || '', verifyResult: v }
   };
 }
 

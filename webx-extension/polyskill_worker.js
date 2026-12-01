@@ -228,7 +228,7 @@
             const okNewTab = Boolean(nt && nt.url && nt.url !== preUrl && (!candidate.price || candidate.price <= params.budget));
             stepRec = {
               id: "open_result", ok: okNewTab, resolver: "generic", level: 0, modelCalls: 0, tries: 1,
-              control: candidate.title || (nt && nt.title) || "", price: candidate.price, newTabId,
+              control: candidate.title || (nt && nt.title) || "", price: candidate.price, detail: candidate.detail || "", newTabId,
               reason: okNewTab ? undefined : "open_not_verified",
             };
           } else {

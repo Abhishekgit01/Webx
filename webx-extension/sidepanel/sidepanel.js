@@ -6776,10 +6776,11 @@ async function init() {
       const li = document.createElement("li");
       li.style.fontSize = "12px";
       li.style.marginBottom = "4px";
-      const stepName = entry.step || entry.phase || "step";
-      const level = entry.level || entry.outcome || (entry.ok === false ? "failed" : "ok");
-      const detail = entry.detail || entry.reason || entry.selector || "";
-      li.textContent = `[${stepName}] ${level}${detail ? ` — ${detail}` : ""}`;
+      const stepName = entry.id || entry.step || entry.phase || "step";
+      const outcome = entry.ok === false ? "failed" : "ok";
+      const resTag = entry.resolver ? ` (${entry.resolver}, L${entry.level ?? 0})` : "";
+      const detail = entry.detail || (entry.price != null ? `₹${entry.price} — ${entry.control || ""}` : "") || entry.reason || entry.control || entry.selector || "";
+      li.textContent = `[${stepName}] ${outcome}${resTag}${detail ? ` — ${detail}` : ""}`;
       list.appendChild(li);
     }
   }
