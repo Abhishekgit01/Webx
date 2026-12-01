@@ -533,7 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -4524,6 +4524,7 @@ async function continueSkillReplay() {
         ok: true,
         status: "needs_approval",
         paused: true,
+        skillPaused: true,
         pendingApproval,
         healedCount: st.healedCount,
         stepResults: st.stepResults,
@@ -4596,11 +4597,11 @@ async function continueSkillReplay() {
 async function resumeSkillReplay(payload = {}) {
   const st = skillReplayState;
   if (!st.pending || !st.skill) return { ok: false, error: "No paused skill step waiting for approval." };
-  st.pending = false;
-  loopState.pendingApproval = null;
   const step = st.skill.steps[st.cursor];
 
   if (!payload.approved) {
+    st.pending = false;
+    loopState.pendingApproval = null;
     await st.receiptBuilder.addEvent({
       action: "skill_step_denied",
       targetRole: "button",
@@ -4610,8 +4611,22 @@ async function resumeSkillReplay(payload = {}) {
     });
     const receipt = await st.receiptBuilder.finalize();
     loopState.lastReceipt = receipt;
-    return { ok: true, status: "cancelled", healedCount: st.healedCount, stepResults: st.stepResults, receipt };
+    return { ok: true, status: "cancelled", paused: false, healedCount: st.healedCount, stepResults: st.stepResults, receipt };
   }
+
+  const guardianCheck = await verifyGuardianBeforeResume(payload || {});
+  if (!guardianCheck.ok) {
+    return {
+      ...guardianCheck,
+      status: "needs_approval",
+      paused: true,
+      skillPaused: true,
+      pendingApproval: loopState.pendingApproval,
+    };
+  }
+
+  st.pending = false;
+  loopState.pendingApproval = null;
 
   const execRes = await sendToTab(st.tabId, "skill:execStep", { step, resolvedValue: "" }, 5000);
   if (execRes && execRes.healed) {

@@ -2341,6 +2341,7 @@ function bindEvents() {
 
   let activeLoopPlan = null;
   let loopPausedForApproval = false;
+  let approvalMode = "loop";
 
   function renderLoopPlan(plan, receipt = null) {
     activeLoopPlan = plan;
@@ -2386,12 +2387,13 @@ function bindEvents() {
     if (res.status === "needs_approval" && res.pendingApproval) {
       if (typeof window.__webxSetTab === "function") window.__webxSetTab("live");
       loopPausedForApproval = true;
+      approvalMode = res.skillPaused ? "skill" : "loop";
       setStatusPill("approval", "Needs your approval", "▲");
       const sheet = $("approval-sheet");
       const msg = $("approval-message");
       if (msg) {
         const p = res.pendingApproval;
-        msg.textContent = `${p.reason} | Target: ${p.target_origin || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
+        msg.textContent = `${p.reason} | Target: ${p.target_origin || p.url || "current"} | Action: ${p.action} | Fields: ${(p.fields || []).join(", ") || "none"}`;
       }
       if (sheet) sheet.hidden = false;
       send("guardian:get").then((g) => {
@@ -2402,6 +2404,7 @@ function bindEvents() {
     } else {
       const wasPaused = loopPausedForApproval;
       loopPausedForApproval = false;
+      approvalMode = "loop";
       if ($("approval-sheet")) $("approval-sheet").hidden = true;
       if (wasPaused && $("command-input")) $("command-input").focus();
       if (res.status === "completed") {
@@ -2452,11 +2455,18 @@ function bindEvents() {
       if (!loopPausedForApproval) return;
       try {
         const pin = $("guardian-pin-entry") ? $("guardian-pin-entry").value : "";
-        const res = await send("loop:resume", { approved: true, guardianPin: pin });
+        const route = approvalMode === "skill" ? "skill:resumeReplay" : "loop:resume";
+        const res = await send(route, { approved: true, guardianPin: pin });
         if (res && res.guardianBlocked) {
           showToast(res.error || "Invalid Family PIN.", true);
           if (res.receipt) updateReceiptTicket(res.receipt);
           return;
+        }
+        if (route === "skill:resumeReplay" && $("skill-replay-status")) {
+          $("skill-replay-status").hidden = false;
+          $("skill-replay-status").textContent = res && res.ok
+            ? `Skill replay ${res.paused ? "paused for approval" : "completed"} · healed: ${res.healedCount || 0}`
+            : ((res && res.error) || "Replay failed");
         }
         handleLoopResponse(res);
       } catch (err) {
@@ -2469,7 +2479,12 @@ function bindEvents() {
     $("approval-cancel").addEventListener("click", async () => {
       if (!loopPausedForApproval) return;
       try {
-        const res = await send("loop:resume", { approved: false });
+        const route = approvalMode === "skill" ? "skill:resumeReplay" : "loop:resume";
+        const res = await send(route, { approved: false });
+        if (route === "skill:resumeReplay" && $("skill-replay-status")) {
+          $("skill-replay-status").hidden = false;
+          $("skill-replay-status").textContent = "Skill replay cancelled before irreversible step.";
+        }
         handleLoopResponse(res);
       } catch (err) {
         showToast(messageOf(err), true);
@@ -2775,7 +2790,13 @@ function bindEvents() {
       }
       const pass = ($("vault-passphrase-input") && $("vault-passphrase-input").value) || "";
       if (!pass) {
-        showToast("Enter your vault passphrase first.", true);
+        const storedCheck = await chrome.storage.local.get("webxEncryptedVault").catch(() => ({}));
+        if (!storedCheck || !storedCheck.webxEncryptedVault) {
+          showToast("No encrypted vault yet — enter a passphrase and click Load Demo Vault (or Save Profile).", true);
+        } else {
+          showToast("Enter your vault passphrase first.", true);
+        }
+        if ($("vault-passphrase-input")) $("vault-passphrase-input").focus();
         return;
       }
       try {
@@ -2815,7 +2836,14 @@ function bindEvents() {
   }
 
   if ($("firewall-inspect-btn")) {
-    $("firewall-inspect-btn").addEventListener("click", () => refreshFieldFirewall());
+    $("firewall-inspect-btn").addEventListener("click", async () => {
+      const res = await refreshFieldFirewall();
+      if (!res || !res.ok) {
+        showToast((res && res.error) || "Open an http(s) form page to inspect fields.", true);
+      } else if (!(res.allMappings || res.mappings || []).length) {
+        showToast("No fillable form fields detected on this page.", true);
+      }
+    });
   }
 
   if ($("load-demo-profile-btn")) {
@@ -2836,7 +2864,8 @@ function bindEvents() {
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", async () => {
       if (!vaultState.unlocked) {
-        showToast("Vault is locked. Unlock it with your passphrase first.", true);
+        showToast("Vault is locked. Enter your passphrase and click Unlock (or Load Demo Vault).", true);
+        if ($("vault-passphrase-input")) $("vault-passphrase-input").focus();
         return;
       }
       try {
@@ -5068,6 +5097,14 @@ async function init() {
         btn.setAttribute("tabindex", active ? "0" : "-1");
       }
       if (panel) panel.hidden = !active;
+    }
+    if (name === "vault" && !vaultState.data && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get("webxEncryptedVault").then((st) => {
+        if (st && st.webxEncryptedVault && !vaultState.data) {
+          vaultState.unlocked = false;
+          updateVaultLockUi();
+        }
+      }).catch(() => { });
     }
     return name;
   }
