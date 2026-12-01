@@ -655,6 +655,42 @@
         }
       };
 
+      if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+        const ttsLang = typeof handlers.getTtsLang === "function"
+          ? handlers.getTtsLang()
+          : (typeof window !== "undefined" && window.__webxI18n ? window.__webxI18n.getLang() : "en");
+        const offRes = await new Promise((resolve) => {
+          try {
+            chrome.runtime.sendMessage(
+              { __webx: true, type: "voice:speak", payload: { text: turn.text, voice: turn.speaker || "Juno", lang: ttsLang } },
+              (r) => resolve(r || null)
+            );
+          } catch (_e) {
+            resolve(null);
+          }
+        });
+        if (!isPlaying || seq !== playSeq) return;
+        if (offRes && offRes.playedOffscreen) {
+          attr.textContent = ttsLang && ttsLang !== "en" ? "Voice by ElevenLabs (v4_turbo)" : "Voice by ElevenLabs / Woof";
+          const estMs = Math.max(2500, String(turn.text || "").length * 65);
+          let done = false;
+          const finishTurn = () => {
+            if (done) return;
+            done = true;
+            try { chrome.runtime.onMessage.removeListener(onMsg); } catch (_e) { }
+            advance();
+          };
+          const onMsg = (msg) => {
+            if (msg && msg.__webx && msg.type === "webx:offscreen_ended") {
+              finishTurn();
+            }
+          };
+          try { chrome.runtime.onMessage.addListener(onMsg); } catch (_e) { }
+          setTimeout(finishTurn, estMs + 2000);
+          return;
+        }
+      }
+
       if (!turn.audio_b64) {
         const spk = String(turn.speaker || "Juno");
         turnCounter.textContent = `Synthesizing ${spk}…`;
