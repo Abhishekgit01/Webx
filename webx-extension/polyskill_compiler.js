@@ -64,45 +64,72 @@
     let blueprint = topEntry ? topEntry[0] : "custom_workflow";
     let bpMeta = BLUEPRINTS[blueprint];
 
-    if (topScore < 5 || opts.preferCustom) {
+    if (!narration || topScore < 5 || opts.preferCustom) {
       blueprint = "custom_workflow";
       const customSteps = [];
       const customParams = {};
       let inputCount = 0;
       const summaryParts = [];
-      for (const ev of evs) {
-        if (ev.kind === "input" && ev.target && ev.value !== undefined) {
+      for (let i = 0; i < evs.length; i += 1) {
+        const ev = evs[i];
+        const nextEv = evs[i + 1];
+        const act = ev.action || ev.kind;
+        if (act === "navigate") continue;
+        const expectedUrlChange = Boolean(
+          (nextEv && nextEv.kind === "navigate") ||
+          (ev.after && ev.before && ev.after.url && ev.before.url && ev.after.url !== ev.before.url)
+        );
+        const t = ev.target || {};
+        const tLabel = t.name || t.text || t.ariaLabel || t.placeholder || t.id || t.role || "control";
+        if ((act === "type" || act === "input") && ev.target && ev.value !== undefined) {
           inputCount += 1;
           const pk = `input_${inputCount}`;
           customParams[pk] = String(ev.value);
-          customSteps.push({ kind: "type", paramKey: pk, value: String(ev.value), target: ev.target });
-          summaryParts.push(`type '${ev.value}' into ${ev.target.name || "input"}`);
-        } else if (ev.kind === "click" && ev.target) {
-          customSteps.push({ kind: "click", target: ev.target });
-          summaryParts.push(`click '${ev.target.name || ev.target.role}'`);
-        } else if (ev.kind === "submit" && ev.target) {
-          customSteps.push({ kind: "submit", target: ev.target });
-          summaryParts.push("submit form");
+          const label = `Type "${String(ev.value).slice(0, 30)}" into ${tLabel}`;
+          customSteps.push({ op: "custom_type", kind: "type", label, paramKey: pk, value: String(ev.value), target: ev.target, expectedUrlChange });
+          summaryParts.push(`${customSteps.length}. Type "${String(ev.value).slice(0, 30)}"`);
+        } else if ((act === "select" || act === "change") && ev.target) {
+          const val = String(ev.value || ev.optionText || t.option || "");
+          const label = `Select "${ev.optionText || val}" in ${tLabel}`;
+          customSteps.push({ op: "custom_select", kind: "select", label, value: val, optionText: ev.optionText || t.option || "", target: ev.target, expectedUrlChange });
+          summaryParts.push(`${customSteps.length}. Select "${ev.optionText || val}"`);
+        } else if (act === "click" && ev.target) {
+          const label = `Click "${tLabel}"`;
+          customSteps.push({ op: "custom_click", kind: "click", label, target: ev.target, expectedUrlChange });
+          summaryParts.push(`${customSteps.length}. Click "${tLabel}"`);
+        } else if ((act === "submit" || act === "key") && ev.target) {
+          const prevStep = customSteps[customSteps.length - 1];
+          if (prevStep && (prevStep.op === "custom_submit" || (prevStep.op === "custom_click" && Math.abs((ev.ts || 0) - (evs[i - 1]?.ts || 0)) < 350))) {
+            continue;
+          }
+          const label = `Submit "${tLabel}"`;
+          customSteps.push({ op: "custom_submit", kind: "submit", label, target: ev.target, expectedUrlChange });
+          summaryParts.push(`${customSteps.length}. Submit "${tLabel}"`);
         }
       }
-      const hostSlug = site.split(":")[0].replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "site";
-      const shortId = Math.random().toString(36).slice(2, 6);
-      const customName = opts.name && opts.name !== "custom_demo" ? String(opts.name) : `custom-${hostSlug}-${shortId}`;
-      const teachBack = `On ${site}: ${summaryParts.slice(0, 4).join(", then ")} (${customSteps.length} steps)`;
+      const hostOnly = site.split(":")[0] || "site";
+      const hostSlug = hostOnly.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "site";
+      const tsShort = Date.now().toString(36).slice(-5);
+      const customName = opts.name && opts.name !== "custom_demo" ? String(opts.name) : `custom-${hostSlug}-${tsShort}`;
+      const firstActionLabel = customSteps[0] ? customSteps[0].label : "Workflow";
+      const title = `Custom: ${hostOnly} — ${firstActionLabel}`.slice(0, 72);
+      const teachBack = summaryParts.length ? `On ${site}: ${summaryParts.join(" -> ")}` : `On ${site} (${customSteps.length} steps)`;
       const skill = {
-        id: `${customName}_${Date.now()}`,
+        id: `custom-${hostSlug}-${tsShort}`,
         name: customName,
+        title,
         blueprint: "custom_workflow",
         skillKey: "custom_workflow",
-        abstract: customSteps.map((s) => (s.kind === "type" ? `type(${s.target.name || s.paramKey}, {{${s.paramKey}}})` : `${s.kind}(${s.target.name || s.target.role})`)),
+        abstract: customSteps.map((s) => (s.op === "custom_type" ? `custom_type(${s.target.name || s.paramKey}, {{${s.paramKey}}})` : `${s.op}(${s.target.name || s.target.role})`)),
+        steps: customSteps,
         customSteps,
         params: customParams,
         manifest: {
           id: customName,
-          allowedDomains: [site.split(":")[0]],
-          allowedActions: ["type", "click", "submit", "read_snapshot", "dismiss_consent"],
+          allowedDomains: [hostOnly],
+          allowedActions: ["custom_click", "custom_type", "custom_select", "custom_submit", "type", "click", "select", "submit", "read_snapshot", "dismiss_consent"],
           piiFields: [],
-          consequentialActions: ["buy", "pay", "purchase", "checkout", "place order", "delete", "remove", "login"],
+          consequentialActions: ["checkout", "pay", "buy", "delete", "purchase", "order", "place order", "buy now", "remove", "login"],
         },
         site,
         startUrl: String(opts.startUrl || ""),

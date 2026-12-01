@@ -6821,7 +6821,7 @@ async function init() {
       const opt = document.createElement("option");
       opt.value = sk.id;
       opt.setAttribute("data-custom", "1");
-      opt.textContent = `⭐ ${sk.name || sk.id}`;
+      opt.textContent = `⭐ ${sk.title || sk.name || sk.id}`;
       sel.appendChild(opt);
     }
   }
@@ -6833,17 +6833,17 @@ async function init() {
     const customSk = customSkillsMap[skillId];
     const meta = customSk
       ? {
-          label: customSk.name || skillId,
-          demoUrl: customSk.startUrl || "",
-          capStrip: `Domains: ${customSk.site || "*"} | Actions: ${(customSk.manifest && customSk.manifest.allowedActions ? customSk.manifest.allowedActions.join(", ") : "type, click")} | PII: None | Ed25519 + PolicyGate`,
-          fields: Object.entries(customSk.params || {}).map(([k, v]) => ({
-            key: k,
-            id: `polyskill-custom-${k}`,
-            type: typeof v === "number" ? "number" : "text",
-            default: v,
-            placeholder: k,
-          })),
-        }
+        label: customSk.name || skillId,
+        demoUrl: customSk.startUrl || "",
+        capStrip: `Domains: ${customSk.site || "*"} | Actions: ${(customSk.manifest && customSk.manifest.allowedActions ? customSk.manifest.allowedActions.join(", ") : "type, click")} | PII: None | Ed25519 + PolicyGate`,
+        fields: Object.entries(customSk.params || {}).map(([k, v]) => ({
+          key: k,
+          id: `polyskill-custom-${k}`,
+          type: typeof v === "number" ? "number" : "text",
+          default: v,
+          placeholder: k,
+        })),
+      }
       : (POLYSKILL_CATALOG[skillId] || POLYSKILL_CATALOG["shopping-cheapest-under"]);
     if ($("polyskill-cap-strip")) $("polyskill-cap-strip").textContent = meta.capStrip;
     const box = $("polyskill-dynamic-inputs");
@@ -6995,7 +6995,7 @@ async function init() {
         __webx: true,
         type: "polyskill:run",
         payload: customSk
-          ? { tabId, skill: customSk.blueprint === "custom_workflow" ? "custom_workflow" : (customSk.skillKey || "cheapest_under"), customSteps: customSk.customSteps || null, manifest: customSk.manifest || null, params }
+          ? { tabId, skill: customSk.blueprint === "custom_workflow" ? "custom_workflow" : (customSk.skillKey || "cheapest_under"), customSteps: customSk.steps || customSk.customSteps || null, startUrl: customSk.startUrl || null, manifest: customSk.manifest || null, params }
           : { tabId, skill: skillId, params },
       }).catch((e) => ({ ok: false, error: `${(e && e.name) || "Error"}: ${(e && e.message) || e}` }));
 
@@ -7059,7 +7059,7 @@ async function init() {
       if (!tabId) return;
       const activeTab = await chrome.tabs.get(tabId).catch(() => null);
       let host = "page";
-      try { host = new URL((activeTab && activeTab.url) || "").host || "page"; } catch (_e) {}
+      try { host = new URL((activeTab && activeTab.url) || "").host || "page"; } catch (_e) { }
       psState.recordingTabId = tabId;
       psState.recordingHost = host;
       const started = await chrome.runtime.sendMessage({
@@ -7093,8 +7093,8 @@ async function init() {
       if ($("polyskill-run-status")) {
         if (ok) {
           const sk = compiled.skill;
-          const cnt = Number(compiled.eventsCount || 0);
-          $("polyskill-run-status").textContent = `Compiled: ${sk.blueprint} (${cnt} steps) — "${sk.teachBack || ""}"`;
+          const cnt = Number(compiled.eventsCount || (sk.steps && sk.steps.length) || 0);
+          $("polyskill-run-status").textContent = `Compiled: ${sk.title || sk.blueprint} (${cnt} steps) — ${sk.teachBack || ""}`;
         } else {
           $("polyskill-run-status").textContent = `Compile failed: ${(compiled && compiled.error) || "0 actions recorded on this tab"}`;
         }

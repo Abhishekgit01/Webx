@@ -131,7 +131,7 @@
     if (!tabId) return false;
     try {
       const ping = await sendToTab(tabId, "polyskill:ping", {});
-      if (ping && ping.ok) return true;
+      if (ping && ping.ok && ping.hasEngine) return true;
     } catch (_err) {
       // Not attached yet (e.g. tab was opened before extension reload)
     }
@@ -149,7 +149,8 @@
             "polyskill_content.js",
           ],
         });
-        return true;
+        const ping2 = await sendToTab(tabId, "polyskill:ping", {}).catch(() => null);
+        return Boolean(ping2 && ping2.ok && ping2.hasEngine);
       } catch (_injErr) {
         return false;
       }
@@ -168,12 +169,23 @@
     receipts.push({ ...body, prev, hash });
   }
 
-  async function runOrchestrated({ tabId, skill = "cheapest_under", params = {}, rankMode = "ollama", manifest = null, signedBundle = null, customSteps = null } = {}) {
+  async function runOrchestrated({ tabId, skill = "cheapest_under", params = {}, rankMode = "ollama", manifest = null, signedBundle = null, customSteps = null, startUrl = null } = {}) {
     if (!tabId) {
       const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
       tabId = active && active.id;
     }
     if (!tabId) return { ok: false, error: "no_active_tab" };
+
+    const isCustom = skill === "custom_workflow" && Array.isArray(customSteps) && customSteps.length > 0;
+    if (isCustom && startUrl) {
+      const curTab = await chrome.tabs.get(tabId).catch(() => null);
+      if (curTab && curTab.url && curTab.url !== startUrl) {
+        await chrome.tabs.update(tabId, { url: startUrl });
+        await waitForTabComplete(tabId, 12000, curTab.url);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    await ensurePolySkillContent(tabId);
 
     const runKey = `webx_polyskill_active_run_${tabId}`;
     const runId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -206,9 +218,8 @@
       "safe-form-guard": ["fill_safe_fields", "guard_submit"],
       form_fill: ["fill_fields"],
     };
-    const isCustom = skill === "custom_workflow" && Array.isArray(customSteps) && customSteps.length > 0;
     const stepNames = isCustom
-      ? customSteps.map((cs, idx) => cs.kind || `step_${idx + 1}`)
+      ? customSteps.map((cs, idx) => cs.op || cs.kind || `step_${idx + 1}`)
       : (SKILL_STEPS[skill] || ["search", "sort", "open_result"]);
     let haltedByPolicy = false;
     let guardianPinRequired = false;
@@ -228,7 +239,13 @@
         const stepParams = isCustom ? { ...(params || {}), __customStep: customSteps[stepIdx] } : params;
         const cap = await sendToTab(tabId, "polyskill:enforceTrust", {
           manifest,
-          ctx: { site, action: actionName, targetName: isCustom ? ((customSteps[stepIdx].target && customSteps[stepIdx].target.name) || "") : "", skill },
+          ctx: {
+            site,
+            action: actionName,
+            targetName: isCustom ? ((customSteps[stepIdx].target && (customSteps[stepIdx].target.name || customSteps[stepIdx].target.text || customSteps[stepIdx].target.ariaLabel)) || customSteps[stepIdx].label || "") : "",
+            targetRole: isCustom ? ((customSteps[stepIdx].target && customSteps[stepIdx].target.role) || "button") : "button",
+            skill,
+          },
         }).catch(() => ({ allowed: true }));
         if (cap && cap.allowed === false) {
           const blocked = { id: actionName, ok: false, reason: cap.reason || "capability_blocked", guardianPinRequired: Boolean(cap.guardianPinRequired), modelCalls: 0, tries: 0 };
@@ -286,6 +303,7 @@
             };
           } else {
             await waitForTabComplete(tabId, 12000, preUrl);
+            await ensurePolySkillContent(tabId);
             await new Promise((r) => setTimeout(r, 350));
             let verRes = await sendToTab(tabId, "polyskill:verifyStep", { skill, stepIdx, params, preState, candidate, adapters })
               .catch(() => null);
@@ -447,7 +465,7 @@
         }
         const recTabId = (rec && rec.tabId) || tabId;
         if (recKey) {
-          await chrome.storage.local.remove(recKey).catch(() => {});
+          await chrome.storage.local.remove(recKey).catch(() => { });
         }
         let localStop = { events: [] };
         if (recTabId) {
@@ -483,7 +501,10 @@
           startUrl,
           origin,
         });
-        await chrome.storage.local.set({ webx_polyskill_draft_v1: skill }).catch(() => {});
+        if (skill.blueprint === "custom_workflow" && (!skill.steps || !skill.steps.length)) {
+          return { ok: false, error: "No actions were recorded. Stay on the target site while recording." };
+        }
+        await chrome.storage.local.set({ webx_polyskill_draft_v1: skill }).catch(() => { });
         return {
           ok: true,
           eventsCount: events.length,
@@ -510,10 +531,11 @@
         const runRes = await runOrchestrated({
           tabId,
           skill: sk.blueprint === "custom_workflow" ? "custom_workflow" : "cheapest_under",
-          customSteps: sk.customSteps || null,
+          customSteps: sk.steps || sk.customSteps || null,
           manifest: sk.manifest || null,
           params: (payload && payload.params) || sk.params || { item: "headphones", budget: 5000 },
           rankMode: "none",
+          startUrl: sk.startUrl || null,
         });
         let saved = false;
         if (runRes && runRes.ok && sk.id) {

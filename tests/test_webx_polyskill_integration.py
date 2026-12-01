@@ -688,6 +688,137 @@ def test_polyskill_worker_compile_disconnect_and_restricted_url() -> None:
         srv.shutdown()
 
 
+def test_arbitrary_custom_workflow_and_policy_halt() -> None:
+    class _ArbitraryHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return
+
+        def do_GET(self) -> None:
+            u = urlparse(self.path)
+            if u.path == "/home":
+                html = """<!doctype html><html><head><title>Home</title></head><body>
+                  <nav><a href="/bestsellers">Bestsellers</a> <a href="/deals">Deals</a></nav>
+                  <button id="checkout-btn" type="button" onclick="window.__checkoutClicked = true">Proceed to Checkout</button>
+                </body></html>"""
+            elif u.path == "/bestsellers":
+                html = """<!doctype html><html><head><title>Bestsellers</title></head><body>
+                  <h1>Bestsellers</h1>
+                  <input type="text" aria-label="Filter note" placeholder="Filter..." />
+                  <a href="/item/headphones">Studio Monitor</a>
+                </body></html>"""
+            elif u.path == "/item/headphones":
+                html = """<!doctype html><html><head><title>Studio Monitor</title></head><body>
+                  <h1 id="item-title">Studio Monitor</h1>
+                </body></html>"""
+            else:
+                html = "<h1>404</h1>"
+            b = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _ArbitraryHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_arb_demo_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in ("/usr/bin/brave", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/opt/google/chrome/google-chrome"):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found"
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=["--headless=new", f"--disable-extensions-except={EXT_DIR}", f"--load-extension={EXT_DIR}"],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+                    ext_id = sw.url.split("/")[2]
+
+                    app_page = ctx.new_page()
+                    app_page.goto(f"http://127.0.0.1:{port}/home", wait_until="domcontentloaded")
+
+                    sp = ctx.new_page()
+                    sp.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+                    sp.locator("#quick-skills-btn").click()
+
+                    # 1. Record arbitrary 3-step workflow: Click Bestsellers -> Type -> Click Studio Monitor
+                    sp.locator("#polyskill-record-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').includes('Recording on 127.0.0.1')",
+                        timeout=5000,
+                    )
+                    with app_page.expect_navigation(wait_until="domcontentloaded"):
+                        app_page.click("a[href='/bestsellers']")
+                    app_page.wait_for_timeout(200)
+                    app_page.fill("input[aria-label='Filter note']", "wireless")
+                    with app_page.expect_navigation(wait_until="domcontentloaded"):
+                        app_page.click("a[href='/item/headphones']")
+                    app_page.wait_for_timeout(200)
+
+                    sp.locator("#polyskill-compile-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').startsWith('Compiled:')",
+                        timeout=5000,
+                    )
+                    status_text = sp.locator("#polyskill-run-status").inner_text()
+                    assert '1. Click "Bestsellers"' in status_text
+                    assert '2. Type "wireless"' in status_text
+                    assert '3. Click "Studio Monitor"' in status_text
+
+                    draft = sp.evaluate("async () => (await chrome.storage.local.get('webx_polyskill_draft_v1')).webx_polyskill_draft_v1")
+                    assert draft["blueprint"] == "custom_workflow"
+                    assert [s["op"] for s in draft["steps"]] == ["custom_click", "custom_type", "custom_click"]
+                    assert draft["params"].get("input_1") == "wireless"
+
+                    # 2. Self-Test & Save replays from startUrl (/home) across reloads
+                    sp.locator("#polyskill-selftest-btn").click()
+                    sp.wait_for_function(
+                        "() => { const t = document.getElementById('polyskill-run-status')?.textContent || ''; return t.includes('Self-test passed') || t.includes('Self-test failed'); }",
+                        timeout=12000,
+                    )
+                    assert "Self-test passed & saved!" in sp.locator("#polyskill-run-status").inner_text()
+                    assert app_page.url.endswith("/item/headphones")
+                    assert sp.locator("#polyskill-skill-select").input_value().startswith("custom-")
+                    assert sp.locator("#polyskill-dynamic-inputs input[data-ps-param='input_1']").input_value() == "wireless"
+
+                    # 3. Recorded Checkout click must still halt cleanly via PolicyGate
+                    app_page.goto(f"http://127.0.0.1:{port}/home", wait_until="domcontentloaded")
+                    sp.locator("#polyskill-record-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').includes('Recording on 127.0.0.1')",
+                        timeout=5000,
+                    )
+                    app_page.click("#checkout-btn")
+                    app_page.wait_for_timeout(150)
+                    sp.locator("#polyskill-compile-btn").click()
+                    sp.wait_for_function(
+                        "() => (document.getElementById('polyskill-run-status')?.textContent || '').startsWith('Compiled:')",
+                        timeout=5000,
+                    )
+                    app_page.evaluate("window.__checkoutClicked = false")
+                    checkout_draft = sp.evaluate("async () => (await chrome.storage.local.get('webx_polyskill_draft_v1')).webx_polyskill_draft_v1")
+                    tid = sp.evaluate("async ([u]) => (await chrome.tabs.query({})).find(t => t.url && t.url.startsWith(u)).id", [f"http://127.0.0.1:{port}/home"])
+                    halt_res = sp.evaluate(
+                        "async ([t, sk]) => await chrome.runtime.sendMessage({ __webx: true, type: 'polyskill:selfTest', payload: { tabId: t, skill: sk } })",
+                        [tid, checkout_draft],
+                    )
+                    assert halt_res.get("ok") is False
+                    assert halt_res.get("haltedByPolicy") is True
+                    assert app_page.evaluate("window.__checkoutClicked") is False
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     test_voice_router_polyskill_triggers()
     test_webx_extension_polyskill_end_to_end()
@@ -695,4 +826,5 @@ if __name__ == "__main__":
     test_custom_workflow_teach_by_demo_in_sidepanel()
     test_sidepanel_record_demo_ui_multipage_reload_and_save()
     test_polyskill_worker_compile_disconnect_and_restricted_url()
+    test_arbitrary_custom_workflow_and_policy_halt()
     print("PASS: webx-extension PolySkill integration (UI + cold->warm + Ed25519 + PolicyGate + Voice)")

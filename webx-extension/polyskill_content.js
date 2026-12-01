@@ -56,12 +56,24 @@
     await sendWorker("polyskill:debuggerClick", { x, y });
   }
 
+  function getEngine() {
+    return (typeof globalThis !== "undefined" && (globalThis.WebxPolySkill || globalThis.PolySkill))
+      || root.WebxPolySkill
+      || root.PolySkill
+      || null;
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.__webx || typeof msg.type !== "string" || !msg.type.startsWith("polyskill:")) return false;
     const p = msg.payload || {};
 
     if (msg.type === "polyskill:execStep") {
-      root.PolySkill.execStep(p.skill || "cheapest_under", Number(p.stepIdx || 0), p.params || {}, {
+      const engine = getEngine();
+      if (!engine || typeof engine.execStep !== "function") {
+        sendResponse({ status: "error", error: "polyskill_engine_unavailable" });
+        return false;
+      }
+      engine.execStep(p.skill || "cheapest_under", Number(p.stepIdx || 0), p.params || {}, {
         adapters: p.adapters || {},
         rank: makeWorkerRanker(p.rankMode),
         trustedClick,
@@ -76,7 +88,12 @@
     }
 
     if (msg.type === "polyskill:verifyStep") {
-      root.PolySkill.verifyStep(p.skill || "cheapest_under", Number(p.stepIdx || 0), p.params || {}, p.preState || {}, p.candidate || {}, {
+      const engine = getEngine();
+      if (!engine || typeof engine.verifyStep !== "function") {
+        sendResponse({ ok: false, error: "polyskill_engine_unavailable" });
+        return false;
+      }
+      engine.verifyStep(p.skill || "cheapest_under", Number(p.stepIdx || 0), p.params || {}, p.preState || {}, p.candidate || {}, {
         adapters: p.adapters || {},
       })
         .then(sendResponse)
@@ -110,12 +127,13 @@
 
     if (msg.type === "polyskill:promptClickToFix") {
       const ov = root.__polySkillOverlay;
-      if (!ov) { sendResponse({ ok: false }); return false; }
-      const beforePrices = root.PolySkill.extractResults(root.document).map((r) => r.price);
+      const engine = getEngine();
+      if (!ov || !engine) { sendResponse({ ok: false }); return false; }
+      const beforePrices = engine.extractResults(root.document).map((r) => r.price);
       ov.promptClickToFix(
         p.stepId || "sort",
         async (pickedEl) => {
-          const taught = await root.PolySkill.teachClick(root.document, p.stepId || "sort", pickedEl, {
+          const taught = await engine.teachClick(root.document, p.stepId || "sort", pickedEl, {
             beforePrices,
             item: p.item || "",
             adapters: p.adapters || {},
@@ -135,7 +153,8 @@
     }
 
     if (msg.type === "polyskill:ping") {
-      sendResponse({ ok: true, top: true });
+      const engine = getEngine();
+      sendResponse({ ok: true, top: true, hasEngine: Boolean(engine && typeof engine.verifyStep === "function") });
       return false;
     }
 

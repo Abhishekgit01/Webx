@@ -727,35 +727,130 @@ async function execStep(name, stepIdx, params, opts = {}) {
     return { status: 'navigating', preState, candidate: cand, adapters };
   }
 
+  function findCustomTarget(doc, target) {
+    if (!doc || !target) return null;
+    const isHud = (el) => Boolean(el && el.closest && el.closest('[data-polyskill-overlay], [data-webx-ui], webx-hud, [id^="webx-"]'));
+    const cands = [...doc.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]')]
+      .filter((el) => visible(el) && !isHud(el) && !isClearOrVoiceBtn(el));
+    let cssHit = null;
+    if (target.cssSelector) {
+      try { cssHit = doc.querySelector(target.cssSelector); } catch (_e) { cssHit = null; }
+    }
+    const tId = norm(target.id);
+    const tTestId = norm(target.testId);
+    const tNameAttr = norm(target.nameAttr);
+    const tAria = norm(target.ariaLabel);
+    const tText = norm(target.text || target.name);
+    const tPh = norm(target.placeholder);
+    const tTitle = norm(target.title);
+    const tHref = String(target.hrefPath || '').split('?')[0];
+    let bestEl = null;
+    let bestScore = 0;
+    for (const el of cands) {
+      let s = 0;
+      const tag = (el.tagName || '').toLowerCase();
+      const role = el.getAttribute('role') || '';
+      const id = norm(el.id);
+      const testId = norm(el.getAttribute('data-testid') || el.getAttribute('data-test-id'));
+      const nameAttr = norm(el.getAttribute('name'));
+      const aria = norm(el.getAttribute('aria-label'));
+      const txt = norm(el.innerText || el.textContent);
+      const ph = norm(el.getAttribute('placeholder'));
+      const title = norm(el.getAttribute('title'));
+      const hrefRaw = el.getAttribute('href') || '';
+      let hrefPath = '';
+      if (hrefRaw) {
+        try { hrefPath = new URL(hrefRaw, doc.defaultView.location.href).pathname; } catch (_e) { hrefPath = hrefRaw; }
+      }
+      if (tId && id && id === tId) s += 12;
+      if (tTestId && testId && testId === tTestId) s += 11;
+      if (tNameAttr && nameAttr && nameAttr === tNameAttr) s += 9;
+      if (tAria && aria && aria === tAria) s += 8;
+      if (tText && txt) {
+        if (txt === tText) s += 8;
+        else if (txt.includes(tText) || tText.includes(txt)) s += 4;
+      }
+      if (tHref && hrefPath) {
+        if (hrefPath === tHref) s += 8;
+        else if (hrefPath.startsWith(tHref) || tHref.startsWith(hrefPath)) s += 4;
+      }
+      if (tPh && ph && ph === tPh) s += 6;
+      if (tTitle && title && title === tTitle) s += 5;
+      if (target.tag && tag === target.tag) s += 2;
+      if (target.role && role && role === target.role) s += 2;
+      if (cssHit && el === cssHit) s += 3;
+      if (s > bestScore) { bestScore = s; bestEl = el; }
+    }
+    if (bestEl && bestScore >= 4) return { el: bestEl, level: 1, score: bestScore };
+    if (cssHit && visible(cssHit) && !isHud(cssHit)) return { el: cssHit, level: 2, score: 3 };
+    return null;
+  }
+
   if (skName === 'custom_workflow' && params && params.__customStep) {
     const cs = params.__customStep;
     const target = cs.target || {};
-    if (cs.kind === 'type') {
+    const op = cs.op || (cs.kind === 'type' ? 'custom_type' : (cs.kind === 'select' ? 'custom_select' : (cs.kind === 'submit' ? 'custom_submit' : 'custom_click')));
+    const stepId = cs.label || `step_${stepIdx + 1}`;
+    if (op === 'custom_type') {
       const val = String((params[cs.paramKey] != null ? params[cs.paramKey] : cs.value) || '');
-      const r = resolve(doc, target) || { el: snapshot(doc).filter(isSearchInputCandidate)[0]?.el, level: 2 };
+      const r = findCustomTarget(doc, target) || resolve(doc, target) || { el: snapshot(doc).filter(isSearchInputCandidate)[0]?.el, level: 2 };
       if (!r || !r.el) {
-        return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: false, reason: 'target_input_not_found', detail: `Input "${target.name || cs.paramKey}" not found`, modelCalls: 0 } };
+        return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: false, reason: 'target_input_not_found', detail: `Input "${target.name || cs.paramKey}" not found`, modelCalls: 0 } };
       }
+      try { r.el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (_e) {}
       setValue(r.el, val);
-      const okVal = r.el.value === val;
-      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: okVal, resolver: 'custom', level: r.level || 1, modelCalls: 0, control: target.name || cs.paramKey, detail: `Typed "${val}" into ${target.name || 'input'}` } };
+      const okVal = r.el.value === val || String(r.el.value || '').includes(val);
+      return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: okVal, resolver: 'custom', level: r.level || 1, modelCalls: 0, control: target.name || cs.paramKey, detail: `Typed "${val}" into ${target.name || 'input'}` } };
     }
-    const r = resolve(doc, target);
+    if (op === 'custom_select') {
+      const r = findCustomTarget(doc, target) || resolve(doc, target);
+      if (!r || !r.el || r.el.tagName !== 'SELECT') {
+        return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: false, reason: 'target_select_not_found', detail: `Select "${target.name || 'dropdown'}" not found`, modelCalls: 0 } };
+      }
+      const selEl = r.el;
+      const wantVal = norm(cs.value);
+      const wantTxt = norm(cs.optionText || (target && target.option));
+      const opt = [...selEl.options].find((o) => norm(o.value) === wantVal || norm(o.textContent) === wantTxt)
+        || [...selEl.options].find((o) => wantTxt && norm(o.textContent).includes(wantTxt));
+      if (!opt) {
+        return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: false, reason: 'select_option_not_found', detail: `Option "${wantTxt || wantVal}" not found`, modelCalls: 0 } };
+      }
+      const cand = { title: norm(opt.textContent), control: norm(opt.textContent), customStep: cs, resolver: 'custom', level: r.level || 1 };
+      if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+      selEl.value = opt.value;
+      selEl.dispatchEvent(new Event('input', { bubbles: true }));
+      selEl.dispatchEvent(new Event('change', { bubbles: true }));
+      await settle(doc, 140, 1200);
+      if (selEl.value === opt.value || doc.defaultView.location.href !== beforeUrl) {
+        return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: true, resolver: 'custom', level: cand.level, modelCalls: 0, control: cand.control, detail: `Selected "${cand.control}"` } };
+      }
+      return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
+    }
+    const r = findCustomTarget(doc, target) || resolve(doc, target);
     const candEl = r ? r.el : [...doc.querySelectorAll('button, a[href], input[type="submit"], [role="button"], [role="link"]')].filter(visible)
-      .find(el => !isClearOrVoiceBtn(el) && target.name && norm(nameOf(el)).includes(norm(target.name)));
+      .find(el => !isClearOrVoiceBtn(el) && (target.name || target.text) && norm(nameOf(el)).includes(norm(target.name || target.text)));
     if (!candEl) {
-      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: false, reason: 'target_not_found', detail: `Target "${target.name || 'control'}" not found`, modelCalls: 0 } };
+      return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: false, reason: 'target_not_found', detail: `Target "${target.name || target.text || 'control'}" not found`, modelCalls: 0 } };
     }
-    const lbl = nameOf(candEl) || target.name || 'control';
+    const lbl = nameOf(candEl) || target.name || target.text || 'control';
     const cand = { title: lbl, control: lbl, customStep: cs, resolver: 'custom', level: r ? r.level : 2 };
     if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+    try { candEl.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (_e) {}
     const htmlBefore = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0);
-    candEl.click();
+    const ariaBefore = `${candEl.getAttribute('aria-pressed') || ''}|${candEl.getAttribute('aria-expanded') || ''}|${Boolean(candEl.checked)}`;
+    if (op === 'custom_submit' && candEl.tagName === 'FORM') {
+      if (typeof candEl.requestSubmit === 'function') candEl.requestSubmit();
+      else candEl.submit();
+    } else {
+      candEl.click();
+    }
     await settle(doc, 140, 1200);
     const urlChanged = doc.defaultView.location.href !== beforeUrl;
     const domChanged = (doc.body && doc.body.innerHTML ? doc.body.innerHTML.length : 0) !== htmlBefore;
-    if (urlChanged || domChanged) {
-      return { status: 'settled', dismissed, adapters, step: { id: `step_${stepIdx + 1}`, ok: true, resolver: 'custom', level: cand.level, modelCalls: 0, control: lbl, detail: `Clicked "${lbl}"` } };
+    const ariaAfter = `${candEl.getAttribute('aria-pressed') || ''}|${candEl.getAttribute('aria-expanded') || ''}|${Boolean(candEl.checked)}`;
+    const stateChanged = ariaAfter !== ariaBefore;
+    if (urlChanged || domChanged || stateChanged || !cs.expectedUrlChange) {
+      return { status: 'settled', dismissed, adapters, step: { id: stepId, ok: true, resolver: 'custom', level: cand.level, modelCalls: 0, control: lbl, detail: `Clicked "${lbl}"` } };
     }
     return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
   }
@@ -967,11 +1062,22 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
   const skName = ({ 'shopping-cheapest-under': 'cheapest_under', 'video-search-play': 'video_search_play' }[name]) || name;
 
   if (skName === 'custom_workflow') {
-    const lbl = (candidate && candidate.control) || `step_${stepIdx + 1}`;
+    const cs = (params && params.__customStep) || (candidate && candidate.customStep) || {};
+    const stepId = cs.label || `step_${stepIdx + 1}`;
+    const lbl = (candidate && candidate.control) || (cs.target && (cs.target.name || cs.target.text)) || stepId;
     return {
       ok: urlChanged,
       adapters,
-      step: { id: `step_${stepIdx + 1}`, ok: urlChanged, resolver: 'custom', level: (candidate && candidate.level) || 1, modelCalls: 0, control: lbl, detail: urlChanged ? `Navigated to ${curUrl}` : 'custom_step_not_verified', reason: urlChanged ? undefined : 'custom_step_not_verified' },
+      step: {
+        id: stepId,
+        ok: urlChanged,
+        resolver: 'custom',
+        level: (candidate && candidate.level) || 1,
+        modelCalls: 0,
+        control: lbl,
+        detail: urlChanged ? `Navigated to ${curUrl}` : 'custom_click_not_verified',
+        reason: urlChanged ? undefined : 'custom_click_not_verified',
+      },
     };
   }
 
@@ -1088,5 +1194,29 @@ async function verifyStep(name, stepIdx, params, preState, candidate, opts = {})
   };
 }
 
-root.PolySkill = { run, execStep, verifyStep, verifyChain, ollamaRanker, snapshot, extractResults, dismissConsent, teachClick, verify, SKILLS };
+const api = {
+  ...(root.PolySkill || {}),
+  run,
+  execStep,
+  executeStep: execStep,
+  verifyStep,
+  verifyChain,
+  ollamaRanker,
+  snapshot,
+  extractResults,
+  dismissConsent,
+  teachClick,
+  verify,
+  SKILLS,
+};
+root.PolySkill = api;
+root.WebxPolySkill = api;
+if (typeof globalThis !== 'undefined') {
+  globalThis.PolySkill = api;
+  globalThis.WebxPolySkill = api;
+}
+if (typeof window !== 'undefined') {
+  window.PolySkill = api;
+  window.WebxPolySkill = api;
+}
 })(typeof window !== 'undefined' ? window : globalThis);

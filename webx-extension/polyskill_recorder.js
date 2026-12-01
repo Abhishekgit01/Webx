@@ -1,4 +1,4 @@
-/* PolySkill Demonstration Recorder — capture-phase listeners + semantic target + DOM diff effects. */
+/* PolySkill Demonstration Recorder — capture-phase listeners + rich semantic target + DOM diff effects. */
 (function (root) {
   "use strict";
 
@@ -13,6 +13,67 @@
 
   function norm(s) {
     return String(s || "").replace(/\s+/g, " ").trim();
+  }
+
+  function isWebxOwnElement(el, ev) {
+    const checkNode = (n) => {
+      if (!n || n.nodeType !== 1) return false;
+      const tag = (n.tagName || "").toLowerCase();
+      const id = String(n.id || "").toLowerCase();
+      if (tag === "webx-hud" || id.startsWith("webx-") || id.startsWith("polyskill-")) return true;
+      if (n.hasAttribute && (n.hasAttribute("data-polyskill-overlay") || n.hasAttribute("data-webx-ui"))) return true;
+      return false;
+    };
+    if (checkNode(el)) return true;
+    if (el && el.closest && el.closest("[data-polyskill-overlay], [data-webx-ui], webx-hud, [id^='webx-']")) return true;
+    const rn = el && el.getRootNode ? el.getRootNode() : null;
+    if (rn && rn.host && checkNode(rn.host)) return true;
+    if (ev && typeof ev.composedPath === "function") {
+      for (const n of ev.composedPath()) {
+        if (checkNode(n)) return true;
+      }
+    }
+    return false;
+  }
+
+  function cleanHrefPath(href) {
+    if (!href) return "";
+    try {
+      const u = new URL(href, root.location ? root.location.href : undefined);
+      const noisy = new Set(["ref", "ref_", "crid", "sprefix", "dib", "dib_tag", "qid", "sr", "th", "psc", "linkCode", "tag", "ascsubtag"]);
+      const kept = [];
+      u.searchParams.forEach((v, k) => {
+        if (noisy.has(k) || /^(?:utm_|pd_rd_|pf_rd_)/i.test(k)) return;
+        kept.push(`${k}=${v}`);
+      });
+      return u.pathname + (kept.length ? `?${kept.join("&")}` : "");
+    } catch (_e) {
+      return String(href).slice(0, 120);
+    }
+  }
+
+  function compactCssSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    const tag = (el.tagName || "").toLowerCase();
+    if (el.id && /^[a-zA-Z_][\w-]*$/.test(el.id)) return `#${el.id}`;
+    const testId = el.getAttribute("data-testid") || el.getAttribute("data-test-id");
+    if (testId) return `${tag}[data-testid="${testId.replace(/"/g, '\\"')}"]`;
+    const nameAttr = el.getAttribute("name");
+    if (nameAttr) return `${tag}[name="${nameAttr.replace(/"/g, '\\"')}"]`;
+    const aria = el.getAttribute("aria-label");
+    if (aria) return `${tag}[aria-label="${aria.slice(0, 50).replace(/"/g, '\\"')}"]`;
+    const cls = typeof el.className === "string"
+      ? el.className.trim().split(/\s+/).filter((c) => c && /^[a-zA-Z_][\w-]*$/.test(c) && !/^(?:active|hover|focus|selected)$/i.test(c)).slice(0, 2)
+      : [];
+    return cls.length ? `${tag}.${cls.join(".")}` : tag;
+  }
+
+  function nearbyHeadingOf(el) {
+    if (!el || !el.closest) return "";
+    const sec = el.closest("section, article, nav, header, main, aside, form, div");
+    if (!sec || !sec.querySelector) return "";
+    const h = sec.querySelector("h1, h2, h3, h4, [role='heading']");
+    return h ? norm(h.textContent).slice(0, 80) : "";
   }
 
   function nearbyTextOf(el) {
@@ -37,16 +98,46 @@
         role = "button";
       }
     }
-    const aria = norm(el.getAttribute("aria-label"));
-    const ph = norm(el.getAttribute("placeholder"));
-    const lbl = el.id && document.querySelector ? norm((document.querySelector(`label[for="${el.id}"]`) || {}).textContent) : "";
+    const ariaLabel = norm(el.getAttribute("aria-label"));
+    const title = norm(el.getAttribute("title"));
+    const placeholder = norm(el.getAttribute("placeholder"));
+    const nameAttr = norm(el.getAttribute("name"));
+    const id = norm(el.id);
+    const lbl = id && document.querySelector ? norm((document.querySelector(`label[for="${id.replace(/"/g, '\\"')}"]`) || {}).textContent) : "";
     const wrapLbl = el.closest && el.closest("label") ? norm(el.closest("label").textContent) : "";
-    const name = aria || lbl || ph || (tag === "select" ? wrapLbl : "") || norm(el.textContent).slice(0, 80);
-    const out = { role, name, nearby: nearbyTextOf(el) };
+    const text = norm(el.innerText || el.textContent).slice(0, 80);
+    const name = ariaLabel || lbl || placeholder || text || title || (tag === "select" ? wrapLbl : "") || nameAttr || id;
+    const hrefPath = tag === "a" && el.getAttribute("href") ? cleanHrefPath(el.getAttribute("href")) : "";
+    const testId = norm(el.getAttribute("data-testid") || el.getAttribute("data-test-id"));
+    const out = {
+      tag,
+      role,
+      name,
+      text,
+      ariaLabel,
+      title,
+      placeholder,
+      nameAttr,
+      id,
+      hrefPath,
+      testId,
+      cssSelector: compactCssSelector(el),
+      nearHeading: nearbyHeadingOf(el),
+      nearby: nearbyTextOf(el),
+    };
     if (tag === "select" && el.selectedIndex >= 0 && el.options[el.selectedIndex]) {
       out.option = norm(el.options[el.selectedIndex].textContent);
+      out.optionValue = String(el.value || "");
     }
     return out;
+  }
+
+  function sameInputTarget(a, b) {
+    if (!a || !b) return false;
+    if (a.id && b.id && a.id === b.id) return true;
+    if (a.nameAttr && b.nameAttr && a.nameAttr === b.nameAttr && a.tag === b.tag) return true;
+    if (a.cssSelector && b.cssSelector && a.cssSelector === b.cssSelector) return true;
+    return a.role === b.role && a.name === b.name;
   }
 
   function snapshotSummary() {
@@ -59,16 +150,19 @@
     };
   }
 
-  function recordEvent(kind, el, extra = {}) {
+  function recordEvent(kind, el, extra = {}, ev = null) {
     if (!recording || !el) return;
-    if (el.closest && el.closest("[data-polyskill-overlay]")) return;
+    if (isWebxOwnElement(el, ev)) return;
     const before = snapshotSummary();
     const target = semanticTarget(el);
     const mutBefore = pendingMutations;
+    const action = extra.action || (kind === "input" ? "type" : kind);
+    const url = root.location ? root.location.href : "";
     const last = events[events.length - 1];
-    if (kind === "input" && last && last.kind === "input" && last.target && last.target.role === target.role && last.target.name === target.name) {
+    if (kind === "input" && last && last.kind === "input" && sameInputTarget(last.target, target)) {
       last.ts = Date.now();
       last.value = extra.value;
+      last.url = url;
       if (typeof onEventCb === "function") {
         try { onEventCb({ ...last, replaceLastInput: true }); } catch (_e) {}
       }
@@ -76,7 +170,9 @@
     }
     const entry = {
       kind,
+      action,
       ts: Date.now(),
+      url,
       target,
       before,
       ...extra,
@@ -106,28 +202,62 @@
     return raw;
   }
 
-  function flushPendingInput(el) {
+  function flushPendingInput(el, ev) {
     if (!el || el.nodeType !== 1) return;
     const tag = (el.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea") {
-      recordEvent("input", el, { value: String(el.value || "") });
+    const ty = (el.getAttribute("type") || "text").toLowerCase();
+    if (tag === "textarea" || (tag === "input" && !["checkbox", "radio", "submit", "button", "reset", "file"].includes(ty))) {
+      recordEvent("input", el, { action: "type", value: String(el.value || "") }, ev);
     }
   }
 
-  function onClick(ev) { recordEvent("click", resolveClickTarget(ev)); }
-  function onInput(ev) { recordEvent("input", ev.target, { value: ev.target && ev.target.value !== undefined ? String(ev.target.value) : "" }); }
-  function onChange(ev) { recordEvent("change", ev.target, { value: ev.target && ev.target.value !== undefined ? String(ev.target.value) : "" }); }
+  function onClick(ev) {
+    const target = resolveClickTarget(ev);
+    if (!target || isWebxOwnElement(target, ev)) return;
+    const tag = (target.tagName || "").toLowerCase();
+    const ty = tag === "input" ? (target.getAttribute("type") || "text").toLowerCase() : "";
+    if (tag === "textarea" || tag === "select" || (tag === "input" && !["submit", "button", "reset", "checkbox", "radio"].includes(ty))) {
+      return; // Focusing a text input or select shouldn't emit a spurious click before typing/selecting
+    }
+    recordEvent("click", target, { action: "click" }, ev);
+  }
+
+  function onInput(ev) {
+    const el = ev.target;
+    if (!el || el.nodeType !== 1) return;
+    const tag = (el.tagName || "").toLowerCase();
+    const ty = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
+    if (tag === "select" || ["checkbox", "radio"].includes(ty)) return;
+    recordEvent("input", el, { action: "type", value: el.value !== undefined ? String(el.value) : "" }, ev);
+  }
+
+  function onChange(ev) {
+    const el = ev.target;
+    if (!el || el.nodeType !== 1) return;
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "select") {
+      const optText = el.selectedIndex >= 0 && el.options[el.selectedIndex] ? norm(el.options[el.selectedIndex].textContent) : "";
+      recordEvent("change", el, { action: "select", value: String(el.value || optText || ""), optionText: optText }, ev);
+      return;
+    }
+    const ty = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
+    if (tag === "textarea" || (tag === "input" && !["checkbox", "radio", "submit", "button", "reset"].includes(ty))) {
+      recordEvent("input", el, { action: "type", value: el.value !== undefined ? String(el.value) : "" }, ev);
+    }
+  }
+
   function onSubmit(ev) {
     const form = ev.target && ev.target.closest ? ev.target.closest("form") : ev.target;
     if (form && form.querySelectorAll) {
-      form.querySelectorAll("input, textarea").forEach((inp) => { if (inp.value) flushPendingInput(inp); });
+      form.querySelectorAll("input, textarea").forEach((inp) => { if (inp.value) flushPendingInput(inp, ev); });
     }
-    recordEvent("submit", ev.target);
+    recordEvent("submit", ev.target, { action: "submit" }, ev);
   }
+
   function onKeydown(ev) {
     if (ev.key === "Enter") {
-      flushPendingInput(ev.target);
-      recordEvent("key", ev.target, { key: "Enter" });
+      flushPendingInput(ev.target, ev);
+      recordEvent("key", ev.target, { action: "submit", key: "Enter" }, ev);
     }
   }
 
