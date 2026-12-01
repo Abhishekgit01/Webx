@@ -1,0 +1,56 @@
+name: wHACKiest Personalized README
+
+on:
+  push:
+    paths-ignore:
+      - "README.md"
+  workflow_dispatch:
+    inputs:
+      problem_statement:
+        description: "Optional problem statement text or path to inject into README generation"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  models: read
+
+jobs:
+  update-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Prepare optional problem statement
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.problem_statement != '' }}
+        run: |
+          if [ -f "${{ inputs.problem_statement }}" ]; then
+            echo "PROBLEM_ARG=--problem-file ${{ inputs.problem_statement }}" >> "$GITHUB_ENV"
+          else
+            printf '%s\n' "${{ inputs.problem_statement }}" > /tmp/whackiest_problem_statement.md
+            echo "PROBLEM_ARG=--problem-file /tmp/whackiest_problem_statement.md" >> "$GITHUB_ENV"
+          fi
+
+      - name: Generate personalized README
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 whackiest/readme_generator.py --repo-dir . ${PROBLEM_ARG:-} --output README.md
+
+      - name: Commit and push updated README
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README.md is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "scribble: update personalized README [skip ci]"
+          git push
