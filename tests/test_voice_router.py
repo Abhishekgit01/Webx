@@ -121,3 +121,27 @@ def test_followup_yes_resolves_with_history():
     res = route_voice_utterance("yes do that", open_tab_count=9, history=history)
     assert res["ok"] is True
     assert res["action"] == "organize_tabs"
+
+
+def test_spoken_brief_strips_wikipedia_chrome_and_ends_cleanly():
+    dirty_wiki = (
+        "Jump to content\nMain menu\nSearch\nDonate\nCreate account\nLog in\nContents hide\n"
+        "From Wikipedia, the free encyclopedia\n"
+        "A black hole is a region of spacetime where gravity is so strong that nothing can escape from it. "
+        "The theory of general relativity predicts that a sufficiently compact mass can deform spacetime to form a black hole. "
+        "The boundary of no escape is called the event horizon. "
+        "In many ways, a black hole acts like an ideal black body, as it reflects no light."
+    )
+    res = generate_spoken_page_brief(
+        page_text=dirty_wiki,
+        title="Black hole - Wikipedia",
+        url="https://en.wikipedia.org/wiki/Black_hole",
+        duration_mins=3,
+    )
+    assert res["ok"] is True
+    spoken = res["spoken_text"]
+    assert "Jump to content" not in spoken
+    assert "Main menu" not in spoken
+    assert "Create account" not in spoken
+    assert spoken.endswith((".", "!", "?"))
+    assert "black hole" in spoken.lower()

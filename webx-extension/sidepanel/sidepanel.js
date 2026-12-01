@@ -5319,7 +5319,10 @@ async function init() {
       renderVideoChapterPills(res.chapters);
     }
 
-    const reply = (res && res.spoken_reply) || "Done.";
+    const turnsText = (res && Array.isArray(res.turns) && res.turns.length)
+      ? res.turns.map((t) => `${t.speaker || "Juno"}: ${t.line || ""}`).join(" ")
+      : "";
+    const reply = turnsText || (res && res.spoken_reply) || "Done.";
     const pill = (res && res.action_pill) || "✓ Done";
     appendJarvisTurn(text, pill, reply);
 

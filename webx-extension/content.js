@@ -2921,7 +2921,7 @@
         return { ok: true, direction: dir };
       }
       case "page:extractText": {
-        const text = clampText((document.body && document.body.innerText) || "", 8000);
+        const text = extractReadablePageText(6000);
         return { ok: true, title: clampText(document.title || "", 140), url: location.href, text };
       }
       case "skill:guideStep": {
@@ -3878,6 +3878,57 @@
         });
       }
     }, true);
+  }
+
+  // ── Clean Main-Article Extractor (Zero DOM Mutation) ───────────────────────
+  function extractReadablePageText(maxChars = 6000) {
+    const root =
+      document.querySelector("#mw-content-text .mw-parser-output") ||
+      document.querySelector("article") ||
+      document.querySelector("main") ||
+      document.querySelector("[role='main']") ||
+      document.body;
+    if (!root) return "";
+
+    const NOISE_SELECTOR = [
+      "nav",
+      "header",
+      "footer",
+      "aside",
+      "script",
+      "style",
+      "noscript",
+      ".mw-jump-link",
+      ".vector-toc",
+      ".vector-header",
+      ".mw-editsection",
+      ".hatnote",
+      ".infobox",
+      ".navbox",
+      ".reflist",
+      ".thumb",
+      "[role='navigation']",
+      "[aria-hidden='true']",
+    ].join(", ");
+
+    const chunks = [];
+    let totalLen = 0;
+    const blocks = root.querySelectorAll("p, h2, h3, li");
+    for (const el of blocks) {
+      if (el.closest(NOISE_SELECTOR)) continue;
+      const isHeading = el.tagName === "H2" || el.tagName === "H3";
+      const txt = String(el.innerText || el.textContent || "").replace(/\[\d+\]|\[edit\]/g, "").replace(/\s+/g, " ").trim();
+      if (!txt) continue;
+      if (!isHeading && txt.length < 30) continue;
+      chunks.push(txt);
+      totalLen += txt.length + 1;
+      if (totalLen >= maxChars) break;
+    }
+
+    if (!chunks.length) {
+      return clampText(String(root.innerText || "").replace(/\s+/g, " ").trim(), maxChars);
+    }
+    return chunks.join("\n").slice(0, maxChars);
   }
 
   // ── Ambient On-Page Intelligence (Zero LLM, Zero Host DOM Mutation) ────────

@@ -418,6 +418,44 @@ def route_voice_utterance(
     }
 
 
+def _clean_article_text(raw_text: str, max_chars: int = 4500) -> str:
+    """Strip common Wikipedia/web navigation chrome and keep readable prose."""
+    raw = str(raw_text or "")
+    # Remove bracketed citation markers like [1], [edit]
+    raw = re.sub(r"\[\d+\]|\[edit\]", "", raw)
+    chrome_phrases = (
+        "Jump to content",
+        "Main menu",
+        "move to sidebar",
+        "hide",
+        "Navigation",
+        "Search",
+        "Donate",
+        "Create account",
+        "Log in",
+        "Personal tools",
+        "Contents",
+        "Toggle the table of contents",
+        "From Wikipedia, the free encyclopedia",
+    )
+    cleaned_lines: list[str] = []
+    for line in re.split(r"[\r\n]+", raw):
+        s = re.sub(r"\s+", " ", line).strip()
+        if not s:
+            continue
+        # Strip leading nav chrome cluster if concatenated on one line
+        for phrase in chrome_phrases:
+            if s.lower().startswith(phrase.lower()):
+                s = re.sub(r"^(?:" + "|".join(re.escape(p) for p in chrome_phrases) + r"|[\s·|/•-])+", "", s, flags=re.I).strip()
+        if len(s) < 35 and not re.search(r"[.!?]$", s):
+            continue
+        if re.match(r"^(?:jump to|main menu|donate|create account|log in|contents|appearance|tools)\b", s, re.I) and "." not in s:
+            continue
+        cleaned_lines.append(s)
+    joined = re.sub(r"\s+", " ", " ".join(cleaned_lines)).strip()
+    return joined[:max_chars]
+
+
 def generate_spoken_page_brief(
     page_text: str,
     title: str = "",
@@ -425,7 +463,7 @@ def generate_spoken_page_brief(
     duration_mins: int | None = None,
 ) -> dict[str, Any]:
     """Generate a tailored spoken briefing for explain_page (30s default or multi-turn Juno & Mira)."""
-    snippet = re.sub(r"\s+", " ", (page_text or "").strip())[:6000]
+    snippet = _clean_article_text(page_text, max_chars=4500)
     if not snippet:
         return {
             "ok": True,
@@ -435,19 +473,20 @@ def generate_spoken_page_brief(
         }
 
     is_deep = bool(duration_mins and int(duration_mins) >= 2)
-    word_budget = min(450, max(90, int(duration_mins) * 130)) if is_deep else 75
+    word_budget = min(450, max(180, int(duration_mins) * 130)) if is_deep else 75
 
     if is_deep:
         prompt = (
-            f"Create a structured {duration_mins}-minute spoken briefing (around {word_budget} words, 4 to 6 dialogue turns) "
-            "between Juno (clear host) and Mira (curious analyst) explaining this page.\n"
-            f"Title: {title}\nContent: {snippet}\n"
+            f"Create a clear, natural, conversational {duration_mins}-minute spoken briefing (around {word_budget} words, 4 to 6 structured Juno & Mira dialogue turns) "
+            "covering: (1) what it is, (2) how it works or forms, (3) key properties, and (4) why it matters.\n"
+            "Do NOT include navigation menus, citations, or raw page chrome.\n"
+            f"Title: {title}\nArticle:\n{snippet}\n"
             'Return ONLY JSON: {"turns": [{"speaker": "Juno"|"Mira", "line": "..."}], "summary": "..."}'
         )
     else:
         prompt = (
-            "Summarize this webpage in a crisp 20 to 30 second spoken briefing (max 3 short sentences, natural voice, no markdown).\n"
-            f"Title: {title}\nContent: {snippet}\n"
+            "Summarize this article in a crisp 20 to 30 second spoken briefing (2 to 3 complete sentences, natural voice, no markdown, no menu chrome).\n"
+            f"Title: {title}\nArticle:\n{snippet}\n"
             'Return ONLY JSON: {"summary": "..."}'
         )
 
@@ -459,9 +498,10 @@ def generate_spoken_page_brief(
                 "prompt": prompt,
                 "format": "json",
                 "stream": False,
-                "options": {"temperature": 0.2, "num_predict": 420 if is_deep else 160},
+                "keep_alive": "15m",
+                "options": {"temperature": 0.2, "num_predict": 520 if is_deep else 180},
             },
-            timeout=10.0,
+            timeout=25.0 if is_deep else 12.0,
         )
         if resp.status_code == 200:
             parsed = json.loads((resp.json().get("response") or "").strip())
@@ -480,14 +520,19 @@ def generate_spoken_page_brief(
     except Exception:
         pass
 
-    # Deterministic extractive fallback
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", snippet) if len(s.strip()) > 25]
-    picked = sents[: (5 if is_deep else 2)] or [snippet[:220]]
-    spoken = f"{title}. " + " ".join(picked) if title else " ".join(picked)
+    # Deterministic complete-sentence fallback (never truncates mid-word)
+    raw_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", snippet) if len(s.strip()) > 30]
+    complete_sents = [s for s in raw_sents if re.search(r"[.!?]$", s)]
+    picked = (complete_sents or raw_sents)[: (6 if is_deep else 3)]
+    if not picked:
+        # Cut cleanly at last word boundary and end with a period
+        trimmed = snippet[:240].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        picked = [f"{trimmed}." if trimmed else "Summary unavailable."]
+    spoken = " ".join(picked)
     turns = [{"speaker": "Juno" if i % 2 == 0 else "Mira", "line": s} for i, s in enumerate(picked)] if is_deep else []
     return {
         "ok": True,
-        "spoken_text": spoken[:1200],
+        "spoken_text": spoken,
         "turns": turns,
         "model": "extractive",
         "local": True,

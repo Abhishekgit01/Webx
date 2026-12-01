@@ -6572,6 +6572,8 @@ async function executeVoiceCommand(payload = {}) {
         }
         let briefRes = null;
         await withKeepAlive(async () => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 26000);
           try {
             const resp = await fetch("http://127.0.0.1:8766/voice_explain_page", {
               method: "POST",
@@ -6582,9 +6584,13 @@ async function executeVoiceCommand(payload = {}) {
                 url: activeUrl,
                 duration_mins: params.duration_mins || null,
               }),
+              signal: ctrl.signal,
             });
             if (resp.ok) briefRes = await resp.json().catch(() => null);
-          } catch (_e) { }
+          } catch (_e) {
+          } finally {
+            clearTimeout(timer);
+          }
         });
         if (briefRes && briefRes.ok && briefRes.spoken_text) {
           spokenReply = briefRes.spoken_text;
@@ -6593,9 +6599,9 @@ async function executeVoiceCommand(payload = {}) {
           const sents = String(pageText)
             .replace(/\s+/g, " ")
             .split(/(?<=[.!?])\s+/)
-            .filter((s) => s.trim().length > 25);
-          const picked = sents.slice(0, 3).join(" ").trim();
-          spokenReply = picked || String(pageText).slice(0, 320);
+            .filter((s) => s.trim().length > 30 && /[.!?]$/.test(s.trim()));
+          const picked = sents.slice(0, 4).join(" ").trim();
+          spokenReply = picked || `${String(pageText).slice(0, 260).replace(/\s+\S*$/, "")}.`;
         }
         actionPill = params.duration_mins ? `✓ ${params.duration_mins}-min Briefing` : "✓ Explained page";
       }
