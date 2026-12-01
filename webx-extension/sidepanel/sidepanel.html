@@ -96,8 +96,14 @@
               <p class="field-note" id="jarvis-live-caption" style="margin:4px 0 0;">Tap once and speak — hands-free
                 continuous co-pilot.</p>
             </div>
-            <button class="btn-secondary jarvis-stop-btn" id="jarvis-stop-btn" type="button" hidden
-              style="min-height:44px;">Stop</button>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <label class="check-row" style="min-height:44px;gap:6px;margin:0;font-size:12px;">
+                <input id="jarvis-autolisten-toggle" type="checkbox">
+                <span>Auto-listen</span>
+              </label>
+              <button class="btn-secondary jarvis-stop-btn" id="jarvis-stop-btn" type="button" hidden
+                style="min-height:44px;">Stop</button>
+            </div>
           </div>
 
           <div class="jarvis-hints" id="jarvis-hints" role="group" aria-label="Voice command examples">
@@ -744,7 +750,8 @@
               placeholder="https://docs.google.com/forms/…"></label>
           <label class="check-row"><input id="settings-auto-consent" type="checkbox"><span>Reject consent banners
               automatically</span></label>
-          <label class="check-row"><input id="settings-ambient-hud" type="checkbox" checked><span>Show Ambient On-Page HUD</span></label>
+          <label class="check-row"><input id="settings-ambient-hud" type="checkbox" checked><span>Show Ambient On-Page
+              HUD</span></label>
         </section>
         <section>
           <h3>Run memory (AWS)</h3>

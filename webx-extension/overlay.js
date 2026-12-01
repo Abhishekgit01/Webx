@@ -742,6 +742,8 @@
     ctx: null,
     collapsed: false,
     listening: false,
+    turnSeq: 0,
+    history: [],
     progressPct: 0,
     progressText: "",
     captionText: "",
@@ -1459,10 +1461,10 @@
           if (navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(tvData.tsv || "");
           }
-        } catch (_e) {}
+        } catch (_e) { }
         try {
           chrome.runtime.sendMessage({ __webx: true, type: "table:openSheets", tsv: tvData.tsv });
-        } catch (_e) {}
+        } catch (_e) { }
         showOverlayToast("Table copied — press Ctrl+V in Google Sheets");
       });
       controls.appendChild(sheetsBtn);
@@ -1476,7 +1478,7 @@
           if (navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(tvData.markdown || "");
           }
-        } catch (_e) {}
+        } catch (_e) { }
         showOverlayToast("Markdown table copied to clipboard");
       });
       controls.appendChild(mdBtn);
@@ -1801,17 +1803,17 @@
     const rawVision = res && res.vision;
     circleState.vision = rawVision && typeof rawVision === "object"
       ? {
-          ...rawVision,
-          summary: String(rawVision.summary || rawVision.error || "Analyzed the selected region.").trim(),
-        }
+        ...rawVision,
+        summary: String(rawVision.summary || rawVision.error || "Analyzed the selected region.").trim(),
+      }
       : {
-          ok: false,
-          title: "Local Vision Offline",
-          summary: (res && res.error) || "Start local bridge & Ollama gemma3:4b for Circle to Search",
-          extracted_text: "",
-          search_query: "",
-          kind: "ui",
-        };
+        ok: false,
+        title: "Local Vision Offline",
+        summary: (res && res.error) || "Start local bridge & Ollama gemma3:4b for Circle to Search",
+        extracted_text: "",
+        search_query: "",
+        kind: "ui",
+      };
     renderContent();
     announce(`${circleState.vision.title || "Circle to Search"}. ${circleState.vision.summary || ""}`);
   }
@@ -2732,12 +2734,24 @@
           setProg(100, "No speech detected — tap 🎙️ or Shift+PgUp to try again");
           return;
         }
+        const mySeq = ++ambientState.turnSeq;
         setProg(70, `Running: “${utt}”`);
         chrome.runtime.sendMessage(
-          { __webx: true, type: "voice:execute", payload: { utterance: utt } },
+          { __webx: true, type: "voice:execute", payload: { utterance: utt, history: ambientState.history.slice(-6) } },
           (res) => {
+            if (mySeq !== ambientState.turnSeq) return;
             const pill = (res && res.action_pill) || "✓ Done";
             const spoken = (res && res.spoken_reply) || "";
+            ambientState.history = [
+              ...ambientState.history,
+              { role: "user", text: utt },
+              {
+                role: "assistant",
+                text: spoken,
+                action: res && res.action ? res.action : undefined,
+                suggested_action: res && res.suggested_action ? res.suggested_action : undefined,
+              },
+            ].slice(-6);
             setProg(100, `100% · ${pill}`, spoken);
             if (spoken && "speechSynthesis" in window) {
               try {
@@ -3106,14 +3120,14 @@
           const video = document.querySelector("video");
           if (video && Number.isFinite(startSec)) {
             video.currentTime = startSec;
-            video.play().catch(() => {});
+            video.play().catch(() => { });
           }
           // Also notify background for receipt/logging
           chrome.runtime.sendMessage({
             __webx: true,
             type: "video:seek",
             payload: { timestamp_sec: startSec, formatted_time: ch.formatted_time },
-          }).catch(() => {});
+          }).catch(() => { });
           // Flash the pill briefly to confirm
           pill.style.background = "rgba(13,148,98,0.45)";
           setTimeout(() => { pill.style.background = ""; }, 400);

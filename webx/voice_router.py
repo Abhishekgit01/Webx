@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from webx.memory_store import LocalMemoryStore
+
 OLLAMA_URL = os.getenv("WEBX_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = os.getenv("WEBX_EXPLAIN_MODEL", "gemma3:4b")
 
@@ -50,6 +52,7 @@ ALLOWED_ACTIONS = {
     "organize_tabs",
     "visual_explain",
     "page_action",
+    "jarvis_briefing",
     "chat_reply",
 }
 
@@ -80,6 +83,7 @@ def route_deterministic(
     active_url: str = "",
     active_title: str = "",
     open_tab_count: int = 1,
+    history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Fast (< 5 ms) deterministic intent matcher. Returns None if ambiguous."""
     text = re.sub(r"\s+", " ", (utterance or "").strip())
@@ -87,6 +91,60 @@ def route_deterministic(
         return {"ok": True, "action": "chat_reply", "params": {}, "spoken_reply": "I'm listening. What would you like to do?"}
 
     low = text.lower().strip(" .?!,")
+
+    # 0a. Wake-up / catch-up briefing phrases
+    if low in {
+        "hey jarvis",
+        "hey webx",
+        "jarvis",
+        "i'm back",
+        "im back",
+        "give me an update",
+        "what did i miss",
+        "status report",
+        "briefing",
+    } or re.match(r"^(?:hey\s+(?:jarvis|webx)|what\s+did\s+i\s+miss|give\s+me\s+(?:an?\s+)?(?:update|status\s+report))$", low):
+        return {
+            "ok": True,
+            "action": "jarvis_briefing",
+            "params": {},
+            "spoken_reply": "Preparing your live briefing.",
+        }
+
+    # 0b. Multi-turn affirmative follow-ups ("yes do that", "sure", "go ahead")
+    if history and re.match(r"^(?:yes(?:\s+(?:do\s+that|please|go\s+ahead))?|sure|do\s+that|do\s+it|go\s+ahead|okay(?:\s+do\s+that)?|yep)$", low):
+        last_asst = next((t for t in reversed(history[-6:]) if isinstance(t, dict) and t.get("role") == "assistant"), None)
+        if last_asst:
+            asst_text = str(last_asst.get("text") or "").lower()
+            suggested = str(last_asst.get("suggested_action") or last_asst.get("action") or "").lower()
+            if suggested == "organize_tabs" or "organize" in asst_text or "tabs" in asst_text:
+                return {
+                    "ok": True,
+                    "action": "organize_tabs",
+                    "params": {"hibernate": False},
+                    "spoken_reply": f"Organizing your {open_tab_count} open tabs now.",
+                }
+            if suggested == "disarm_traps" or "trap" in asst_text:
+                return {
+                    "ok": True,
+                    "action": "page_action",
+                    "params": {"command": "disarm_traps"},
+                    "spoken_reply": "Scanning and disarming traps now.",
+                }
+            if suggested == "video_resume" or "pick up where you left off" in asst_text or "video" in asst_text:
+                return {
+                    "ok": True,
+                    "action": "video_control",
+                    "params": {"command": "play"},
+                    "spoken_reply": "Resuming your video.",
+                }
+            if suggested == "explain_page" or "brief you" in asst_text or "explain" in asst_text:
+                return {
+                    "ok": True,
+                    "action": "explain_page",
+                    "params": {"duration_mins": None, "focus": asst_text},
+                    "spoken_reply": "Explaining this page now.",
+                }
 
     # 1. YouTube play: "open youtube and play pewdiepie's latest video", "play lofi beats on youtube"
     if (
@@ -279,17 +337,25 @@ def route_voice_utterance(
     active_url: str = "",
     active_title: str = "",
     open_tab_count: int = 1,
+    history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Route natural-language voice command via fast deterministic matcher + gemma3:4b fallback."""
-    fast = route_deterministic(utterance, active_url, active_title, open_tab_count)
+    recent_history = [h for h in (history or []) if isinstance(h, dict)][-6:]
+    fast = route_deterministic(utterance, active_url, active_title, open_tab_count, history=recent_history)
     if fast is not None:
         fast["route_source"] = "deterministic"
         return fast
+
+    history_block = ""
+    if recent_history:
+        lines = [f"{h.get('role', 'user')}: {str(h.get('text', ''))[:160]}" for h in recent_history]
+        history_block = "Recent conversation:\n" + "\n".join(lines) + "\n"
 
     prompt = (
         "You are Webx, a concise browser co-pilot voice router. "
         "Return ONLY valid JSON with keys: action, params, spoken_reply.\n"
         f"Context: url={active_url!r}, title={active_title!r}, open_tabs={open_tab_count}.\n"
+        f"{history_block}"
         "Allowed actions:\n"
         '- "youtube_play": {"query": str, "latest": bool}\n'
         '- "open_site": {"url": str, "search_query": str}\n'
@@ -298,6 +364,7 @@ def route_voice_utterance(
         '- "organize_tabs": {"hibernate": bool}\n'
         '- "visual_explain": {"topic": str}\n'
         '- "page_action": {"command": "disarm_traps"|"fill_form"|"comfort_lens"|"unit_price"|"circle_search"|"scroll_down"|"scroll_up"|"go_back"|"show_numbers"|"click_number", "number": int|null}\n'
+        '- "jarvis_briefing": {} (when user greets or asks for a status/catch-up briefing)\n'
         '- "chat_reply": {} (answer user question concisely in spoken_reply, max 2 sentences)\n'
         f"User said: {utterance!r}"
     )
@@ -424,4 +491,110 @@ def generate_spoken_page_brief(
         "turns": turns,
         "model": "extractive",
         "local": True,
+    }
+
+
+def generate_jarvis_briefing(
+    payload: dict[str, Any] | None = None,
+    memory_store: LocalMemoryStore | None = None,
+) -> dict[str, Any]:
+    """Synthesize a crisp 2-3 sentence 'Welcome back, sir.' briefing from live stats + LocalMemoryStore."""
+    data = payload if isinstance(payload, dict) else {}
+    active_title = str(data.get("active_title") or "").strip()[:100]
+    active_url = str(data.get("active_url") or "").strip()[:200]
+    open_tabs = int(data.get("open_tab_count") or 1)
+    dup_tabs = int(data.get("duplicate_tab_count") or 0)
+    traps_blocked = int(data.get("recent_traps_blocked") or 0)
+    paused_video = data.get("paused_video") if isinstance(data.get("paused_video"), dict) else None
+
+    # Query SQLite FTS5 LocalMemoryStore for 3 most recent snapshots (zero passwords/PII)
+    highlights: list[dict[str, Any]] = []
+    try:
+        store = memory_store or LocalMemoryStore()
+        rows = store.search("", limit=3)
+        for row in rows[:3]:
+            highlights.append({
+                "title": str(row.get("title") or "")[:90],
+                "domain": str(row.get("domain") or "")[:60],
+                "kind": str(row.get("kind") or "page_brief")[:30],
+                "summary": str(row.get("summary") or "")[:140],
+            })
+    except Exception:
+        pass
+
+    # Choose proactive offer
+    if dup_tabs >= 2 or open_tabs >= 6:
+        suggested_action = "organize_tabs"
+        offer = "Want me to organize your tabs?"
+    elif paused_video and paused_video.get("title"):
+        suggested_action = "video_resume"
+        offer = f"Want me to pick up {str(paused_video.get('title'))[:40]} where you left off?"
+    elif traps_blocked > 0:
+        suggested_action = "disarm_traps"
+        offer = "Want me to scan this page for traps?"
+    else:
+        suggested_action = "explain_page"
+        offer = "Want me to organize your tabs or brief you on this page?"
+
+    # Fast deterministic briefing (< 5ms) + optional 1.2s gemma3:4b polish
+    parts = ["Welcome back, sir."]
+    stat_bits: list[str] = []
+    if open_tabs > 1:
+        tab_note = f"You have {open_tabs} tabs open"
+        if dup_tabs > 0:
+            tab_note += f" ({dup_tabs} duplicates)"
+        stat_bits.append(tab_note)
+    if traps_blocked > 0:
+        stat_bits.append(f"{traps_blocked} dark-pattern trap{'s' if traps_blocked != 1 else ''} blocked")
+    if paused_video and paused_video.get("title"):
+        v_time = str(paused_video.get("time") or "").strip()
+        v_str = f"paused video '{str(paused_video.get('title'))[:45]}'" + (f" at {v_time}" if v_time else "")
+        stat_bits.append(v_str)
+    elif active_title:
+        stat_bits.append(f"currently viewing {active_title[:60]}")
+
+    if stat_bits:
+        parts.append(", ".join(stat_bits) + ".")
+    if highlights:
+        top = highlights[0]
+        parts.append(f"Your last saved memory was {top['title'] or top['domain']}.")
+    parts.append(offer)
+    fallback_reply = " ".join(parts)
+
+    # Try warm local gemma3:4b polish with strict 1.2s timeout so it NEVER stalls > 1.5s
+    try:
+        mem_note = highlights[0]["title"] if highlights else "none"
+        prompt = (
+            "Rewrite this into a crisp 2-3 sentence spoken briefing starting with 'Welcome back, sir.' "
+            f"(no markdown, no PII):\nDraft: {fallback_reply}\nLast memory: {mem_note}\nActive URL: {active_url}"
+        )
+        resp = httpx.post(
+            f"{OLLAMA_URL}/api/generate",
+            json={
+                "model": DEFAULT_MODEL,
+                "prompt": prompt,
+                "stream": False,
+                "options": {"temperature": 0.2, "num_predict": 110},
+            },
+            timeout=1.2,
+        )
+        if resp.status_code == 200:
+            txt = re.sub(r"\s+", " ", (resp.json().get("response") or "")).strip()
+            if txt and txt.lower().startswith(("welcome back, sir", "hey sir")):
+                return {
+                    "ok": True,
+                    "spoken_reply": txt[:380],
+                    "highlights": highlights,
+                    "suggested_action": suggested_action,
+                    "model": DEFAULT_MODEL,
+                }
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "spoken_reply": fallback_reply,
+        "highlights": highlights,
+        "suggested_action": suggested_action,
+        "model": "deterministic",
     }

@@ -39,7 +39,7 @@ from webx.tab_briefing import TabBriefingEngine
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
-from webx.voice_router import generate_spoken_page_brief, route_voice_utterance
+from webx.voice_router import generate_jarvis_briefing, generate_spoken_page_brief, route_voice_utterance
 import httpx
 
 
@@ -755,12 +755,23 @@ def create_bridge_server(
                 active_url = str(data.get("active_url") or "")
                 active_title = str(data.get("active_title") or "")
                 open_tab_count = int(data.get("open_tab_count") or 1)
+                history = data.get("history") if isinstance(data.get("history"), list) else []
                 res = route_voice_utterance(
                     utterance=utterance,
                     active_url=active_url,
                     active_title=active_title,
                     open_tab_count=open_tab_count,
+                    history=history,
                 )
+                self._send_json(200, res)
+                return
+
+            if path == "/jarvis_briefing":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = generate_jarvis_briefing(data, memory_store=memory_store)
                 self._send_json(200, res)
                 return
 

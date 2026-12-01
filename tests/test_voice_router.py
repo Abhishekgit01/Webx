@@ -1,6 +1,7 @@
 """Unit tests for the Jarvis Natural-Language Voice Action Router."""
 
-from webx.voice_router import generate_spoken_page_brief, route_voice_utterance
+from webx.memory_store import LocalMemoryStore
+from webx.voice_router import generate_jarvis_briefing, generate_spoken_page_brief, route_voice_utterance
 
 
 def test_youtube_play_latest():
@@ -70,3 +71,53 @@ def test_generate_spoken_page_brief_fallback():
     assert res["ok"] is True
     assert res["spoken_text"]
     assert len(res["turns"]) >= 2
+
+
+def test_wake_phrases_route_to_jarvis_briefing():
+    for phrase in ("hey jarvis", "what did i miss", "hey webx", "status report"):
+        res = route_voice_utterance(phrase)
+        assert res["ok"] is True
+        assert res["action"] == "jarvis_briefing"
+
+
+def test_jarvis_briefing_grounded_and_redacts_pii(tmp_path):
+    store = LocalMemoryStore(db_path=tmp_path / "mem.db")
+    store.record(
+        title="Sony WH-1000XM5 Comparison",
+        url="https://example.com/sony",
+        domain="example.com",
+        kind="shopping",
+        summary="Compared headphones; password: supersecret123",
+        shared_fields=["email", "password", "cvv"],
+    )
+    res = generate_jarvis_briefing(
+        {
+            "active_title": "Black hole - Wikipedia",
+            "active_url": "https://en.wikipedia.org/wiki/Black_hole",
+            "open_tab_count": 9,
+            "duplicate_tab_count": 2,
+            "recent_traps_blocked": 3,
+        },
+        memory_store=store,
+    )
+    assert res["ok"] is True
+    assert res["spoken_reply"].startswith(("Welcome back, sir.", "Hey sir"))
+    assert "supersecret123" not in res["spoken_reply"]
+    assert res["suggested_action"] == "organize_tabs"
+    assert len(res["highlights"]) == 1
+    assert "supersecret123" not in res["highlights"][0]["summary"]
+
+
+def test_followup_yes_resolves_with_history():
+    history = [
+        {"role": "user", "text": "what did i miss"},
+        {
+            "role": "assistant",
+            "text": "Welcome back, sir. You have 9 tabs open. Want me to organize your tabs?",
+            "action": "jarvis_briefing",
+            "suggested_action": "organize_tabs",
+        },
+    ]
+    res = route_voice_utterance("yes do that", open_tab_count=9, history=history)
+    assert res["ok"] is True
+    assert res["action"] == "organize_tabs"

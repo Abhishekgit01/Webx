@@ -6466,6 +6466,7 @@ async function executeVoiceCommand(payload = {}) {
   const activeUrl = (activeTab && activeTab.url) || "";
   const activeTitle = (activeTab && activeTab.title) || "";
 
+  const history = Array.isArray(payload.history) ? payload.history.slice(-6) : [];
   let routed = null;
   await withKeepAlive(async () => {
     try {
@@ -6480,6 +6481,7 @@ async function executeVoiceCommand(payload = {}) {
             active_url: activeUrl,
             active_title: activeTitle,
             open_tab_count: openTabCount || 1,
+            history,
           }),
           signal: ctrl.signal,
         });
@@ -6672,6 +6674,49 @@ async function executeVoiceCommand(payload = {}) {
           actionPill = `✓ Clicked #${params.number}`;
         }
       }
+    } else if (action === "jarvis_briefing") {
+      const seen = new Set();
+      let dupCount = 0;
+      for (const t of allTabs) {
+        if (!t.url) continue;
+        if (seen.has(t.url)) dupCount += 1;
+        else seen.add(t.url);
+      }
+      let briefData = null;
+      await withKeepAlive(async () => {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 2000);
+          try {
+            const resp = await fetch("http://127.0.0.1:8766/jarvis_briefing", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                active_title: activeTitle,
+                active_url: activeUrl,
+                open_tab_count: openTabCount || 1,
+                duplicate_tab_count: dupCount,
+                recent_traps_blocked: 0,
+              }),
+              signal: ctrl.signal,
+            });
+            if (resp.ok) briefData = await resp.json().catch(() => null);
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch (_e) { }
+      });
+      if (briefData && briefData.ok && briefData.spoken_reply) {
+        spokenReply = briefData.spoken_reply;
+        extra = {
+          highlights: briefData.highlights || [],
+          suggested_action: briefData.suggested_action || "organize_tabs",
+        };
+      } else {
+        spokenReply = `Welcome back, sir. You have ${openTabCount} tabs open${dupCount ? ` (${dupCount} duplicates)` : ""}. Want me to organize your tabs or brief you on this page?`;
+        extra = { suggested_action: dupCount >= 2 || openTabCount >= 6 ? "organize_tabs" : "explain_page" };
+      }
+      actionPill = "✓ Live Briefing";
     } else {
       actionPill = "💬 Webx";
     }

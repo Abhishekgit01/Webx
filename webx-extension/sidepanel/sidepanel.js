@@ -5062,10 +5062,15 @@ async function init() {
     });
   }
 
-  // ── Jarvis Continuous Live Voice Co-Pilot ───────────────────────────────────
+  // ── Webx Live Voice Co-Pilot (Hard Interrupt + 6-Turn Memory) ────────────────
   const jarvis = {
     active: false,
     state: "idle",
+    autoListen: false,
+    turnSeq: 0,
+    currentAudio: null,
+    currentTurnAbortController: null,
+    history: [],
     recognition: null,
     mediaRecorder: null,
     stream: null,
@@ -5090,6 +5095,10 @@ async function init() {
   }
 
   function stopJarvisAudio() {
+    if (jarvis.currentTurnAbortController) {
+      try { jarvis.currentTurnAbortController.abort(); } catch (_e) { }
+      jarvis.currentTurnAbortController = null;
+    }
     if (jarvis.abortSpeak) {
       const fn = jarvis.abortSpeak;
       jarvis.abortSpeak = null;
@@ -5098,14 +5107,29 @@ async function init() {
     try {
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     } catch (_e) { }
+    if (jarvis.currentAudio) {
+      try {
+        jarvis.currentAudio.pause();
+        jarvis.currentAudio.currentTime = 0;
+      } catch (_e) { }
+      jarvis.currentAudio = null;
+    }
     if (ui.audio) {
-      try { ui.audio.pause(); } catch (_e) { }
+      try { ui.audio.pause(); ui.audio.currentTime = 0; } catch (_e) { }
       ui.audio = null;
     }
     if (ui.audioUrl) {
       try { URL.revokeObjectURL(ui.audioUrl); } catch (_e) { }
       ui.audioUrl = "";
     }
+  }
+
+  function interruptAndListen() {
+    jarvis.turnSeq += 1;
+    stopJarvisAudio();
+    stopJarvisListening();
+    jarvis.active = true;
+    startJarvisListening();
   }
 
   function stopJarvisListening() {
@@ -5163,12 +5187,14 @@ async function init() {
     feed.scrollTop = feed.scrollHeight;
   }
 
-  async function speakAndWait(text) {
+  async function speakAndWait(text, mySeq) {
     if (!text) return;
     if (ui.settings && ui.settings.speak === false) return;
     stopJarvisAudio();
+    const ctrl = new AbortController();
+    jarvis.currentTurnAbortController = ctrl;
 
-    // Try ElevenLabs / Hybrid local Woof via ProviderRouter or bridge /tts
+    // Try ElevenLabs / Hybrid local Woof via bridge /tts
     let audioBlob = null;
     const settings = ui.settings || {};
     const key = String(settings.elevenLabsApiKey || "").trim();
@@ -5183,20 +5209,25 @@ async function init() {
             model_id: settings.elevenLabsModel || "eleven_flash_v2_5",
             voice_settings: { stability: 0.48, similarity_boost: 0.78, style: 0.15, use_speaker_boost: true },
           }),
+          signal: ctrl.signal,
         });
         if (resp.ok) audioBlob = await resp.blob();
       } catch (_e) { }
     }
+    if (mySeq !== jarvis.turnSeq || ctrl.signal.aborted) return;
     if (!audioBlob) {
       try {
         const resp = await fetch("http://127.0.0.1:8766/tts", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ text, voice: "Juno" }),
+          signal: ctrl.signal,
         });
         if (resp.ok) audioBlob = await resp.blob();
       } catch (_e) { }
     }
+    if (mySeq !== jarvis.turnSeq || ctrl.signal.aborted) return;
+    if (jarvis.currentTurnAbortController === ctrl) jarvis.currentTurnAbortController = null;
 
     if (audioBlob && audioBlob.size > 0) {
       await new Promise((resolve) => {
@@ -5210,10 +5241,12 @@ async function init() {
         jarvis.abortSpeak = done;
         ui.audioUrl = URL.createObjectURL(audioBlob);
         const audio = new Audio(ui.audioUrl);
+        jarvis.currentAudio = audio;
         ui.audio = audio;
         audio.addEventListener("ended", () => {
           if (ui.audioUrl) URL.revokeObjectURL(ui.audioUrl);
           ui.audioUrl = "";
+          if (jarvis.currentAudio === audio) jarvis.currentAudio = null;
           ui.audio = null;
           done();
         }, { once: true });
@@ -5252,24 +5285,32 @@ async function init() {
   async function handleJarvisUtterance(rawText) {
     const text = String(rawText || "").trim();
     if (!text) {
-      if (jarvis.active) startJarvisListening();
+      if (jarvis.active && jarvis.autoListen) startJarvisListening();
+      else setJarvisState("idle", "Tap Speak to reply or interrupt");
       return;
     }
+    const mySeq = ++jarvis.turnSeq;
     if (/^(?:stop\s+listening|stop\s+jarvis|goodbye|bye\s+webx)$/i.test(text)) {
       appendJarvisTurn(text, "✓ Stopped", "Standing by.");
       jarvis.active = false;
       setJarvisState("speaking", "Standing by.");
-      await speakAndWait("Standing by.");
+      await speakAndWait("Standing by.", mySeq);
       stopJarvisLoop();
       return;
     }
 
     setJarvisState("thinking", `“${text}”`);
-    const res = await send("voice:execute", { utterance: text }).catch((err) => ({
+    const res = await send("voice:execute", {
+      utterance: text,
+      history: jarvis.history.slice(-6),
+    }).catch((err) => ({
       ok: false,
       action_pill: "! Error",
       spoken_reply: String((err && err.message) || "Could not run command."),
     }));
+
+    // Discard stale response if user interrupted during fetch
+    if (mySeq !== jarvis.turnSeq) return;
 
     if (res && res.receipt) updateReceiptTicket(res.receipt);
     if (res && Array.isArray(res.chapters) && res.chapters.length) {
@@ -5282,13 +5323,27 @@ async function init() {
     const pill = (res && res.action_pill) || "✓ Done";
     appendJarvisTurn(text, pill, reply);
 
-    setJarvisState("speaking", reply);
-    await speakAndWait(reply);
+    jarvis.history = [
+      ...jarvis.history,
+      { role: "user", text },
+      {
+        role: "assistant",
+        text: reply,
+        action: res && res.action ? res.action : undefined,
+        suggested_action: res && res.suggested_action ? res.suggested_action : undefined,
+      },
+    ].slice(-6);
 
-    if (jarvis.active) {
+    setJarvisState("speaking", reply);
+    await speakAndWait(reply, mySeq);
+
+    if (mySeq !== jarvis.turnSeq) return;
+
+    if (jarvis.active && jarvis.autoListen) {
       startJarvisListening();
     } else {
-      setJarvisState("idle", "Tap once and speak — hands-free continuous co-pilot.");
+      jarvis.active = false;
+      setJarvisState("idle", "Tap Speak to reply or interrupt");
     }
   }
 
@@ -5436,13 +5491,16 @@ async function init() {
     }
   }
 
+  if ($("jarvis-autolisten-toggle")) {
+    $("jarvis-autolisten-toggle").addEventListener("change", (e) => {
+      jarvis.autoListen = Boolean(e.target && e.target.checked);
+    });
+  }
   if ($("jarvis-orb-btn")) {
     $("jarvis-orb-btn").addEventListener("click", () => {
-      if (jarvis.state === "speaking") {
-        // Barge-in: immediately stop speaking and resume listening
-        stopJarvisAudio();
-        jarvis.active = true;
-        startJarvisListening();
+      if (jarvis.state === "speaking" || jarvis.state === "thinking") {
+        // Hard interrupt: stop audio + abort in-flight fetch + increment turnSeq + listen
+        interruptAndListen();
         return;
       }
       if (jarvis.active) {
