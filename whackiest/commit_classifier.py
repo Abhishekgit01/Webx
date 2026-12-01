@@ -38,6 +38,7 @@ VALID_COMMIT_RE = re.compile(
 )
 MERGE_OR_REVERT_RE = re.compile(r"^(Merge |Revert \"|Revert |fixup! |squash! )")
 
+DEFAULT_BRIDGE_URL = "http://127.0.0.1:8766/whackiest/classify"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 DEFAULT_OLLAMA_MODEL = "bonsai-2:4b"
 MAX_DIFF_BYTES = 8192
@@ -423,15 +424,60 @@ def ollama_classify(
         return None
 
 
+def bridge_classify(
+    stat_text: str,
+    diff_text: str,
+    files: list[str] | None = None,
+    bridge_url: str | None = None,
+    timeout: float = 6.0,
+) -> dict[str, Any] | None:
+    """Classify staged diff via local Webx bridge if it is running."""
+    url = bridge_url or os.environ.get("WHACKIEST_BRIDGE_URL", DEFAULT_BRIDGE_URL)
+    payload = {
+        "stat": stat_text,
+        "diff": diff_text,
+        "files": files or [],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if not isinstance(data, dict) or not isinstance(data.get("primary"), dict):
+            return None
+        prefix = str(data["primary"].get("prefix", "")).strip().lower()
+        if prefix not in PREFIX_DESCRIPTIONS:
+            return None
+        return {
+            "primary": data["primary"],
+            "alternatives": data.get("alternatives", []),
+            "is_ambiguous": bool(data.get("is_ambiguous", False)),
+            "engine": data.get("engine", "webx-bridge"),
+        }
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
 def classify_diff(
     diff_text: str,
     stat_text: str = "",
     files: list[str] | None = None,
     added_files: list[str] | None = None,
     use_ollama: bool = True,
+    use_bridge: bool = True,
 ) -> dict[str, Any]:
-    """Classify a diff using Ollama first, falling back to deterministic heuristics."""
-    if use_ollama and os.environ.get("WHACKIEST_OFFLINE", "").lower() not in ("1", "true", "yes"):
+    """Classify a diff via Webx bridge (if running), else Ollama, else heuristics."""
+    offline = os.environ.get("WHACKIEST_OFFLINE", "").lower() in ("1", "true", "yes")
+    if use_bridge and not offline:
+        bridge_res = bridge_classify(stat_text, diff_text, files=files)
+        if bridge_res is not None:
+            return bridge_res
+
+    if use_ollama and not offline:
         ollama_res = ollama_classify(stat_text, diff_text)
         if ollama_res is not None:
             return ollama_res

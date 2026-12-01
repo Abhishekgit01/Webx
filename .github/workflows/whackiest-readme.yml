@@ -2,6 +2,9 @@ name: wHACKiest Personalized README
 
 on:
   push:
+    branches:
+      - main
+      - feat/webx-unified-lenses
     paths-ignore:
       - "README.md"
   workflow_dispatch:

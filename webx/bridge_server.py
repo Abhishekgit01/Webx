@@ -1091,6 +1091,79 @@ def create_bridge_server(
                 self._send_json(200 if res.get("ok") else 400, res)
                 return
 
+            if path == "/whackiest/classify":
+                from whackiest.commit_classifier import classify_diff, get_staged_diff
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                repo_dir = str(data.get("repo_dir") or ".")
+                diff_text = data.get("diff")
+                stat_text = str(data.get("stat") or "")
+                files = data.get("files") if isinstance(data.get("files"), list) else None
+                added_files = None
+                if not diff_text:
+                    staged = get_staged_diff(repo_dir=repo_dir)
+                    diff_text = staged["diff"]
+                    stat_text = stat_text or staged["stat"]
+                    files = files if files is not None else staged["files"]
+                    added_files = staged["added_files"]
+                res = classify_diff(
+                    diff_text=str(diff_text or ""),
+                    stat_text=stat_text,
+                    files=files,
+                    added_files=added_files,
+                    use_bridge=False,
+                    use_ollama=True,
+                )
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "primary": res["primary"],
+                        "alternatives": res.get("alternatives", []),
+                        "is_ambiguous": bool(res.get("is_ambiguous", False)),
+                        "engine": res.get("engine", "heuristic"),
+                    },
+                )
+                return
+
+            if path == "/whackiest/readme-preview":
+                import re as _re
+                from whackiest.readme_generator import generate_readme, inspect_repository
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                repo_dir = Path(str(data.get("repo_dir") or ".")).resolve()
+                problem_file = data.get("problem_file")
+                offline = bool(data.get("offline", True))
+                meta = inspect_repository(
+                    repo_dir,
+                    problem_file=Path(problem_file).resolve() if problem_file else None,
+                )
+                markdown = generate_readme(
+                    repo_dir=repo_dir,
+                    problem_file=problem_file,
+                    use_llm=not offline,
+                )
+                sections = _re.findall(r"^##\s+(.+)$", markdown, _re.MULTILINE)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "project_name": meta["project_name"],
+                        "category": meta["category"],
+                        "active_categories": meta["active_categories"],
+                        "tech_stack": meta["tech_stack"],
+                        "sections": sections,
+                        "markdown": markdown,
+                    },
+                )
+                return
+
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
 
         def log_message(self, format: str, *args: Any) -> None:

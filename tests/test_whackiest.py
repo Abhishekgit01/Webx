@@ -257,3 +257,45 @@ def test_readme_generator_adapts_by_category_and_preserves_blocks(tmp_path: Path
     assert "## Core Capabilities" in ext_readme
     assert "## Architecture & Trust Model" in ext_readme
     assert "## Verification & Testing" in ext_readme
+
+
+def test_bridge_whackiest_endpoints(tmp_path: Path, monkeypatch):
+    import threading
+    import urllib.request
+    from webx.bridge_server import create_bridge_server
+
+    monkeypatch.setenv("WHACKIEST_OFFLINE", "1")
+    server = create_bridge_server(host="127.0.0.1", port=0, cache_dir=tmp_path / "cache")
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        req1 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/whackiest/classify",
+            data=json.dumps({
+                "diff": "diff --git a/tests/test_new.py b/tests/test_new.py\n+def test_x():\n+    assert True\n",
+                "files": ["tests/test_new.py"],
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req1, timeout=5) as resp1:
+            body1 = json.loads(resp1.read().decode("utf-8"))
+        assert body1["ok"] is True
+        assert body1["primary"]["prefix"] == "checkpoint"
+
+        req2 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/whackiest/readme-preview",
+            data=json.dumps({"repo_dir": str(Path(__file__).resolve().parent.parent), "offline": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req2, timeout=10) as resp2:
+            body2 = json.loads(resp2.read().decode("utf-8"))
+        assert body2["ok"] is True
+        assert body2["category"]
+        assert isinstance(body2["sections"], list) and len(body2["sections"]) >= 3
+        assert "# webx" in body2["markdown"].lower()
+    finally:
+        server.shutdown()
+        server.server_close()

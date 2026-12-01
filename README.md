@@ -1,31 +1,134 @@
-# Webx
+# webx
 
-A local-first browser agent with a Python/Playwright reference implementation and a
-Manifest V3 Chrome extension. Both run the same storefront-to-form workflow: reject a
-cookie banner, block tracker requests, extract the first product price, carry the
-value across tabs, and verify a form submission.
+Webx — a voice-controlled AI browser agent for privacy, navigation, and cross-tab orchestration.
 
-The extension also works on live pages: it rejects cookie banners with a fuzzy
-text pass, reads live product prices, and injects the value into a Google Form when
-you switch tabs. The Python demo stays deterministic and offline. No API keys or
-cloud account are required.
+> **Project Category:** Hybrid (Developer Tool / Browser Extension + AI/ML)
+> **Detected Stack:** Python, JavaScript / Node.js, FastAPI, Playwright, pytest, GitHub Actions
 
-## Features
+## Core Capabilities
 
-- Browser automation with Playwright
-- Manifest V3 Chrome extension with a voice-controlled side panel
-- Voice commands through ElevenLabs or browser speech, with a typed fallback
-- Cookie-consent rejection with verified state
-- Network-level tracker blocking
-- Product extraction with data-attribute, JSON-LD, and text fallbacks
-- Live-site extension path: fuzzy `Reject`/`Decline`/`Necessary Only` matching,
-  live price selectors, Google Forms injection, and tab-switch auto-fill
-- Cross-tab memory with explicit handoffs
-- Form fill, submission, and receipt verification
-- FastAPI dashboard with a live SSE event trace and screenshots
-- Optional OpenAI/Anthropic vision fallback for unfamiliar controls
-- Optional ElevenLabs narration and local audio playback
-- Optional AWS run-memory stack: API Gateway, Lambda, and DynamoDB
+- Category: **Hybrid**
+- Powered by **Python**
+- Powered by **JavaScript / Node.js**
+- Powered by **FastAPI**
+- Powered by **Playwright**
+- Powered by **pytest**
+- Powered by **GitHub Actions**
+- `webx/providers/__init__.py` — Local-first, cloud-ready provider abstraction package for Webx.
+- `webx/__init__.py` — Webx — an AI browser agent that shields, navigates, and orchestrates.
+- `webx/cli.py` — Webx command line: demo, mission control, doctor.
+
+## Architecture & Trust Model
+
+Repository layout:
+
+- `.github/`
+- `artifacts/`
+- `assets/`
+- `demo/`
+- `docs/`
+- `infra/`
+- `scripts/`
+- `tests/`
+- `webx/`
+
+Key entrypoints:
+
+- `webx/providers/__init__.py`: Local-first, cloud-ready provider abstraction package for Webx.
+- `webx/__init__.py`: Webx — an AI browser agent that shields, navigates, and orchestrates.
+- `webx/cli.py`: Webx command line: demo, mission control, doctor.
+
+## Commands / Integrations
+
+CLI entrypoints:
+- `webx`
+CI/CD workflows:
+- `.github/workflows/whackiest-readme.yml`
+
+## Installation
+
+```bash
+webx --help
+```
+
+## Verification & Testing
+
+```bash
+python3 -m pytest -q
+```
+
+Detected test suites:
+- `artifacts/latest/`
+- `artifacts/latest/01-storefront-loaded.png`
+- `artifacts/latest/02-cookies-rejected.png`
+- `artifacts/latest/03-price-captured.png`
+- `artifacts/latest/04-research-tab-ready.png`
+- `artifacts/latest/05-form-populated.png`
+
+## Problem Statement
+
+# Webx — Problem Statement
+
+Modern browser agents either leak user page data to cloud LLMs or execute brittle, unverified DOM actions without user-enforced security boundaries.
+
+**Webx** is a local-first, zero-trust, voice-native AI browser layer designed to run on a **4 GB consumer GPU** (with deterministic offline fallbacks). It pairs a Manifest V3 Chrome extension with a local Python bridge server to deliver:
+
+- **Closed Shadow DOM Isolation & Zero-Trust Execution**: UI overlays and side-panel controls are isolated from host page scripts.
+- **Deterministic `PolicyGate` & Guardian PIN**: High-risk actions (submissions, purchases, account mutations) require explicit policy clearance and Guardian PIN approval.
+- **Ed25519 Cryptographic Receipts**: Tamper-evident, locally signed execution receipts for Blast-Radius Dry-Run audits and verified runs.
+- **Adversarial X-Ray**: Detects dark patterns, hidden fees, auto-renewal traps, and privacy trackers on live pages.
+- **Living Prerequisite Graph & Explain Beats**: Extracts concept dependencies and generates synchronized visual/spoken explanations.
+- **Blast-Radius Dry-Run & Smart Tab Comparator**: Simulates side effects before execution and compares multi-tab options with local reasoning.
+
+## Architecture & Model Stack
+
+Repository layout:
+
+- `.github/`
+- `artifacts/`
+- `assets/`
+- `demo/`
+- `docs/`
+- `infra/`
+- `scripts/`
+- `tests/`
+- `webx/`
+
+Key entrypoints:
+
+- `webx/providers/__init__.py`: Local-first, cloud-ready provider abstraction package for Webx.
+- `webx/__init__.py`: Webx — an AI browser agent that shields, navigates, and orchestrates.
+- `webx/cli.py`: Webx command line: demo, mission control, doctor.
+
+## Datasets / Knowledge Sources
+
+Configured workflows and repository modules for **datasets / knowledge sources**:
+
+- `.github/`
+- `artifacts/`
+- `assets/`
+- `demo/`
+- `docs/`
+
+## Evaluation & Benchmarks
+
+```bash
+python3 -m pytest -q
+```
+
+Detected test suites:
+- `artifacts/latest/`
+- `artifacts/latest/01-storefront-loaded.png`
+- `artifacts/latest/02-cookies-rejected.png`
+- `artifacts/latest/03-price-captured.png`
+- `artifacts/latest/04-research-tab-ready.png`
+- `artifacts/latest/05-form-populated.png`
+
+## Setup & Usage
+
+```bash
+webx --help
+```
 
 ## Requirements
 
@@ -51,26 +154,6 @@ python3 -m playwright install chromium
 ```
 
 You can also set `WEBX_CHROME_PATH` to a specific browser binary.
-
-## Usage
-
-Run the agent from the terminal:
-
-```bash
-python3 -m webx doctor
-python3 -m webx demo
-python3 -m webx demo --headless --slowmo 0 --pace 0 --no-narration
-```
-
-Run the standalone Playwright flow:
-
-```bash
-python3 scripts/happy_path.py
-python3 scripts/happy_path.py --headless
-```
-
-`scripts/happy_path.py` is a single-file script that starts its own server and does
-not import the `webx` package.
 
 ## Chrome extension
 
@@ -100,6 +183,7 @@ storefront and verifies the local receipt.
 See [`webx-extension/README.md`](webx-extension/README.md) for load steps,
 commands, settings, permissions, and troubleshooting.
 
+<!-- WHACKIEST:PRESERVE:START -->
 ## Demo flow
 
 1. Opens the local Nimbus Supply Co. storefront in tab 1.
@@ -302,3 +386,4 @@ Example tool call: `extract_price(url="https://www.ikea.com/us/en/p/fado-table-l
 ## License
 
 MIT. See [LICENSE](LICENSE).
+<!-- WHACKIEST:PRESERVE:END -->
