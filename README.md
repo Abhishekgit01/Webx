@@ -17,13 +17,13 @@ Webx — a voice-controlled AI browser agent for privacy, navigation, and cross-
 - `webx/providers/__init__.py` — Local-first, cloud-ready provider abstraction package for Webx.
 - `webx/__init__.py` — Webx — an AI browser agent that shields, navigates, and orchestrates.
 - `webx/cli.py` — Webx command line: demo, mission control, doctor.
+- `webx/demo_server.py` — Zero-dependency local server for the demo storefront and research form.
 
 ## Architecture & Trust Model
 
 Repository layout:
 
 - `.github/`
-- `artifacts/`
 - `assets/`
 - `demo/`
 - `docs/`
@@ -37,6 +37,8 @@ Key entrypoints:
 - `webx/providers/__init__.py`: Local-first, cloud-ready provider abstraction package for Webx.
 - `webx/__init__.py`: Webx — an AI browser agent that shields, navigates, and orchestrates.
 - `webx/cli.py`: Webx command line: demo, mission control, doctor.
+- `webx/demo_server.py`: Zero-dependency local server for the demo storefront and research form.
+- `webx/mcp_server.py`: Zero-dependency MCP JSON-RPC 2.0 stdio server for Webx.
 
 ## Commands / Integrations
 
@@ -58,12 +60,12 @@ python3 -m pytest -q
 ```
 
 Detected test suites:
-- `artifacts/latest/`
-- `artifacts/latest/01-storefront-loaded.png`
-- `artifacts/latest/02-cookies-rejected.png`
-- `artifacts/latest/03-price-captured.png`
-- `artifacts/latest/04-research-tab-ready.png`
-- `artifacts/latest/05-form-populated.png`
+- `tests/`
+- `tests/test_bridge_and_explain.py`
+- `tests/test_canvas_gen.py`
+- `tests/test_circle_search.py`
+- `tests/test_compare.py`
+- `tests/test_cursor_explain_and_brief.py`
 
 ## Problem Statement
 
@@ -85,7 +87,6 @@ Modern browser agents either leak user page data to cloud LLMs or execute brittl
 Repository layout:
 
 - `.github/`
-- `artifacts/`
 - `assets/`
 - `demo/`
 - `docs/`
@@ -99,16 +100,18 @@ Key entrypoints:
 - `webx/providers/__init__.py`: Local-first, cloud-ready provider abstraction package for Webx.
 - `webx/__init__.py`: Webx — an AI browser agent that shields, navigates, and orchestrates.
 - `webx/cli.py`: Webx command line: demo, mission control, doctor.
+- `webx/demo_server.py`: Zero-dependency local server for the demo storefront and research form.
+- `webx/mcp_server.py`: Zero-dependency MCP JSON-RPC 2.0 stdio server for Webx.
 
 ## Datasets / Knowledge Sources
 
 Configured workflows and repository modules for **datasets / knowledge sources**:
 
 - `.github/`
-- `artifacts/`
 - `assets/`
 - `demo/`
 - `docs/`
+- `infra/`
 
 ## Evaluation & Benchmarks
 
@@ -117,12 +120,12 @@ python3 -m pytest -q
 ```
 
 Detected test suites:
-- `artifacts/latest/`
-- `artifacts/latest/01-storefront-loaded.png`
-- `artifacts/latest/02-cookies-rejected.png`
-- `artifacts/latest/03-price-captured.png`
-- `artifacts/latest/04-research-tab-ready.png`
-- `artifacts/latest/05-form-populated.png`
+- `tests/`
+- `tests/test_bridge_and_explain.py`
+- `tests/test_canvas_gen.py`
+- `tests/test_circle_search.py`
+- `tests/test_compare.py`
+- `tests/test_cursor_explain_and_brief.py`
 
 ## Setup & Usage
 
