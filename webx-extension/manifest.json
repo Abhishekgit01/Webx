@@ -11,6 +11,7 @@
     "tabGroups",
     "scripting",
     "activeTab",
+    "offscreen",
     "declarativeNetRequest",
     "declarativeNetRequestFeedback"
   ],

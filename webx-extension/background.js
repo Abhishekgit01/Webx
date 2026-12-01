@@ -1877,7 +1877,15 @@ async function handleMessage(message, sender) {
       return sendToTab(tab.id, "voice:hud_state", payload || {}, 1500).catch(() => ({ ok: false }));
     }
     case "voice:stopAll": {
+      stopOffscreenAudio().catch(() => { });
       chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
+      return { ok: true };
+    }
+    case "offscreen:ended": {
+      const tab = await resolveActiveHttpTab().catch(() => null);
+      if (tab && tab.id) {
+        sendToTab(tab.id, "voice:hud_state", { state: "idle" }, 1000).catch(() => { });
+      }
       return { ok: true };
     }
     case "voice:execute":
@@ -6342,7 +6350,7 @@ async function inspectWebMcpOnActiveTab(payload = {}) {
 function redactMemoryPII(value) {
   let text = String(value || "");
   text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]");
-  text = text.replace(/(?<![\w.])(?:\+?\d|\(\d)[\d\s().-]{6,}\d(?!\w)/g, (match) => {
+  text = text.replace(/(?<![\w.])(?:\+?\d|\(\d)[\d\s().-]{6,}\d(?![\w.])/g, (match) => {
     const digits = match.replace(/\D/g, "");
     return digits.length >= 10 && digits.length <= 15 ? "[REDACTED_PHONE]" : match;
   });
@@ -6891,9 +6899,76 @@ async function transcribeAudioBase64(payload = {}) {
   }
 }
 
+async function ensureOffscreenAudio() {
+  if (!chrome.offscreen || typeof chrome.offscreen.createDocument !== "function") return false;
+  try {
+    const has = typeof chrome.offscreen.hasDocument === "function" ? await chrome.offscreen.hasDocument() : false;
+    if (!has) {
+      await chrome.offscreen.createDocument({
+        url: "offscreen.html",
+        reasons: ["AUDIO_PLAYBACK"],
+        justification: "Play Webx voice replies reliably across strict-CSP pages",
+      });
+    }
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
+async function stopOffscreenAudio() {
+  try {
+    await chrome.runtime.sendMessage({ __webxOffscreen: true, type: "offscreen:stopAudio" });
+  } catch (_e) { }
+}
+
 async function synthesizeVoiceBase64(payload = {}) {
   const text = String(payload.text || "").trim();
   if (!text) return { ok: false, error: "Empty text" };
+  const settings = await getSettings().catch(() => ({}));
+  const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.08)));
+  const ttsMode = String(settings.ttsMode || "auto");
+  const elKey = String(settings.elevenLabsApiKey || "").trim();
+
+  // 1. Try offscreen playback directly (bypasses strict page CSP like GitHub!)
+  const offscreenReady = await ensureOffscreenAudio();
+  if (offscreenReady) {
+    let src = `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(text.slice(0, 1200))}&voice=${encodeURIComponent(String(payload.voice || "Juno"))}&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+    if (elKey && ttsMode !== "local_only") {
+      try {
+        const vid = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+        const elResp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}/stream?output_format=mp3_22050_32`, {
+          method: "POST",
+          headers: { "xi-api-key": elKey, "content-type": "application/json", accept: "audio/mpeg" },
+          body: JSON.stringify({
+            text: text.slice(0, 1200),
+            model_id: "eleven_flash_v2_5",
+            voice_settings: { stability: 0.45, similarity_boost: 0.75, speed },
+          }),
+        });
+        if (elResp.ok) {
+          const buf = await elResp.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          src = `data:audio/mpeg;base64,${btoa(bin)}`;
+        }
+      } catch (_e) { }
+    }
+    try {
+      const playRes = await chrome.runtime.sendMessage({
+        __webxOffscreen: true,
+        type: "offscreen:playAudio",
+        src,
+        playbackRate: speed >= 1.0 ? Math.min(1.1, 1.0 + (speed - 1.0) * 0.5) : 1.0,
+      });
+      if (playRes && playRes.ok) {
+        return { ok: true, playedOffscreen: true };
+      }
+    } catch (_e) { }
+  }
+
+  // 2. Fallback: return base64 audio to content script
   try {
     const resp = await fetch("http://127.0.0.1:8766/tts", {
       method: "POST",

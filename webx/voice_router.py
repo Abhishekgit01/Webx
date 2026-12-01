@@ -612,7 +612,8 @@ def generate_jarvis_briefing(
         v_str = f"paused video '{str(paused_video.get('title'))[:45]}'" + (f" at {v_time}" if v_time else "")
         stat_bits.append(v_str)
     elif active_title:
-        stat_bits.append(f"currently viewing {active_title[:60]}")
+        clean_title = active_title[:56].rsplit(" ", 1)[0].rstrip(" ,;:-") if len(active_title) > 56 else active_title
+        stat_bits.append(f"currently viewing {clean_title or active_title[:40]}")
 
     if stat_bits:
         parts.append(", ".join(stat_bits) + ".")

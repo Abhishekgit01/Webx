@@ -2912,6 +2912,7 @@
       try {
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       } catch (_e) { }
+      chrome.runtime.sendMessage({ __webx: true, type: "voice:stopAll" }).catch(() => { });
       if (ambientState.currentAudio) {
         try {
           ambientState.currentAudio.pause();
@@ -2975,6 +2976,9 @@
               { __webx: true, type: "voice:speak", payload: { text: spoken, voice: "Juno" } },
               (ttsRes) => {
                 if (mySeq !== ambientState.turnSeq) return;
+                if (ttsRes && ttsRes.playedOffscreen) {
+                  return;
+                }
                 if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                   try {
                     const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
