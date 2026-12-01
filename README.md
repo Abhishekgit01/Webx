@@ -61,8 +61,8 @@ Detected test suites:
 - `tests/test_bridge_and_explain.py`
 - `tests/test_canvas_gen.py`
 - `tests/test_circle_search.py`
+- `tests/test_circle_to_search.py`
 - `tests/test_compare.py`
-- `tests/test_cursor_explain_and_brief.py`
 
 ## Problem Statement
 
@@ -119,8 +119,8 @@ Detected test suites:
 - `tests/test_bridge_and_explain.py`
 - `tests/test_canvas_gen.py`
 - `tests/test_circle_search.py`
+- `tests/test_circle_to_search.py`
 - `tests/test_compare.py`
-- `tests/test_cursor_explain_and_brief.py`
 
 ## Setup & Usage
 
