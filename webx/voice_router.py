@@ -7,11 +7,13 @@ freeform phrasing and conversational replies.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import functools
 import json
 import os
 import re
 from typing import Any
+from urllib.parse import quote_plus, urlparse
 
 import httpx
 
@@ -304,13 +306,6 @@ def route_deterministic(
             "params": {"command": "disarm_traps"},
             "spoken_reply": "Scanning and disarming dark-pattern traps on this page.",
         }
-    if re.search(r"\b(?:fill|autofill|auto-fill|complete)\b.*\b(?:form|fields?|application)\b", low):
-        return {
-            "ok": True,
-            "action": "page_action",
-            "params": {"command": "fill_form"},
-            "spoken_reply": "Safely filling the form from your local vault.",
-        }
     if re.search(r"\b(?:comfort\s*lens|clean\s*(?:the\s*)?page|reader\s*mode|focus\s*mode|declutter)\b", low):
         return {
             "ok": True,
@@ -332,6 +327,87 @@ def route_deterministic(
             "params": {"command": "circle_search"},
             "spoken_reply": "Circle anything on screen to search or explain it.",
         }
+
+    # 4a. Site-Targeted Type / Search ("type <query> in google", "search <query> on youtube", "google <query>")
+    active_host = ""
+    if active_url:
+        try:
+            active_host = (urlparse(active_url).hostname or "").lower()
+        except Exception:
+            active_host = ""
+
+    site_targets = {
+        "google": ({"google.com", "www.google.com"}, "https://www.google.com/search?q={q}"),
+        "youtube": ({"youtube.com", "www.youtube.com", "m.youtube.com"}, "https://www.youtube.com/results?search_query={q}"),
+        "amazon": ({"amazon.in", "www.amazon.in", "amazon.com", "www.amazon.com"}, "https://www.amazon.in/s?k={q}"),
+        "flipkart": ({"flipkart.com", "www.flipkart.com"}, "https://www.flipkart.com/search?q={q}"),
+        "wikipedia": ({"en.wikipedia.org", "wikipedia.org"}, "https://en.wikipedia.org/w/index.php?search={q}"),
+    }
+    site_type_m = re.match(
+        r"^(?:type|enter|write|search(?:\s+for)?)\s+(.+?)\s+(?:in|on|into)\s+(google|youtube|amazon|flipkart|wikipedia)(?:\.(?:com|in|org))?$",
+        text,
+        re.I,
+    )
+    google_prefix_m = re.match(r"^google\s+(.+)$", text, re.I)
+    if site_type_m or google_prefix_m:
+        if site_type_m:
+            q = site_type_m.group(1).strip(" .?!\"'")
+            site = site_type_m.group(2).lower()
+        else:
+            q = google_prefix_m.group(1).strip(" .?!\"'")
+            site = "google"
+        if q:
+            hosts, tmpl = site_targets[site]
+            if active_host in hosts:
+                return {
+                    "ok": True,
+                    "action": "page_action",
+                    "params": {"command": "voice_type", "text": q, "field": "search", "submit": True},
+                    "spoken_reply": f"Searching {site.title()} for {q}.",
+                }
+            return {
+                "ok": True,
+                "action": "open_site",
+                "params": {"url": tmpl.format(q=quote_plus(q)), "search_query": q, "site": site},
+                "spoken_reply": f"Searching {site.title()} for {q}.",
+            }
+
+    # 4b. Direct Site Open ("open google.com", "open github", "go to youtube")
+    open_m = re.match(r"^(?:open|go\s+to|visit|navigate\s+to)\s+(.+)$", low)
+    if open_m:
+        target = open_m.group(1).strip(" .?!\"'")
+        if target in KNOWN_SITES:
+            return {
+                "ok": True,
+                "action": "open_site",
+                "params": {"url": KNOWN_SITES[target]},
+                "spoken_reply": f"Opening {target}.",
+            }
+        domain_m = re.match(r"^([a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)$", target)
+        if domain_m:
+            url = f"https://{domain_m.group(1)}"
+            return {
+                "ok": True,
+                "action": "open_site",
+                "params": {"url": url},
+                "spoken_reply": f"Opening {domain_m.group(1)}.",
+            }
+
+    # 4c. Current-Page Hands-Free Type & Search
+    type_in_m = re.match(r"^(?:type|enter|write)\s+(.+?)\s+(?:in|into)\s+(.+)$", text, re.I)
+    if type_in_m:
+        txt, fld = type_in_m.group(1).strip(), type_in_m.group(2).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": txt, "field": fld, "submit": False}, "spoken_reply": f"Typed {txt}."}
+    type_m = re.match(r"^(?:type|enter|write)\s+(.+)$", text, re.I)
+    if type_m:
+        txt = type_m.group(1).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": txt, "field": "", "submit": False}, "spoken_reply": f"Typed {txt}."}
+    search_m = re.match(r"^search\s+(?:for\s+)?(.+)$", text, re.I)
+    if search_m and not re.search(r"\b(?:across|tabs|compare)\b", low):
+        q = search_m.group(1).strip()
+        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": q, "field": "search", "submit": True}, "spoken_reply": f"Searching for {q}."}
+
+    # 4d. Hands-Free Click / Numbers / Scroll / Navigation
     if re.match(r"^(?:scroll\s+down|page\s+down)$", low) or "ಕೆಳಗೆ ಸ್ಕ್ರೋಲ್" in low:
         return {"ok": True, "action": "page_action", "params": {"command": "scroll_down"}, "spoken_reply": "Scrolling down."}
     if re.match(r"^(?:scroll\s+up|page\s+up)$", low) or "ಮೇಲೆ ಸ್ಕ್ರೋಲ್" in low:
@@ -371,28 +447,28 @@ def route_deterministic(
             "params": {"command": "click_number", "number": num},
             "spoken_reply": f"Clicking number {num}.",
         }
-    type_in_m = re.match(r"^(?:type|enter|write)\s+(.+?)\s+(?:in|into)\s+(.+)$", text, re.I)
-    if type_in_m:
-        txt, fld = type_in_m.group(1).strip(), type_in_m.group(2).strip()
-        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": txt, "field": fld, "submit": False}, "spoken_reply": f"Typed {txt}."}
-    type_m = re.match(r"^(?:type|enter)\s+(.+)$", text, re.I)
-    if type_m:
-        txt = type_m.group(1).strip()
-        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": txt, "field": "", "submit": False}, "spoken_reply": f"Typed {txt}."}
-    search_m = re.match(r"^search\s+(?:for\s+)?(.+)$", text, re.I)
-    if search_m and not re.search(r"\b(?:across|tabs|compare)\b", low):
-        q = search_m.group(1).strip()
-        return {"ok": True, "action": "page_action", "params": {"command": "voice_type", "text": q, "field": "search", "submit": True}, "spoken_reply": f"Searching for {q}."}
     kn_click_m = re.match(r"^(?:(.+?)\s*ಕ್ಲಿಕ್\s*ಮಾಡು|ಕ್ಲಿಕ್\s*ಮಾಡು\s*(.+))$", text)
     if kn_click_m:
         tgt = (kn_click_m.group(1) or kn_click_m.group(2) or "").strip()
         if tgt:
             return {"ok": True, "action": "page_action", "params": {"command": "voice_click", "target": tgt}, "spoken_reply": f"Clicking {tgt}."}
-    click_any_m = re.match(r"^(?:click|tap|press|select|open)\s+(.+)$", text, re.I)
+    click_any_m = re.match(r"^(?:click|tap|press|select)\s+(.+)$", text, re.I)
     if click_any_m:
         tgt = click_any_m.group(1).strip()
         if not re.match(r"^(?:youtube|tab|new\s+tab)\b", tgt.lower()):
             return {"ok": True, "action": "page_action", "params": {"command": "voice_click", "target": tgt}, "spoken_reply": f"Clicking {tgt}."}
+
+    # 4e. Vault Form Autofill (STRICTLY explicit personal-info / form-autofill phrases ONLY)
+    if re.search(
+        r"\b(?:autofill|auto[- ]?fill|fill\s+(?:out\s+)?(?:this\s+|the\s+)?(?:form|checkout|address|details|fields?)|use\s+(?:my\s+)?vault|fill\s+my\s+(?:name|email|phone|address|details))\b",
+        low,
+    ):
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "fill_form"},
+            "spoken_reply": "Safely filling the form from your local vault.",
+        }
 
     # 4c. Living Prerequisite Graph ("concept graph", "what should i learn first", "prerequisite graph")
     if re.search(r"\b(?:concept\s+graph|prerequisite\s+graph|what\s+should\s+i\s+learn\s+first|learn\s+first\s+graph)\b", low):
@@ -415,7 +491,6 @@ def route_deterministic(
     yt_host = ""
     if active_url:
         try:
-            from urllib.parse import urlparse
             yt_host = (urlparse(active_url).hostname or "").lower()
         except Exception:
             yt_host = ""

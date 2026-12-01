@@ -7281,11 +7281,46 @@ async function executeVoiceCommand(payload = {}) {
   });
 
   if (!routed) {
-    // Fast client-side fallback when local bridge is offline
-    const low = utterance.toLowerCase();
-    if (/youtube/.test(low) && /\b(play|watch|latest|video|search)\b/.test(low)) {
+    // Fast client-side fallback when local bridge is offline (strict priority order)
+    const low = utterance.toLowerCase().trim();
+    const activeHost = (() => { try { return activeUrl ? new URL(activeUrl).hostname.toLowerCase() : ""; } catch (_e) { return ""; } })();
+    const siteTargets = {
+      google: { hosts: ["google.com", "www.google.com"], tmpl: "https://www.google.com/search?q=" },
+      youtube: { hosts: ["youtube.com", "www.youtube.com", "m.youtube.com"], tmpl: "https://www.youtube.com/results?search_query=" },
+      amazon: { hosts: ["amazon.in", "www.amazon.in", "amazon.com", "www.amazon.com"], tmpl: "https://www.amazon.in/s?k=" },
+      flipkart: { hosts: ["flipkart.com", "www.flipkart.com"], tmpl: "https://www.flipkart.com/search?q=" },
+      wikipedia: { hosts: ["en.wikipedia.org", "wikipedia.org"], tmpl: "https://en.wikipedia.org/w/index.php?search=" },
+    };
+    const siteM = utterance.match(/^(?:type|enter|write|search(?:\s+for)?)\s+(.+?)\s+(?:in|on|into)\s+(google|youtube|amazon|flipkart|wikipedia)(?:\.(?:com|in|org))?$/i);
+    const ggM = utterance.match(/^google\s+(.+)$/i);
+    const openM = low.match(/^(?:open|go\s+to|visit|navigate\s+to)\s+(.+)$/i);
+    const typeInM = utterance.match(/^(?:type|enter|write)\s+(.+?)\s+(?:in|into)\s+(.+)$/i);
+    const typeM = utterance.match(/^(?:type|enter|write)\s+(.+)$/i);
+    const searchM = utterance.match(/^search\s+(?:for\s+)?(.+)$/i);
+
+    if (/youtube/.test(low) && /\b(play|watch|latest|video)\b/.test(low)) {
       const q = utterance.replace(/^(?:open\s+youtube\s+(?:and\s+)?|play\s+|watch\s+)/i, "").replace(/\b(?:latest|video|on youtube|youtube)\b/gi, "").trim() || utterance;
       routed = { ok: true, action: "youtube_play", params: { query: q, latest: /\blatest\b/i.test(low) }, spoken_reply: `Opening YouTube and playing ${q}.`, route_source: "local_fallback" };
+    } else if (siteM || ggM) {
+      const q = (siteM ? siteM[1] : ggM[1]).trim();
+      const site = siteM ? siteM[2].toLowerCase() : "google";
+      const info = siteTargets[site];
+      if (info && info.hosts.includes(activeHost)) {
+        routed = { ok: true, action: "page_action", params: { command: "voice_type", text: q, field: "search", submit: true }, spoken_reply: `Searching ${site} for ${q}.`, route_source: "local_fallback" };
+      } else {
+        routed = { ok: true, action: "open_site", params: { url: `${info.tmpl}${encodeURIComponent(q)}`, search_query: q, site }, spoken_reply: `Searching ${site} for ${q}.`, route_source: "local_fallback" };
+      }
+    } else if (openM) {
+      const tgt = openM[1].trim().replace(/[.?!]+$/, "");
+      const knownUrls = { google: "https://www.google.com", youtube: "https://www.youtube.com", github: "https://github.com", amazon: "https://www.amazon.in", flipkart: "https://www.flipkart.com", wikipedia: "https://en.wikipedia.org" };
+      const url = knownUrls[tgt] || (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+/.test(tgt) ? `https://${tgt}` : `https://www.google.com/search?q=${encodeURIComponent(tgt)}`);
+      routed = { ok: true, action: "open_site", params: { url }, spoken_reply: `Opening ${tgt}.`, route_source: "local_fallback" };
+    } else if (typeInM) {
+      routed = { ok: true, action: "page_action", params: { command: "voice_type", text: typeInM[1].trim(), field: typeInM[2].trim(), submit: false }, spoken_reply: `Typed ${typeInM[1].trim()}.`, route_source: "local_fallback" };
+    } else if (typeM) {
+      routed = { ok: true, action: "page_action", params: { command: "voice_type", text: typeM[1].trim(), field: "", submit: false }, spoken_reply: `Typed ${typeM[1].trim()}.`, route_source: "local_fallback" };
+    } else if (searchM && !/\b(?:across|tabs|compare)\b/.test(low)) {
+      routed = { ok: true, action: "page_action", params: { command: "voice_type", text: searchM[1].trim(), field: "search", submit: true }, spoken_reply: `Searching for ${searchM[1].trim()}.`, route_source: "local_fallback" };
     } else if (/\b(explain|summarize)\b.*\b(this|page|article|video)\b/.test(low)) {
       const dm = low.match(/\b(\d+)\s*(?:min|mins|minute|minutes)\b/);
       routed = { ok: true, action: "explain_page", params: { duration_mins: dm ? Number(dm[1]) : null, focus: utterance }, spoken_reply: "Explaining this page now.", route_source: "local_fallback" };
@@ -7293,6 +7328,8 @@ async function executeVoiceCommand(payload = {}) {
       routed = { ok: true, action: "organize_tabs", params: { hibernate: /hibernate/i.test(low) }, spoken_reply: `Organizing your ${openTabCount} open tabs.`, route_source: "local_fallback" };
     } else if (/\b(disarm|traps?)\b/.test(low)) {
       routed = { ok: true, action: "page_action", params: { command: "disarm_traps" }, spoken_reply: "Disarming traps on this page.", route_source: "local_fallback" };
+    } else if (/(autofill|auto[- ]?fill|fill (out )?(this |the )?(form|checkout|address|details|fields)|use (my )?vault|fill my (name|email|phone|address|details))/i.test(low)) {
+      routed = { ok: true, action: "page_action", params: { command: "fill_form" }, spoken_reply: "Open the Webx Vault and choose Review this page's form.", route_source: "local_fallback" };
     } else if (/(?:www\.|m\.)?youtube\.com/i.test(activeUrl) && /^(?:please\s+)?(?:hit\s+)?subscribe(?:\s+to\s+(?:this|the)\s+(?:channel|video))?$/i.test(low)) {
       routed = { ok: true, action: "yt_action", params: { command: "subscribe" }, spoken_reply: "Subscribing to this channel.", route_source: "local_fallback" };
     } else if (/(?:www\.|m\.)?youtube\.com/i.test(activeUrl) && /^(?:please\s+)?(?:hit\s+)?(?:like|thumbs\s+up)(?:\s+(?:this|the)\s+video)?$/i.test(low)) {

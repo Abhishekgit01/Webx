@@ -294,3 +294,42 @@ def test_policy_gate_js_youtube_subscribe_vs_paid():
     assert res["yt_join"]["decision"] == "needs_approval"
     assert res["yt_thanks"]["decision"] == "needs_approval"
     assert res["other_sub"]["decision"] == "needs_approval"
+
+
+def test_type_and_google_search_not_hijacked_by_vault():
+    # 1. Site-targeted type -> Google search when not on Google
+    r1 = route_voice_utterance("type mechanical keyboard in google", active_url="https://example.com")
+    assert r1["action"] == "open_site"
+    assert "google.com/search" in r1["params"]["url"]
+    assert r1["params"]["search_query"] == "mechanical keyboard"
+    assert r1["params"].get("command") != "fill_form"
+
+    # 1b. Site-targeted type -> direct page_action on google.com when already on Google
+    r1b = route_voice_utterance("type mechanical keyboard in google", active_url="https://www.google.com/")
+    assert r1b["action"] == "page_action"
+    assert r1b["params"]["command"] == "voice_type"
+    assert r1b["params"]["text"] == "mechanical keyboard"
+    assert r1b["params"]["submit"] is True
+
+    # 2. Generic current-page type -> page_action (type), NOT Vault
+    r2 = route_voice_utterance("type hello world")
+    assert r2["action"] == "page_action"
+    assert r2["params"]["command"] == "voice_type"
+    assert r2["params"]["text"] == "hello world"
+
+    # 3. Field-targeted type -> page_action (type, field="search"), NOT Vault
+    r3 = route_voice_utterance("type wireless mouse in search")
+    assert r3["action"] == "page_action"
+    assert r3["params"]["command"] == "voice_type"
+    assert r3["params"]["text"] == "wireless mouse"
+    assert r3["params"]["field"] == "search"
+
+    # 4. Explicit vault autofill -> STILL routes to Vault fill_form
+    r4 = route_voice_utterance("fill this form with my vault")
+    assert r4["action"] == "page_action"
+    assert r4["params"]["command"] == "fill_form"
+
+    # 5. Direct site open -> STILL routes to open_site
+    r5 = route_voice_utterance("open google.com")
+    assert r5["action"] == "open_site"
+    assert r5["params"]["url"] == "https://google.com"

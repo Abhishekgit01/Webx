@@ -348,10 +348,35 @@
     return { ok: false, error: `Could not find "${cleaned}" on this page.` };
   }
 
+  function findPrimarySearchInput(visibleInputs) {
+    const prioritySelectors = [
+      'textarea[name="q"]',
+      'input[name="q"]',
+      'input#searchbox',
+      'input#search',
+      'input#twotabsearchtextbox',
+      'input[type="search"]',
+    ];
+    for (const sel of prioritySelectors) {
+      try {
+        const candidates = Array.from(document.querySelectorAll(sel));
+        const vis = candidates.find((el) => visibleInputs.includes(el));
+        if (vis) return vis;
+      } catch (_e) { }
+    }
+    return visibleInputs.find((el) => (
+      el.type === "search" ||
+      /search|query|find/i.test(`${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.getAttribute && el.getAttribute("aria-label") || ""}`)
+    )) || visibleInputs[0] || null;
+  }
+
   function typeIntoTarget(text, fieldName = "", submit = false) {
     const val = String(text || "");
-    const inputs = Array.from(document.querySelectorAll("input:not([type='hidden']), textarea, [contenteditable='true']"));
+    const inputs = Array.from(document.querySelectorAll("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='checkbox']):not([type='radio']), textarea, [contenteditable='true']"));
     const visibleInputs = inputs.filter((el) => {
+      if (el.closest && el.closest("[data-webx-lens-host],[data-webx-host],[data-webx-cinema-host],[data-webx-compare-host]")) return false;
+      const cs = root.getComputedStyle ? root.getComputedStyle(el) : null;
+      if (cs && (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity || 1) <= 0.05)) return false;
       const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       return r && r.width >= 16 && r.height >= 12;
     });
@@ -359,16 +384,18 @@
     let target = null;
     if (fieldName) {
       const fLow = norm(fieldName).toLowerCase();
-      target = visibleInputs.find((el) => extractLabel(el).toLowerCase().includes(fLow) || norm(el.name).toLowerCase().includes(fLow));
+      if (fLow === "search" || fLow === "search box" || fLow === "search bar") {
+        target = findPrimarySearchInput(visibleInputs);
+      }
+      if (!target) {
+        target = visibleInputs.find((el) => extractLabel(el).toLowerCase().includes(fLow) || norm(el.name).toLowerCase().includes(fLow) || norm(el.id).toLowerCase().includes(fLow));
+      }
     }
     if (!target && document.activeElement && visibleInputs.includes(document.activeElement)) {
       target = document.activeElement;
     }
     if (!target) {
-      target = visibleInputs.find((el) => (
-        el.type === "search" ||
-        /search|query|find/i.test(String(el.name || "") + " " + String(el.placeholder || "") + " " + String(el.getAttribute("aria-label") || ""))
-      )) || visibleInputs[0];
+      target = findPrimarySearchInput(visibleInputs);
     }
     if (!target) return { ok: false, error: "No visible input field found on this page." };
 
