@@ -2973,6 +2973,7 @@
                 if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
                   try {
                     const audio = new Audio(`data:${ttsRes.mimeType || "audio/wav"};base64,${ttsRes.audioBase64}`);
+                    audio.playbackRate = 1.05;
                     ambientState.currentAudio = audio;
                     audio.addEventListener("ended", () => {
                       if (ambientState.currentAudio === audio) ambientState.currentAudio = null;
@@ -3087,6 +3088,7 @@
                   if (tr && tr.ok && tr.text) {
                     executeSpoken(tr.text);
                   } else {
+                    window.__webxOverlay.renderVoiceHud({ state: "idle" });
                     setProg(100, (tr && tr.error) || "Start bridge_server.py for local Whisper STT");
                   }
                 }
@@ -3128,7 +3130,7 @@
                 silenceStart = 0;
               } else if (heardSpeech) {
                 if (!silenceStart) silenceStart = now;
-                if (now - silenceStart > 1200) {
+                if (now - silenceStart > 650) {
                   rec.stop();
                   return;
                 }

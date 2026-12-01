@@ -273,6 +273,45 @@ def create_bridge_server(
             length = int(self.headers.get("Content-Length") or "0")
             return self.rfile.read(length) if length > 0 else b""
 
+        def _handle_tts_stream(
+            self,
+            *,
+            text: str,
+            voice: str = "Juno",
+            speed: float = 1.08,
+            tts_mode: str | None = None,
+        ) -> None:
+            try:
+                if hasattr(raw_tts, "stream_synthesize_chunks"):
+                    mime, chunk_iter = raw_tts.stream_synthesize_chunks(
+                        text,
+                        voice=voice,
+                        speed=speed,
+                        tts_mode=tts_mode,
+                    )
+                else:
+                    wav = tts.synthesize(text, voice=voice)
+                    mime, chunk_iter = "audio/wav", iter([wav])
+
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", mime)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for chunk in chunk_iter:
+                    if not chunk:
+                        continue
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except BrokenPipeError:
+                return
+            except Exception as exc:
+                try:
+                    self._send_json(503, {"ok": False, "error": str(exc)})
+                except Exception:
+                    pass
+
         def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._send_cors_headers()
@@ -281,6 +320,20 @@ def create_bridge_server(
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            if path == "/tts/stream":
+                text = str((qs.get("text") or [""])[0]).strip()
+                voice = str((qs.get("voice") or ["Juno"])[0]).strip()
+                try:
+                    speed = float((qs.get("speed") or ["1.08"])[0])
+                except Exception:
+                    speed = 1.08
+                tts_mode = str((qs.get("tts_mode") or [""])[0]).strip() or None
+                if not text:
+                    self._send_json(400, {"ok": False, "error": "Missing text parameter"})
+                    return
+                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode)
+                return
+
             if path == "/health":
                 llm_h = llm.health() if hasattr(llm, "health") else {"ok": True}
                 tts_h = tts.health() if hasattr(tts, "health") else {"ok": False}
@@ -697,6 +750,24 @@ def create_bridge_server(
                     self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "valid_signature": False, "pii_clean": False, "errors": [str(exc)]})
+                return
+
+            if path == "/tts/stream":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                text = str(data.get("text") or "").strip()
+                if not text:
+                    self._send_json(400, {"ok": False, "error": "Missing text field"})
+                    return
+                voice = str(data.get("voice") or "Juno")
+                try:
+                    speed = float(data.get("speed") or 1.08)
+                except Exception:
+                    speed = 1.08
+                tts_mode = str(data.get("tts_mode") or "").strip() or None
+                self._handle_tts_stream(text=text, voice=voice, speed=speed, tts_mode=tts_mode)
                 return
 
             if path == "/tts":

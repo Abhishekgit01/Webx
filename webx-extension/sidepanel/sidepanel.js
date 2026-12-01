@@ -93,6 +93,7 @@ const ui = {
   heroRetry: null,
   bridgeOffline: false,
   allToolsOpen: false,
+  voiceFailoverNotified: false,
 };
 
 function log(level, ...args) {
@@ -103,6 +104,27 @@ function log(level, ...args) {
 function messageOf(error) {
   const raw = error && error.message ? error.message : String(error || "Something went wrong.");
   return raw.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+const PII_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
+const PII_PHONE_RE = /(?<![\w.])(?:\+?\d|\(\d)[\d\s().-]{6,}\d(?!\w)/g;
+const PII_SECRET_RE = /\b(?:password|passwd|pwd|cvv|csc|pin|secret|token|ssn)\b/i;
+
+function containsSensitivePII(text) {
+  const s = String(text || "");
+  if (!s) return false;
+  if (PII_EMAIL_RE.test(s) || PII_SECRET_RE.test(s)) return true;
+  for (const match of s.matchAll(PII_PHONE_RE)) {
+    const digits = String(match[0] || "").replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 15) return true;
+  }
+  return false;
+}
+
+function notifyVoiceFailover(message) {
+  if (ui.voiceFailoverNotified) return;
+  ui.voiceFailoverNotified = true;
+  showToast(message);
 }
 
 async function send(type, payload = {}) {
@@ -1234,6 +1256,7 @@ function populateSettingsForm() {
   if (speak) speak.checked = settings.speak !== false;
   if (consent) consent.checked = settings.autoConsent !== false;
   if (sync) sync.checked = Boolean(settings.syncCloud);
+  if ($("settings-tts-speed")) $("settings-tts-speed").value = String(settings.ttsSpeed || "1.08");
   const ambientEl = $("settings-ambient-hud");
   if (ambientEl && chrome.storage && chrome.storage.local) {
     chrome.storage.local.get("webx_ambient_hud", (res) => {
@@ -1268,6 +1291,7 @@ async function saveSettings(event) {
     speak: Boolean($("settings-speak") && $("settings-speak").checked),
     autoConsent: Boolean($("settings-auto-consent") && $("settings-auto-consent").checked),
     syncCloud: Boolean($("settings-sync") && $("settings-sync").checked),
+    ttsSpeed: ($("settings-tts-speed") && $("settings-tts-speed").value) || "1.08",
   };
   if ($("settings-ambient-hud") && chrome.storage && chrome.storage.local) {
     chrome.storage.local.set({ webx_ambient_hud: Boolean($("settings-ambient-hud").checked) }).catch(() => { });
@@ -1679,48 +1703,56 @@ async function speak(text, cacheKey = "") {
   }
   const settings = ui.settings || {};
   const key = String(settings.elevenLabsApiKey || "").trim();
-  if (!key) {
-    if (typeof WebxProviders !== "undefined") {
-      try {
-        const router = new WebxProviders.ProviderRouter({ settings });
-        const res = await router.speak(text, { voice: "Juno", bridgeUrl: "http://127.0.0.1:8766" });
-        if (res && res.wavBytes) {
-          playAudioBlob(new Blob([res.wavBytes], { type: "audio/wav" }), res.spokenText || text);
-          return;
-        }
-      } catch (_e) { }
+  const hasPII = containsSensitivePII(text);
+  let cloudFailed = false;
+
+  if (key && !hasPII) {
+    try {
+      const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
+      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: {
+          "xi-api-key": key,
+          "content-type": "application/json",
+          accept: "audio/mpeg",
+        },
+        body: JSON.stringify({
+          text,
+          model_id: settings.elevenLabsModel || "eleven_turbo_v2_5",
+          voice_settings: { stability: 0.48, similarity_boost: 0.78, style: 0.15, use_speaker_boost: true },
+        }),
+      });
+      if (!response.ok) throw new Error(`ElevenLabs TTS returned ${response.status}.`);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error("ElevenLabs returned empty audio.");
+      ui.voiceFailoverNotified = false;
+      if (cacheKey) {
+        if (!ui.receiptAudioCache) ui.receiptAudioCache = new Map();
+        ui.receiptAudioCache.set(cacheKey, blob);
+      }
+      playAudioBlob(blob, text);
+      return;
+    } catch (error) {
+      cloudFailed = true;
+      log("warn", "ElevenLabs speech failed; trying local Woof", error);
     }
-    speakWithBrowser(text);
-    return;
+  } else if (key && hasPII) {
+    log("warn", "Skipping cloud TTS because the reply contains PII; using local voice");
   }
 
-  try {
-    const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
-    const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
-      method: "POST",
-      headers: {
-        "xi-api-key": key,
-        "content-type": "application/json",
-        accept: "audio/mpeg",
-      },
-      body: JSON.stringify({
-        text,
-        model_id: settings.elevenLabsModel || "eleven_turbo_v2_5",
-        voice_settings: { stability: 0.48, similarity_boost: 0.78, style: 0.15, use_speaker_boost: true },
-      }),
-    });
-    if (!response.ok) throw new Error(`ElevenLabs TTS returned ${response.status}.`);
-    const blob = await response.blob();
-    if (!blob.size) throw new Error("ElevenLabs returned empty audio.");
-    if (cacheKey) {
-      if (!ui.receiptAudioCache) ui.receiptAudioCache = new Map();
-      ui.receiptAudioCache.set(cacheKey, blob);
-    }
-    playAudioBlob(blob, text);
-  } catch (error) {
-    log("warn", "ElevenLabs speech failed", error);
-    speakWithBrowser(text);
+  if (typeof WebxProviders !== "undefined") {
+    try {
+      const router = new WebxProviders.ProviderRouter({ settings });
+      const res = await router.speak(text, { voice: "Juno", bridgeUrl: "http://127.0.0.1:8766" });
+      if (res && res.wavBytes) {
+        if (cloudFailed) notifyVoiceFailover("ElevenLabs unavailable — switched to local Woof voice.");
+        playAudioBlob(new Blob([res.wavBytes], { type: "audio/wav" }), res.spokenText || text);
+        return;
+      }
+    } catch (_e) { }
   }
+  if (cloudFailed) notifyVoiceFailover("Cloud voice unavailable — using browser voice.");
+  speakWithBrowser(text);
 }
 
 async function submitCommand(text, options = {}) {
@@ -1762,7 +1794,12 @@ async function submitCommand(text, options = {}) {
   if (clickNumMatch) {
     const input = $("command-input");
     if (input) input.value = "";
-    return send("sp:clickNumber", { index: Number(clickNumMatch[1]) });
+    const res = await send("sp:clickNumber", { index: Number(clickNumMatch[1]) }).catch((err) => ({
+      ok: false,
+      error: messageOf(err),
+    }));
+    if (res && res.ok === false) showToast(res.error || "Could not click that number.", true);
+    return res;
   }
   if (/^copy\s+clean\s+link$/i.test(command)) {
     const input = $("command-input");
@@ -5194,18 +5231,80 @@ async function init() {
     feed.scrollTop = feed.scrollHeight;
   }
 
-  async function speakAndWait(text, mySeq) {
+  async function speakAndWait(text, mySeq, sentences = null) {
     if (!text) return;
     if (ui.settings && ui.settings.speak === false) return;
     stopJarvisAudio();
     const ctrl = new AbortController();
     jarvis.currentTurnAbortController = ctrl;
-
-    // Try ElevenLabs / Hybrid local Woof via bridge /tts
-    let audioBlob = null;
     const settings = ui.settings || {};
+    const speed = Math.max(0.7, Math.min(1.2, Number(settings.ttsSpeed || 1.08)));
+    const ttsMode = String(settings.ttsMode || "auto");
+    const hasPII = containsSensitivePII(text);
+
+    // Direct streaming Audio playback via /tts/stream (Sentence-1 pipelining)
+    const queue = Array.isArray(sentences) && sentences.length > 0 ? sentences : [text];
+    if (!hasPII) {
+      try {
+        const makeStreamUrl = (s) =>
+          `http://127.0.0.1:8766/tts/stream?text=${encodeURIComponent(s)}&voice=Juno&speed=${speed}&tts_mode=${encodeURIComponent(ttsMode)}`;
+
+        let prefetchedUrl = null;
+        for (let idx = 0; idx < queue.length; idx += 1) {
+          if (mySeq !== jarvis.turnSeq || ctrl.signal.aborted) return;
+          const curText = queue[idx];
+          const nextText = queue[idx + 1];
+
+          // Pre-fetch Sentence 2 in parallel while Sentence 1 streams
+          let nextPromise = null;
+          if (nextText) {
+            nextPromise = fetch(makeStreamUrl(nextText), { signal: ctrl.signal })
+              .then((r) => (r.ok ? r.blob() : null))
+              .then((b) => (b && b.size > 0 ? URL.createObjectURL(b) : null))
+              .catch(() => null);
+          }
+
+          const audioSrc = prefetchedUrl || makeStreamUrl(curText);
+          prefetchedUrl = null;
+
+          const played = await new Promise((resolve) => {
+            let settled = false;
+            const done = (ok) => {
+              if (settled) return;
+              settled = true;
+              jarvis.abortSpeak = null;
+              if (audioSrc.startsWith("blob:")) URL.revokeObjectURL(audioSrc);
+              resolve(ok);
+            };
+            jarvis.abortSpeak = () => done(false);
+            const audio = new Audio(audioSrc);
+            audio.playbackRate = speed >= 1.0 ? Math.min(1.1, 1.0 + (speed - 1.0) * 0.5) : 1.0;
+            jarvis.currentAudio = audio;
+            ui.audio = audio;
+            audio.addEventListener("ended", () => {
+              if (jarvis.currentAudio === audio) jarvis.currentAudio = null;
+              ui.audio = null;
+              done(true);
+            }, { once: true });
+            audio.addEventListener("error", () => done(false), { once: true });
+            audio.play().catch(() => done(false));
+          });
+
+          if (!played) break;
+          if (nextPromise) prefetchedUrl = await nextPromise;
+          if (idx === queue.length - 1) {
+            if (jarvis.currentTurnAbortController === ctrl) jarvis.currentTurnAbortController = null;
+            return;
+          }
+        }
+      } catch (_e) { }
+    }
+
+    // Fallback: existing /tts POST or browser speechSynthesis
+    let audioBlob = null;
     const key = String(settings.elevenLabsApiKey || "").trim();
-    if (key) {
+    let cloudFailed = false;
+    if (key && !hasPII) {
       try {
         const voiceId = encodeURIComponent(settings.elevenLabsVoiceId || "21m00Tcm4TlvDq8ikWAM");
         const resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
@@ -5218,8 +5317,14 @@ async function init() {
           }),
           signal: ctrl.signal,
         });
-        if (resp.ok) audioBlob = await resp.blob();
-      } catch (_e) { }
+        if (!resp.ok) throw new Error(`ElevenLabs TTS returned ${resp.status}`);
+        audioBlob = await resp.blob();
+        if (audioBlob.size > 0) ui.voiceFailoverNotified = false;
+      } catch (_e) {
+        cloudFailed = true;
+      }
+    } else if (key && hasPII) {
+      log("warn", "Skipping cloud TTS for Jarvis reply containing PII; using local voice");
     }
     if (mySeq !== jarvis.turnSeq || ctrl.signal.aborted) return;
     if (!audioBlob) {
@@ -5237,6 +5342,7 @@ async function init() {
     if (jarvis.currentTurnAbortController === ctrl) jarvis.currentTurnAbortController = null;
 
     if (audioBlob && audioBlob.size > 0) {
+      if (cloudFailed) notifyVoiceFailover("ElevenLabs unavailable — switched to local Woof voice.");
       await new Promise((resolve) => {
         let settled = false;
         const done = () => {
@@ -5263,6 +5369,7 @@ async function init() {
       return;
     }
 
+    if (cloudFailed) notifyVoiceFailover("Voice services offline — using browser voice.");
     // Fallback to browser speechSynthesis
     if ("speechSynthesis" in window) {
       await new Promise((resolve) => {
@@ -5344,8 +5451,11 @@ async function init() {
       },
     ].slice(-6);
 
+    const sentences = (res && Array.isArray(res.spoken_sentences) && res.spoken_sentences.length)
+      ? res.spoken_sentences
+      : null;
     setJarvisState("speaking", reply);
-    await speakAndWait(reply, mySeq);
+    await speakAndWait(reply, mySeq, sentences);
 
     if (mySeq !== jarvis.turnSeq) return;
 
@@ -5414,7 +5524,7 @@ async function init() {
           silenceStart = 0;
         } else if (heardSpeech) {
           if (!silenceStart) silenceStart = now;
-          if (now - silenceStart > 1100) {
+          if (now - silenceStart > 650) {
             ctx.close().catch(() => { });
             if (jarvis.mediaRecorder && jarvis.mediaRecorder.state === "recording") {
               jarvis.mediaRecorder.stop();
@@ -5454,8 +5564,22 @@ async function init() {
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       let finalText = "";
+      let interimText = "";
       let fellBack = false;
+      let committed = false;
+      let endpointTimer = null;
       const startedAt = Date.now();
+
+      const commitTranscript = (txt) => {
+        if (committed) return;
+        const clean = String(txt || "").trim();
+        if (!clean) return;
+        committed = true;
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
+        try { rec.stop(); } catch (_e) { }
+        jarvis.recognition = null;
+        handleJarvisUtterance(clean);
+      };
 
       rec.onresult = (event) => {
         let interim = "";
@@ -5464,11 +5588,21 @@ async function init() {
           if (r.isFinal) finalText += `${r[0].transcript} `;
           else interim += r[0].transcript;
         }
+        interimText = interim;
         const preview = `${finalText}${interim}`.trim();
-        if (preview) setJarvisState("listening", `“${preview}”`);
+        if (preview) {
+          setJarvisState("listening", `“${preview}”`);
+          if (endpointTimer) clearTimeout(endpointTimer);
+          if (finalText.trim()) {
+            commitTranscript(finalText);
+          } else {
+            endpointTimer = setTimeout(() => commitTranscript(preview), 600);
+          }
+        }
       };
 
       rec.onerror = (ev) => {
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
         const reason = (ev && ev.error) || "";
         if (reason === "network" || reason === "service-not-allowed" || reason === "not-allowed" || reason === "audio-capture") {
           fellBack = true;
@@ -5478,11 +5612,12 @@ async function init() {
       };
 
       rec.onend = () => {
+        if (endpointTimer) { clearTimeout(endpointTimer); endpointTimer = null; }
         jarvis.recognition = null;
-        if (fellBack || !jarvis.active) return;
-        const text = finalText.trim();
+        if (fellBack || committed || !jarvis.active) return;
+        const text = `${finalText}${interimText}`.trim();
         if (text) {
-          handleJarvisUtterance(text);
+          commitTranscript(text);
         } else if (Date.now() - startedAt < 1500) {
           // Brave blocks Google Speech API and ends immediately -> use local Whisper
           fellBack = true;

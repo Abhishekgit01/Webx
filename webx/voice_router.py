@@ -332,6 +332,15 @@ def route_deterministic(
     return None
 
 
+def split_spoken_sentences(text: str) -> list[str]:
+    """Split a spoken reply cleanly on sentence boundaries for Sentence-1 streaming."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not clean:
+        return []
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", clean) if p.strip()]
+    return parts or [clean]
+
+
 def route_voice_utterance(
     utterance: str,
     active_url: str = "",
@@ -344,6 +353,7 @@ def route_voice_utterance(
     fast = route_deterministic(utterance, active_url, active_title, open_tab_count, history=recent_history)
     if fast is not None:
         fast["route_source"] = "deterministic"
+        fast["spoken_sentences"] = split_spoken_sentences(fast.get("spoken_reply", ""))
         return fast
 
     history_block = ""
@@ -377,7 +387,8 @@ def route_voice_utterance(
                 "prompt": prompt,
                 "format": "json",
                 "stream": False,
-                "options": {"temperature": 0.1, "num_predict": 180},
+                "keep_alive": "15m",
+                "options": {"temperature": 0.3, "num_predict": 90},
             },
             timeout=5.0,
         )
@@ -394,6 +405,7 @@ def route_voice_utterance(
                 "action": action,
                 "params": params,
                 "spoken_reply": spoken,
+                "spoken_sentences": split_spoken_sentences(spoken),
                 "route_source": DEFAULT_MODEL,
             }
     except Exception:
@@ -402,18 +414,22 @@ def route_voice_utterance(
     # Offline / fallback: if question-like, use visual_explain or chat_reply
     cleaned = utterance.strip()
     if re.match(r"^(?:what|how|why|who|when|where)\b", cleaned, re.I):
+        spoken_q = f"Let me explain {cleaned}."
         return {
             "ok": True,
             "action": "visual_explain",
             "params": {"topic": cleaned},
-            "spoken_reply": f"Let me explain {cleaned}.",
+            "spoken_reply": spoken_q,
+            "spoken_sentences": split_spoken_sentences(spoken_q),
             "route_source": "fallback",
         }
+    fallback_msg = f"I heard: {cleaned}. Try saying 'explain this', 'organize my tabs', or 'open YouTube'."
     return {
         "ok": True,
         "action": "chat_reply",
         "params": {},
-        "spoken_reply": f"I heard: {cleaned}. Try saying 'explain this', 'organize my tabs', or 'open YouTube'.",
+        "spoken_reply": fallback_msg,
+        "spoken_sentences": split_spoken_sentences(fallback_msg),
         "route_source": "fallback",
     }
 
@@ -639,6 +655,7 @@ def generate_jarvis_briefing(
     return {
         "ok": True,
         "spoken_reply": fallback_reply,
+        "spoken_sentences": split_spoken_sentences(fallback_reply),
         "highlights": highlights,
         "suggested_action": suggested_action,
         "model": "deterministic",

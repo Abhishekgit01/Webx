@@ -18,6 +18,7 @@ import httpx
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from webx.providers.elevenlabs_tts import HybridTTSProvider
 from webx.visual_explainer import WIKI_USER_AGENT
 
 BRIDGE_URL = "http://127.0.0.1:8766"
@@ -87,6 +88,15 @@ def main() -> int:
         except Exception as exc:
             _row(f"Woof TTS ({voice})", False, f"{exc}")
             all_core_ok = False
+
+    # 3b. Pre-warm 4 instant micro-acknowledgements into .webx_cache/tts/ (< 15 ms hit)
+    try:
+        hybrid = HybridTTSProvider()
+        for phrase in ("Welcome back, sir.", "On it.", "Done.", "Got it."):
+            hybrid.warmup_phrase(phrase, voice="Juno")
+        _row("TTS Micro-Ack Cache", True, "4 phrases warmed in .webx_cache/tts/")
+    except Exception as exc:
+        _row("TTS Micro-Ack Cache", False, f"{exc}")
 
     # 4. Wikipedia REST summary reachability (graceful offline check)
     t0 = time.perf_counter()
