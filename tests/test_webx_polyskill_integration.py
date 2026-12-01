@@ -1,0 +1,212 @@
+"""Integration Test: PolySkill wired directly into webx-extension (UI, worker, content, trust, voice)."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from webx.voice_router import route_deterministic
+
+EXT_DIR = ROOT / "webx-extension"
+
+PRODUCTS = [
+    {"id": 1, "t": "Studio Pro Headphones", "p": 1499},
+    {"id": 2, "t": "Basic Wired Headphones", "p": 349},
+    {"id": 3, "t": "JBL Tune Headphones", "p": 3499},
+]
+
+
+class _ShopHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args) -> None:
+        return
+
+    def do_GET(self) -> None:
+        u = urlparse(self.path)
+        qs = parse_qs(u.query)
+        if u.path == "/":
+            html = """<!doctype html><html><head><meta charset="utf-8"><title>Webx Shop</title></head><body>
+              <h1>Webx Store</h1>
+              <form action="/search" method="GET">
+                <input type="text" role="combobox" aria-autocomplete="list" aria-label="Search store" name="q" />
+                <button type="submit">Search</button>
+              </form>
+            </body></html>"""
+        elif u.path == "/search":
+            q = (qs.get("q") or [""])[0].lower()
+            sort = (qs.get("sort") or [""])[0]
+            items = [x for x in PRODUCTS if q in x["t"].lower()]
+            if sort == "asc":
+                items = sorted(items, key=lambda x: x["p"])
+            cards = "".join(
+                f'<div class="product-card"><h3><a href="/product?id={x["id"]}" target="_blank">{x["t"]}</a></h3>'
+                f'<del>₹4,999</del> <span>₹{x["p"]}</span></div>'
+                for x in items
+            )
+            html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Results</title></head><body>
+              <a href="/search?q={q}&sort=asc" role="button">Sort: Price Low to High</a>
+              <div class="grid">{cards}</div>
+            </body></html>"""
+        elif u.path == "/product":
+            pid = int((qs.get("id") or ["2"])[0])
+            prod = next((x for x in PRODUCTS if x["id"] == pid), PRODUCTS[1])
+            html = f"""<!doctype html><html><head><meta charset="utf-8"><title>{prod["t"]}</title></head><body>
+              <h1>{prod["t"]}</h1><p>₹{prod["p"]}</p>
+            </body></html>"""
+        else:
+            html = "<h1>404</h1>"
+
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_voice_router_polyskill_triggers() -> None:
+    r1 = route_deterministic("run skill for headphones under 5000")
+    assert r1 is not None and r1["ok"] is True
+    assert r1["action"] == "polyskill_run"
+    assert r1["params"] == {"item": "headphones", "budget": 5000}
+
+    r2 = route_deterministic("find cheapest wireless mouse under 1500")
+    assert r2 is not None and r2["ok"] is True
+    assert r2["action"] == "polyskill_run"
+    assert r2["params"] == {"item": "wireless mouse", "budget": 1500}
+
+
+def test_webx_extension_polyskill_end_to_end() -> None:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _ShopHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="webx_polyskill_int_") as user_data_dir:
+            exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if not exe:
+                for cand in (
+                    "/usr/bin/brave",
+                    "/usr/bin/chromium",
+                    "/usr/bin/chromium-browser",
+                    "/opt/google/chrome/google-chrome",
+                ):
+                    if Path(cand).exists():
+                        exe = cand
+                        break
+            assert exe, "No Chromium/Brave executable found for extension test"
+
+            with sync_playwright() as pw:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir,
+                    executable_path=exe,
+                    headless=True,
+                    args=[
+                        "--headless=new",
+                        f"--disable-extensions-except={EXT_DIR}",
+                        f"--load-extension={EXT_DIR}",
+                    ],
+                )
+                try:
+                    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+                    ext_id = sw.url.split("/")[2]
+
+                    sp_page = ctx.new_page()
+                    sp_page.goto(f"chrome-extension://{ext_id}/sidepanel/sidepanel.html", wait_until="domcontentloaded")
+
+                    # Verify sidepanel quick-open Skills button + PolySkill card
+                    sp_page.locator("#quick-skills-btn").click()
+                    assert sp_page.locator("#panel-skills").is_visible()
+                    assert sp_page.locator("#polyskill-card").is_visible()
+                    assert sp_page.locator("#polyskill-trust-badge").inner_text().strip() == "PolicyGate + Ed25519 Verified"
+
+                    # Clear any adapters and navigate a shop tab
+                    sp_page.evaluate("async () => await chrome.runtime.sendMessage({__webx: true, type: 'polyskill:adaptersClear'})")
+
+                    shop_page = ctx.new_page()
+                    base_url = f"http://127.0.0.1:{port}/"
+                    shop_page.goto(base_url, wait_until="domcontentloaded")
+
+                    # Cold run via webx background polyskill:run
+                    cold = sp_page.evaluate(
+                        """async ([u]) => {
+                          const tab = (await chrome.tabs.query({})).find(t => t.url && t.url.startsWith(u));
+                          return await chrome.runtime.sendMessage({
+                            __webx: true,
+                            type: 'polyskill:run',
+                            payload: { tabId: tab.id, skill: 'cheapest_under', params: { item: 'headphones', budget: 5000 }, rankMode: 'none' }
+                          });
+                        }""",
+                        [base_url],
+                    )
+                    assert cold.get("ok") is True, f"Cold run failed: {json.dumps(cold)}"
+                    assert cold["steps"][2].get("price") == 349
+                    assert cold.get("signedBundle") is not None
+
+                    # Ed25519 receipt + manifest bundle verification on content script
+                    ver = sp_page.evaluate(
+                        """async ([u, b, rc]) => {
+                          const tab = (await chrome.tabs.query({})).find(t => t.url && t.url.startsWith(u));
+                          return await chrome.tabs.sendMessage(tab.id, {
+                            __webx: true,
+                            type: 'polyskill:verifyBundle',
+                            payload: { signedBundle: b, receipts: rc }
+                          });
+                        }""",
+                        [f"http://127.0.0.1:{port}", cold.get("signedBundle"), cold.get("receipts")],
+                    )
+                    assert ver.get("valid") is True, f"Ed25519 bundle verify failed: {ver}"
+
+                    # PolicyGate blocks side-effect intents fail-closed
+                    gate = sp_page.evaluate(
+                        """async ([u]) => {
+                          const tab = (await chrome.tabs.query({})).find(t => t.url && t.url.startsWith(u));
+                          return await chrome.tabs.sendMessage(tab.id, {
+                            __webx: true,
+                            type: 'polyskill:enforceTrust',
+                            payload: { ctx: { site: '127.0.0.1', action: 'click', targetText: 'Place Order / Checkout' } }
+                          });
+                        }""",
+                        [f"http://127.0.0.1:{port}"],
+                    )
+                    assert gate.get("allowed") is False, f"PolicyGate should block checkout: {gate}"
+
+                    # Warm run on fresh tab -> 0 model calls
+                    warm_page = ctx.new_page()
+                    warm_page.goto(base_url, wait_until="domcontentloaded")
+                    warm = sp_page.evaluate(
+                        """async ([u, oldId]) => {
+                          const tabs = (await chrome.tabs.query({})).filter(t => t.url && t.url.startsWith(u) && t.id !== oldId);
+                          const tab = tabs[tabs.length - 1];
+                          return await chrome.runtime.sendMessage({
+                            __webx: true,
+                            type: 'polyskill:run',
+                            payload: { tabId: tab.id, skill: 'cheapest_under', params: { item: 'headphones', budget: 5000 }, rankMode: 'none' }
+                          });
+                        }""",
+                        [base_url, cold.get("tabId") or -1],
+                    )
+                    assert warm.get("ok") is True, f"Warm run failed: {json.dumps(warm)}"
+                    assert warm.get("modelCalls", -1) == 0
+                    assert warm["steps"][2].get("price") == 349
+                finally:
+                    ctx.close()
+    finally:
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    test_voice_router_polyskill_triggers()
+    test_webx_extension_polyskill_end_to_end()
+    print("PASS: webx-extension PolySkill integration (UI + cold->warm + Ed25519 + PolicyGate + Voice)")

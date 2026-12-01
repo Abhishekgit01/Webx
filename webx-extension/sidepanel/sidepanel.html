@@ -36,6 +36,10 @@
                 stroke-linejoin="round" />
             </svg>
           </button>
+          <button class="text-button" id="quick-skills-btn" type="button"
+            aria-label="Open PolySkill workspace" title="Open PolySkill">
+            Skills
+          </button>
           <button class="text-button" id="voice-toggle-btn" type="button" aria-pressed="true"
             aria-label="Toggle spoken voice narration" title="Voice narration">
             Voice on
@@ -774,6 +778,35 @@
       </div>
 
       <div id="panel-skills" class="tab-panel" role="tabpanel" aria-labelledby="tab-skills" hidden>
+        <section class="card" id="polyskill-card" aria-labelledby="polyskill-title">
+          <div class="card-head">
+            <h2 id="polyskill-title">PolySkill (Self-Healing Agent)</h2>
+            <span class="tag" id="polyskill-trust-badge">PolicyGate + Ed25519 Verified</span>
+          </div>
+          <div class="action-row" style="gap:8px;margin-bottom:8px;">
+            <input id="polyskill-item-input" type="text" value="headphones" placeholder="Item (e.g. headphones)" aria-label="Skill item" style="flex:2;" />
+            <input id="polyskill-budget-input" type="number" value="5000" placeholder="Budget" aria-label="Max budget" style="flex:1;max-width:110px;" />
+          </div>
+          <div class="action-row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <button class="btn-primary" id="polyskill-run-btn" type="button">Run Skill</button>
+            <button class="btn-secondary" id="polyskill-record-btn" type="button">Record Demo</button>
+            <button class="btn-secondary" id="polyskill-compile-btn" type="button" disabled>Stop &amp; Compile</button>
+            <button class="btn-secondary" id="polyskill-selftest-btn" type="button" disabled>Self-Test &amp; Save</button>
+            <button class="btn-secondary" id="polyskill-export-btn" type="button" disabled>Export SKILL.md</button>
+          </div>
+          <div class="action-row" id="polyskill-stats-strip" style="gap:10px;font-size:12px;margin-bottom:8px;flex-wrap:wrap;">
+            <span>Model Calls: <strong id="polyskill-model-calls">0</strong></span>
+            <span>Reuse Rate: <strong id="polyskill-reuse-rate">0%</strong></span>
+            <span id="polyskill-run-status" class="field-note" style="margin:0;">Ready</span>
+          </div>
+          <ol id="polyskill-step-log" class="timeline" style="max-height:180px;overflow-y:auto;margin-bottom:8px;"></ol>
+          <div class="card-head" style="margin-top:6px;">
+            <strong style="font-size:12px;">Saved Site Adapters</strong>
+            <button class="btn-secondary" id="polyskill-refresh-adapters-btn" type="button" style="padding:2px 8px;font-size:11px;">Refresh</button>
+          </div>
+          <div id="polyskill-adapters-list" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;"></div>
+        </section>
+
         <section class="card" id="skills-card" aria-labelledby="skills-title">
           <div class="card-head">
             <h2 id="skills-title">Skills (Teach-It-Once)</h2>

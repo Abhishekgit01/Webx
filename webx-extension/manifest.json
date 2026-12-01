@@ -13,7 +13,8 @@
     "activeTab",
     "offscreen",
     "declarativeNetRequest",
-    "declarativeNetRequestFeedback"
+    "declarativeNetRequestFeedback",
+    "debugger"
   ],
   "web_accessible_resources": [
     {
@@ -30,7 +31,9 @@
     }
   ],
   "host_permissions": [
-    "<all_urls>"
+    "<all_urls>",
+    "http://127.0.0.1:11434/*",
+    "http://localhost:11434/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -76,6 +79,12 @@
       "js": [
         "i18n.js",
         "policy.js",
+        "polyskill_trust.js",
+        "polyskill_overlay.js",
+        "polyskill_recorder.js",
+        "polyskill_compiler.js",
+        "polyskill_engine.js",
+        "polyskill_content.js",
         "superpowers_ui.js",
         "voice_blob.js",
         "lens_canvas.js",

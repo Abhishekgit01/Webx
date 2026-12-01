@@ -4086,6 +4086,7 @@
     try {
       chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (!message || message.__webx !== true) return false;
+        if (typeof message.type === "string" && message.type.startsWith("polyskill:")) return false;
         Promise.resolve()
           .then(() => handleMessage(message.type, message.payload || {}))
           .then((result) => sendResponse(result || { ok: true }))

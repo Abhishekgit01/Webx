@@ -6754,6 +6754,204 @@ async function init() {
       attrEl.textContent = "Voice by Underdog Woof · Local bridge offline";
     }
   }).catch(() => { });
+  // --- PolySkill Unified Panel ---
+  const psState = {
+    totalRuns: 0,
+    warmRuns: 0,
+    lastCompiled: null,
+  };
+
+  async function getActiveHttpTabId() {
+    if (!chrome.tabs || !chrome.tabs.query) return null;
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    const tab = (tabs || []).find((t) => /^https?:/i.test(String(t.url || ""))) || (tabs && tabs[0]);
+    return tab ? tab.id : null;
+  }
+
+  function renderPolySkillLog(logs = []) {
+    const list = $("polyskill-step-log");
+    if (!list) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (const entry of logs) {
+      const li = document.createElement("li");
+      li.style.fontSize = "12px";
+      li.style.marginBottom = "4px";
+      const stepName = entry.step || entry.phase || "step";
+      const level = entry.level || entry.outcome || (entry.ok === false ? "failed" : "ok");
+      const detail = entry.detail || entry.reason || entry.selector || "";
+      li.textContent = `[${stepName}] ${level}${detail ? ` — ${detail}` : ""}`;
+      list.appendChild(li);
+    }
+  }
+
+  async function refreshPolySkillAdapters() {
+    const container = $("polyskill-adapters-list");
+    if (!container) return;
+    while (container.firstChild) container.removeChild(container.firstChild);
+    const res = await send("polyskill:adaptersGet", {}).catch(() => null);
+    const adapters = (res && res.adapters) || {};
+    const hosts = Object.keys(adapters).sort();
+    if (!hosts.length) {
+      const empty = document.createElement("p");
+      empty.className = "field-note";
+      empty.style.margin = "0";
+      empty.textContent = "No saved site adapters yet (cold run will learn automatically).";
+      container.appendChild(empty);
+      return;
+    }
+    for (const host of hosts) {
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.alignItems = "center";
+      row.style.justifyContent = "space-between";
+      row.style.gap = "8px";
+      row.style.fontSize = "12px";
+
+      const label = document.createElement("span");
+      const ops = Object.keys((adapters[host] && adapters[host].ops) || adapters[host] || {}).join(", ");
+      label.textContent = ops ? `${host} (${ops})` : host;
+
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "btn-secondary";
+      clearBtn.style.padding = "2px 8px";
+      clearBtn.style.fontSize = "11px";
+      clearBtn.textContent = "Clear Adapter";
+      clearBtn.addEventListener("click", async () => {
+        await send("polyskill:adaptersClear", { host }).catch(() => { });
+        if ($("polyskill-run-status")) $("polyskill-run-status").textContent = `Cleared adapter for ${host}`;
+        await refreshPolySkillAdapters();
+      });
+
+      row.appendChild(label);
+      row.appendChild(clearBtn);
+      container.appendChild(row);
+    }
+  }
+
+  if ($("quick-skills-btn")) {
+    $("quick-skills-btn").addEventListener("click", () => {
+      if (typeof window.__webxSetTab === "function") window.__webxSetTab("skills");
+      refreshPolySkillAdapters().catch(() => { });
+    });
+  }
+
+  if ($("tab-skills")) {
+    $("tab-skills").addEventListener("click", () => {
+      refreshPolySkillAdapters().catch(() => { });
+    });
+  }
+
+  if ($("polyskill-refresh-adapters-btn")) {
+    $("polyskill-refresh-adapters-btn").addEventListener("click", () => {
+      refreshPolySkillAdapters().catch(() => { });
+    });
+  }
+
+  if ($("polyskill-run-btn")) {
+    $("polyskill-run-btn").addEventListener("click", async () => {
+      const tabId = await getActiveHttpTabId();
+      if (!tabId) {
+        if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Open an http/https tab first.";
+        return;
+      }
+      const item = String(($("polyskill-item-input") && $("polyskill-item-input").value) || "headphones").trim();
+      const budget = Number(($("polyskill-budget-input") && $("polyskill-budget-input").value) || 5000);
+      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Running PolySkill…";
+      const res = await send("polyskill:run", {
+        tabId,
+        skill: "cheapest_under",
+        params: { item, budget },
+      }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+
+      psState.totalRuns += 1;
+      if (res && res.cacheHit) psState.warmRuns += 1;
+      if ($("polyskill-model-calls")) $("polyskill-model-calls").textContent = String((res && res.modelCalls) || 0);
+      if ($("polyskill-reuse-rate")) {
+        const pct = psState.totalRuns ? Math.round((psState.warmRuns / psState.totalRuns) * 100) : 0;
+        $("polyskill-reuse-rate").textContent = `${pct}%`;
+      }
+      if ($("polyskill-trust-badge")) {
+        $("polyskill-trust-badge").textContent = res && res.trustVerified === false
+          ? "Trust check failed"
+          : "PolicyGate + Ed25519 Verified";
+      }
+      if ($("polyskill-run-status")) {
+        $("polyskill-run-status").textContent = res && res.ok
+          ? (res.cacheHit ? "Warm run passed (0 model calls)" : "Cold run learned & verified")
+          : `Stopped: ${(res && (res.error || res.status)) || "unknown"}`;
+      }
+      renderPolySkillLog((res && res.logs) || []);
+      await refreshPolySkillAdapters();
+    });
+  }
+
+  if ($("polyskill-record-btn")) {
+    $("polyskill-record-btn").addEventListener("click", async () => {
+      const tabId = await getActiveHttpTabId();
+      if (!tabId) return;
+      await chrome.tabs.sendMessage(tabId, { __webx: true, type: "polyskill:demoStart", payload: {} }).catch(() => { });
+      if ($("polyskill-compile-btn")) $("polyskill-compile-btn").disabled = false;
+      if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Recording demo on page…";
+    });
+  }
+
+  if ($("polyskill-compile-btn")) {
+    $("polyskill-compile-btn").addEventListener("click", async () => {
+      const tabId = await getActiveHttpTabId();
+      if (!tabId) return;
+      const compiled = await chrome.tabs.sendMessage(tabId, {
+        __webx: true,
+        type: "polyskill:demoStopAndCompile",
+        payload: { name: "custom_demo" },
+      }).catch(() => null);
+      psState.lastCompiled = compiled;
+      if ($("polyskill-selftest-btn")) $("polyskill-selftest-btn").disabled = !compiled;
+      if ($("polyskill-export-btn")) $("polyskill-export-btn").disabled = !compiled;
+      if ($("polyskill-run-status")) {
+        $("polyskill-run-status").textContent = compiled ? "Demo compiled — ready to Self-Test & Save" : "Compile failed";
+      }
+    });
+  }
+
+  if ($("polyskill-selftest-btn")) {
+    $("polyskill-selftest-btn").addEventListener("click", async () => {
+      const tabId = await getActiveHttpTabId();
+      if (!tabId || !psState.lastCompiled) return;
+      const res = await chrome.tabs.sendMessage(tabId, {
+        __webx: true,
+        type: "polyskill:demoSelfTest",
+        payload: { skill: psState.lastCompiled.skill },
+      }).catch(() => null);
+      if (res && res.ok) {
+        await send("polyskill:skillSave", {
+          id: `demo_${Date.now()}`,
+          name: (psState.lastCompiled.skill && psState.lastCompiled.skill.name) || "custom_demo",
+          skill: psState.lastCompiled.skill,
+          skillMd: psState.lastCompiled.skillMd || "",
+        }).catch(() => { });
+        if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Self-test passed & saved!";
+      } else if ($("polyskill-run-status")) {
+        $("polyskill-run-status").textContent = "Self-test failed";
+      }
+    });
+  }
+
+  if ($("polyskill-export-btn")) {
+    $("polyskill-export-btn").addEventListener("click", () => {
+      if (!psState.lastCompiled || !psState.lastCompiled.skillMd) return;
+      const blob = new Blob([psState.lastCompiled.skillMd], { type: "text/markdown" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "SKILL.md";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    });
+  }
+
+  refreshPolySkillAdapters().catch(() => { });
+
   ui.initialized = true;
   log("info", "Side panel ready");
 }

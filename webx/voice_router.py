@@ -117,6 +117,7 @@ ALLOWED_ACTIONS = {
     "prereq_graph",
     "yt_action",
     "jarvis_briefing",
+    "polyskill_run",
     "chat_reply",
 }
 
@@ -307,6 +308,23 @@ def route_deterministic(
             "params": {"hibernate": hibernate},
             "spoken_reply": reply,
         }
+
+    # 3b. PolySkill runs ("run skill for headphones under 5000", "find cheapest headphones under 5000")
+    ps_match = re.search(
+        r"\b(?:run\s+(?:poly)?skill\s+(?:for\s+)?|find\s+(?:the\s+)?cheapest\s+)(.+?)(?:\s+under\s+(?:rs\.?|inr|₹|\$)?\s*([\d,]+))?\s*$",
+        low,
+    )
+    if ps_match:
+        item = (ps_match.group(1) or "").strip(" .?!,")
+        budget_raw = (ps_match.group(2) or "").replace(",", "").strip()
+        budget = int(budget_raw) if budget_raw.isdigit() else 5000
+        if item:
+            return {
+                "ok": True,
+                "action": "polyskill_run",
+                "params": {"item": item, "budget": budget},
+                "spoken_reply": f"Running PolySkill for {item} under {budget}.",
+            }
 
     # 4. Page actions (disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
     # 4. Page actions (xray, disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)

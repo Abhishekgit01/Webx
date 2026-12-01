@@ -1,0 +1,686 @@
+/* PolySkill: abstract skills + per-site adapters, verified by code.
+ * Works as a content script (or injected into any page). No dependencies.
+ * Abstract ops (what): search(item) -> sort(price_asc) -> open_result(under budget)
+ * Adapters (how, per site): learned by shortlist + verification, stored as plain JSON. */
+(function (root) {
+'use strict';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const norm = s => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const BLOCK = /\b(buy|pay|checkout|cart|delete|remove|place order|order now|subscribe|sign ?out|log ?out|purchase|confirm|wishlist)\b/i;
+
+/* ---------- accessibility-ish snapshot (role + accessible name) ---------- */
+function roleOf(el) {
+  const r = el.getAttribute('role'); if (r) return r.split(' ')[0];
+  const t = el.tagName.toLowerCase();
+  if (t === 'a') return el.hasAttribute('href') ? 'link' : null;
+  if (t === 'button') return 'button';
+  if (t === 'select') return 'combobox';
+  if (t === 'textarea') return 'textbox';
+  if (t === 'input') {
+    const ty = (el.getAttribute('type') || 'text').toLowerCase();
+    if (['button', 'submit', 'reset'].includes(ty)) return 'button';
+    if (ty === 'search') return 'searchbox';
+    if (ty === 'hidden') return null;
+    return ty === 'checkbox' || ty === 'radio' ? ty : 'textbox';
+  }
+  return null;
+}
+function nameOf(el) {
+  const d = el.ownerDocument, al = el.getAttribute('aria-label'); if (al) return al.trim();
+  const lb = el.getAttribute('aria-labelledby');
+  if (lb) { const t = lb.split(/\s+/).map(i => (d.getElementById(i) || {}).textContent || '').join(' ').trim(); if (t) return t; }
+  if (el.id) { const l = d.querySelector('label[for="' + el.id + '"]'); if (l) return l.textContent.trim().replace(/\s+/g, ' '); }
+  const wl = el.closest('label');
+  if (wl) { const c = wl.cloneNode(true); c.querySelectorAll('select,input,textarea').forEach(n => n.remove()); const t = c.textContent.trim().replace(/\s+/g, ' '); if (t) return t; }
+  const ph = el.getAttribute('placeholder'); if (ph) return ph.trim();
+  const ti = el.getAttribute('title'); if (ti) return ti.trim();
+  if (el.tagName === 'INPUT' && el.value) return el.value;
+  return (el.textContent || '').trim().replace(/\s+/g, ' ');
+}
+function visible(el) {
+  if (!el.getClientRects().length) return false;
+  const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+  return cs.visibility !== 'hidden' && cs.display !== 'none';
+}
+const SEL = 'a[href],button,input,select,textarea,[role=button],[role=tab],[role=link],[role=combobox],[role=searchbox],[role=textbox],[role=menuitem],[role=radio]';
+function collectRoots(rootNode, out = [], seen = new Set()) {
+  if (!rootNode || seen.has(rootNode)) return out;
+  seen.add(rootNode);
+  out.push(rootNode);
+  const all = rootNode.querySelectorAll ? rootNode.querySelectorAll('*') : [];
+  for (const el of all) {
+    if (el.shadowRoot) collectRoots(el.shadowRoot, out, seen);
+    if (el.tagName === 'IFRAME') {
+      try {
+        if (el.contentDocument) collectRoots(el.contentDocument, out, seen);
+      } catch (_e) {}
+    }
+  }
+  return out;
+}
+function snapshot(doc) {
+  const els = new Set();
+  for (const r of collectRoots(doc)) {
+    if (r.querySelectorAll) r.querySelectorAll(SEL).forEach(el => els.add(el));
+  }
+  return [...els].filter(visible)
+    .map(el => ({ el, role: roleOf(el), name: nameOf(el) })).filter(x => x.role);
+}
+
+/* ---------- page readers (the "senses" that verifiers use) ---------- */
+const PRICE = () => /(?:(?:₹|Rs\.?|INR|\$)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*\/-)/i;
+function isStruck(el) {
+  let cur = el;
+  while (cur && cur.nodeType === 1) {
+    const tag = cur.tagName;
+    if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') return true;
+    try {
+      const cs = cur.ownerDocument.defaultView.getComputedStyle(cur);
+      if (cs && (cs.textDecorationLine || cs.textDecoration || '').includes('line-through')) return true;
+    } catch (_e) {}
+    cur = cur.parentElement;
+  }
+  return false;
+}
+function saleTextOf(el) {
+  const doc = el.ownerDocument;
+  const tw = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+  const parts = [];
+  let n;
+  while ((n = tw.nextNode())) {
+    if (!isStruck(n.parentElement)) parts.push(n.nodeValue);
+  }
+  return parts.join(' ');
+}
+function isSponsoredCard(el) {
+  const badges = el.querySelectorAll('[class*="sponsor"],[class*="ad-"],[data-ad],[aria-label*="Sponsored" i]');
+  for (const b of badges) if (visible(b)) return true;
+  const txt = norm(el.textContent || '');
+  if (/\b(?:sponsored|promoted)\b/i.test(txt)) return true;
+  for (const sp of el.querySelectorAll('span,div,small,b,strong')) {
+    if (visible(sp) && norm(sp.textContent) === 'ad') return true;
+  }
+  return false;
+}
+function isProductCardEl(el) {
+  if (!visible(el) || isSponsoredCard(el)) return false;
+  if (el.closest('header,nav,footer,aside,[role="navigation"],[role="banner"],[id*="filter" i],[class*="filter" i],[class*="sidebar" i],[class*="facet" i],[id*="cart" i],[class*="cart" i]')) return false;
+  const txt = norm(el.textContent || '');
+  if (/^(?:under|below|over|above)\s+(?:₹|rs\.?|inr|\$)/i.test(txt)) return false;
+  return true;
+}
+function extractResults(doc) {
+  const cardSel = 'li,article,[role=listitem],tr,.product-card,.product-item,.item-box,.s-result-item,[data-component-type="s-search-result"],[data-id],[class*="product"],[class*="card"],.grid > div,[class*="grid"] > div';
+  const raw = [];
+  for (const r of collectRoots(doc)) {
+    if (r.querySelectorAll) r.querySelectorAll(cardSel).forEach(el => raw.push(el));
+  }
+  const hits = [...new Set(raw)].filter(isProductCardEl)
+    .map(el => ({ el, m: PRICE().exec(saleTextOf(el)) })).filter(x => x.m);
+  return hits.filter(a => !hits.some(b => b !== a && a.el.contains(b.el))).map(({ el, m }) => {
+    const link = el.querySelector('a[href]');
+    const h = el.querySelector('h1,h2,h3,h4');
+    const numStr = (m[1] || m[2] || '0').replace(/,/g, '');
+    return { el, link, price: parseFloat(numStr), title: ((h || link || {}).textContent || '').trim() };
+  });
+}
+const isAsc = a => a.every((v, i) => i === 0 || a[i - 1] <= v);
+
+/* ---------- verifiers: pure code, no model ---------- */
+const verify = {
+  search(doc, item) {
+    const r = extractResults(doc), toks = norm(item).split(' ');
+    return { ok: r.length > 0 && r.every(x => toks.some(t => norm(x.title).includes(t))), n: r.length };
+  },
+  sort(before, after) {   // before/after: price arrays
+    return { ok: after.length >= 2 && isAsc(after) && !isAsc(before), asc: isAsc(after), changed: before.join() !== after.join() };
+  },
+  open(doc, title, urlBefore) {
+    const heads = [];
+    for (const r of collectRoots(doc)) {
+      if (r.querySelectorAll) r.querySelectorAll('h1,h2,h3').forEach(h => { if (visible(h)) heads.push(norm(h.textContent)); });
+    }
+    const urlChanged = collectRoots(doc).some(r => r.defaultView && r.defaultView.location.href !== urlBefore);
+    return { ok: (doc.defaultView.location.href !== urlBefore || urlChanged) && heads.some(h => h.includes(norm(title))) };
+  }
+};
+
+/* ---------- acting ---------- */
+function setValue(el, v) {
+  if (typeof el.focus === 'function') el.focus();
+  const win = el.ownerDocument.defaultView;
+  try { el.dispatchEvent(new win.InputEvent('beforeinput', { bubbles: true, cancelable: true, data: v, inputType: 'insertText' })); } catch (_e) {}
+  const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+  try { el.dispatchEvent(new win.InputEvent('input', { bubbles: true, data: v, inputType: 'insertText' })); }
+  catch (_e) { el.dispatchEvent(new Event('input', { bubbles: true })); }
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function pressEnter(el) {
+  for (const t of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+  if (el.form) { try { el.form.requestSubmit(); } catch (e) {} }
+}
+function choose(c) {
+  if (c.option != null) {
+    const o = [...c.el.options].find(o => norm(o.textContent) === norm(c.option)); if (!o) return false;
+    c.el.value = o.value; c.el.dispatchEvent(new Event('change', { bubbles: true }));
+  } else c.el.click();
+  return true;
+}
+async function settle(doc, quiet = 160, max = 2200) {   // wait until DOM + resource network stop mutating
+  await new Promise(res => {
+    const win = doc.defaultView;
+    let t = setTimeout(done, quiet), cap = setTimeout(done, max);
+    const bump = () => { clearTimeout(t); t = setTimeout(done, quiet); };
+    const mos = [];
+    for (const r of collectRoots(doc)) {
+      const target = r.documentElement || r;
+      if (!target) continue;
+      const mo = new win.MutationObserver(bump);
+      mo.observe(target, { subtree: true, childList: true, attributes: true, characterData: true });
+      mos.push(mo);
+    }
+    let po = null;
+    try {
+      if (win.PerformanceObserver) {
+        po = new win.PerformanceObserver(bump);
+        po.observe({ entryTypes: ['resource'] });
+      }
+    } catch (_e) {}
+    function done() {
+      mos.forEach(m => m.disconnect());
+      if (po) try { po.disconnect(); } catch (_e) {}
+      clearTimeout(t); clearTimeout(cap); res();
+    }
+  });
+}
+function ghost(doc, el, caption, ms) {   // narrated ghost cursor: highlight + caption (Shadow DOM overlay if mounted)
+  if (!ms) return Promise.resolve();
+  const ov = doc.defaultView && doc.defaultView.__polySkillOverlay;
+  if (ov && typeof ov.showGhost === 'function') return ov.showGhost(el, caption, ms);
+  const o = el.style.outline; el.style.outline = '3px solid #7c3aed';
+  const b = doc.createElement('div'); b.textContent = caption;
+  b.style.cssText = 'position:fixed;bottom:12px;left:12px;background:#111;color:#fff;padding:6px 10px;border-radius:6px;z-index:2147483647;font:13px system-ui';
+  doc.body.appendChild(b);
+  return sleep(ms).then(() => { el.style.outline = o; b.remove(); });
+}
+
+/* ---------- scoring: intent words -> candidate shortlist ---------- */
+const W = {
+  sort: [['low to high', 4], ['low-high', 4], ['low–high', 4], ['price: low', 4], ['lowest', 4], ['cheapest', 4], ['ascending', 3], ['budget', 2], ['bargain', 2], ['price', 1], ['sort', .5],
+         ['high to low', -5], ['high-low', -5], ['high–low', -5], ['highest', -5], ['descending', -5], ['newest', -3], ['rating', -3], ['relevance', -3], ['best match', -3], ['popular', -3], ['featured', -3]],
+  textin: [['search', 2], ['find', 2], ['query', 2], ['look', 1], ['items', 1], ['products', 1]],
+  submit: [['search', 4], ['find', 3], ['go', 3], ['submit', 2], ['show', 1], ['look', 1]]
+};
+function score(text, table) {
+  const t = norm(text); let s = 0;
+  for (const [w, v] of table) if (/^[a-z]+$/.test(w) ? new RegExp('\\b' + w + '\\b').test(t) : t.includes(w)) s += v;
+  return s;
+}
+function isSearchInputCandidate(x) {
+  if (['searchbox', 'textbox'].includes(x.role)) return true;
+  if (x.role === 'combobox' && x.el) {
+    const tag = x.el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || x.el.isContentEditable) return true;
+  }
+  return false;
+}
+function ranked(cands, table) {   // stable sort, best first
+  cands.forEach((c, i) => {
+    const boost = table === W.textin && (c.role === 'searchbox' || (c.role === 'combobox' && /search|query|find|item/i.test(c.label))) ? 2 : 0;
+    c.score = score(c.label, table) + boost;
+    c.ord = i;
+  });
+  return cands.slice().sort((a, b) => b.score - a.score || a.ord - b.ord);
+}
+async function pickFirst(ctx, rec, intent, cands) {   // ask the model ONLY when the words are ambiguous
+  const [a, b] = cands, ambiguous = cands.length > 1 && (a.score < 3 || a.score - b.score < 2);
+  if (ambiguous && ctx.rank) {
+    const top = cands.slice(0, 8), i = await ctx.rank({ intent, candidates: top.map(c => ({ role: c.role, label: c.label })) });
+    rec.modelCalls++;
+    if (Number.isInteger(i) && top[i]) return [top[i], ...cands.filter(c => c !== top[i])];
+  }
+  return cands;
+}
+
+/* ---------- adapter resolution on replay: L1 exact role+name, L2 fuzzy name ---------- */
+function resolve(doc, t) {
+  const snap = snapshot(doc).filter(x => x.role === t.role && !BLOCK.test(x.name));
+  const cs = x => t.option == null ? true : x.el.options && [...x.el.options].some(o => norm(o.textContent) === norm(t.option));
+  let m = snap.find(x => norm(x.name) === norm(t.name) && cs(x)); if (m) return { el: m.el, level: 1 };
+  const tok = s => new Set(norm(s).split(/\W+/).filter(Boolean)), A = tok(t.name);
+  m = snap.find(x => { const B = tok(x.name); const i = [...A].filter(w => B.has(w)).length; return cs(x) && i / Math.max(A.size, B.size) >= .6; });
+  if (m) return { el: m.el, level: 2 };
+  // Custom-control fallback (for human-taught div/span controls without standard ARIA role)
+  if (t.custom) {
+    for (const r of collectRoots(doc)) {
+      const els = r.querySelectorAll ? [...r.querySelectorAll('button,a,[role],div,span,[tabindex]')] : [];
+      const hit = els.find(el => visible(el) && !BLOCK.test(nameOf(el)) && norm(nameOf(el)) === norm(t.name));
+      if (hit) return { el: hit, level: 1 };
+    }
+  }
+  return null;
+}
+
+/* ---------- abstract operations ---------- */
+const CONSENT_CONTAINER_RE = /cookie|consent|gdpr|privacy|cmp/i;
+const CONSENT_ALLOW_RE = /^(?:accept(?:\s+all)?|i\s+agree|agree|allow(?:\s+all)?|close|got\s+it|ok)$/i;
+
+async function dismissConsent(doc) {
+  const dismissed = [];
+  for (const r of collectRoots(doc)) {
+    const containers = r.querySelectorAll ? [...r.querySelectorAll('[id],[class]')] : [];
+    for (const box of containers) {
+      const idCls = `${box.id || ''} ${typeof box.className === 'string' ? box.className : ''}`;
+      if (!CONSENT_CONTAINER_RE.test(idCls) || !visible(box)) continue;
+      const btns = [...box.querySelectorAll('button,a[href],[role=button]')].filter(visible);
+      const safeBtn = btns.find(b => {
+        const nm = nameOf(b);
+        return CONSENT_ALLOW_RE.test(nm) && !BLOCK.test(nm);
+      });
+      if (safeBtn) {
+        const label = nameOf(safeBtn);
+        safeBtn.click();
+        await settle(doc, 100, 800);
+        dismissed.push(label);
+      }
+    }
+  }
+  return dismissed;
+}
+
+async function opSearch(ctx, p) {
+  const { doc } = ctx, rec = { id: 'search', modelCalls: 0, tries: 0, candidatesConsidered: [], verifyResult: null }, ad = ctx.ad.search;
+  const go = async (inp, sub) => {
+    setValue(inp, p.item); rec.tries++;
+    if (sub === 'Enter') pressEnter(inp); else sub.click();
+    await settle(doc);
+    let v = verify.search(doc, p.item);
+    if (!v.ok) {
+      await sleep(280);
+      await settle(doc);
+      v = verify.search(doc, p.item);
+    }
+    if (!v.ok && sub !== 'Enter' && ctx.trustedClick) {
+      await ctx.trustedClick(sub);
+      await settle(doc);
+      v = verify.search(doc, p.item);
+    }
+    rec.verifyResult = v;
+    return v.ok;
+  };
+  if (ad) {
+    const i = resolve(doc, ad.type), s = ad.submit.key ? 'Enter' : (resolve(doc, ad.submit) || {}).el;
+    if (i && s) {
+      rec.candidatesConsidered = [ad.type.name];
+      await ghost(doc, i.el, 'Typing "' + p.item + '"', ctx.slow);
+      if (await go(i.el, s)) return { ...rec, ok: true, resolver: 'adapter', level: i.level, control: ad.type.name };
+    }
+    rec.healed = true; delete ctx.ad.search;
+  }
+  const ins = ranked(snapshot(doc).filter(isSearchInputCandidate).map(x => ({ ...x, label: x.name })), W.textin);
+  rec.candidatesConsidered = ins.slice(0, 8).map(c => c.label);
+  if (!ins.length) return { ...rec, ok: false, reason: 'no_text_input' };
+  const inp = (await pickFirst(ctx, rec, 'the box where you type what to search for', ins))[0];
+  const subs = ranked(snapshot(doc).filter(x => x.role === 'button' && !BLOCK.test(x.name)).map(x => ({ ...x, label: x.name })), W.submit).filter(c => c.score > 0);
+  for (const s of [...subs.slice(0, 2), 'Enter']) {
+    if (await go(inp.el, s === 'Enter' ? 'Enter' : s.el)) {
+      ctx.ad.search = { type: { role: inp.role, name: inp.name }, submit: s === 'Enter' ? { key: 'Enter' } : { role: s.role, name: s.name } };
+      return { ...rec, ok: true, resolver: rec.healed ? 'healed' : 'learned', level: 0, control: inp.name };
+    }
+  }
+  return { ...rec, ok: false, reason: 'search_not_verified', candidates: ins.map(c => c.name) };
+}
+
+async function opSort(ctx) {
+  const { doc } = ctx, rec = { id: 'sort', modelCalls: 0, tries: 0, candidatesConsidered: [], verifyResult: null }, ad = ctx.ad.sort;
+  const prices = () => extractResults(doc).map(r => r.price), before = prices();
+  if (ad) {
+    if (ad.trigger) {
+      const trig = resolve(doc, ad.trigger);
+      if (trig) { trig.el.click(); await settle(doc, 120, 900); }
+    }
+    const r = resolve(doc, ad);
+    if (r) {
+      rec.candidatesConsidered = [ad.name + (ad.option ? ':' + ad.option : '')];
+      const cap = ad.taughtByHuman
+        ? ('Sorting by price because you taught: ' + ad.name)
+        : 'Sorting by price, low to high';
+      await ghost(doc, r.el, cap, ctx.slow);
+      choose({ el: r.el, option: ad.option }); await settle(doc);
+      let a = prices();
+      let v = { ok: isAsc(a) && a.length >= 2, asc: isAsc(a), count: a.length };
+      if (!v.ok) {
+        await sleep(280); await settle(doc);
+        a = prices();
+        v = { ok: isAsc(a) && a.length >= 2, asc: isAsc(a), count: a.length };
+      }
+      if (!v.ok && ad.option == null && ctx.trustedClick) {
+        await ctx.trustedClick(r.el); await settle(doc);
+        a = prices();
+        v = { ok: isAsc(a) && a.length >= 2, asc: isAsc(a), count: a.length };
+      }
+      rec.verifyResult = v;
+      if (v.ok) return { ...rec, ok: true, resolver: 'adapter', level: r.level, control: ad.name };
+    }
+    rec.healed = true; delete ctx.ad.sort;
+  }
+  if (isAsc(before) && before.length >= 2) {
+    rec.verifyResult = { ok: true, asc: true, count: before.length };
+    return { ...rec, ok: true, resolver: 'already_satisfied', level: 0 };
+  }
+  const cands = [];
+  for (const x of snapshot(doc)) {
+    if (x.role === 'combobox' && x.el.options) for (const o of x.el.options) cands.push({ ...x, option: o.textContent.trim(), label: x.name + ' ' + o.textContent });
+    else if (['button', 'tab', 'link', 'menuitem', 'radio'].includes(x.role)) cands.push({ ...x, label: x.name });
+  }
+  const safe = cands.filter(c => !BLOCK.test(c.label) && !c.el.closest('li,article,tr,.product-card'));   // never touch in-row buttons / buy-ish things
+  let list = ranked(safe, W.sort).filter(c => c.score > -3).slice(0, 30);
+  rec.candidatesConsidered = list.slice(0, 8).map(c => c.label.trim());
+  list = await pickFirst(ctx, rec, 'sort the results by price from lowest to highest', list);
+  for (const c of list.slice(0, 5)) {
+    await ghost(doc, c.el, 'Trying "' + c.label.trim() + '" to sort by price', ctx.slow);
+    if (!choose(c)) continue; rec.tries++; await settle(doc);
+    let v = verify.sort(before, prices());
+    if (!v.ok && c.option == null && ctx.trustedClick) {
+      await ctx.trustedClick(c.el); await settle(doc);
+      v = verify.sort(before, prices());
+    }
+    rec.verifyResult = v;
+    if (v.ok) {
+      ctx.ad.sort = { role: c.role, name: c.name, ...(c.option != null ? { option: c.option } : {}) };
+      return { ...rec, ok: true, resolver: rec.healed ? 'healed' : 'learned', level: 0, control: c.label.trim() };
+    }
+    // Pattern C: custom menu/dropdown trigger -> click reveals menuitem/option list
+    if (c.option == null && (c.el.getAttribute('aria-haspopup') || /^sort\b/i.test(c.label.trim()))) {
+      const menuOpts = ranked(
+        snapshot(doc).filter(x => ['menuitem', 'option', 'radio', 'link', 'button'].includes(x.role) && !BLOCK.test(x.name) && !x.el.closest('li.product-card,article,tr,.product-card'))
+          .map(x => ({ ...x, label: x.name })),
+        W.sort
+      ).filter(o => o.score >= 2);
+      for (const opt of menuOpts.slice(0, 3)) {
+        opt.el.click(); rec.tries++; await settle(doc);
+        const mv = verify.sort(before, prices());
+        rec.verifyResult = mv;
+        if (mv.ok) {
+          ctx.ad.sort = { trigger: { role: c.role, name: c.name }, role: opt.role, name: opt.name };
+          return { ...rec, ok: true, resolver: rec.healed ? 'healed' : 'learned', level: 0, control: opt.label.trim() };
+        }
+      }
+    }
+  }
+  return { ...rec, ok: false, reason: 'sort_not_verified', candidates: list.slice(0, 5).map(c => c.label.trim()) };
+}
+
+async function opOpen(ctx, p) {
+  const { doc } = ctx, rec = { id: 'open_result', modelCalls: 0, tries: 1, candidatesConsidered: [], verifyResult: null };
+  const ok = extractResults(doc).filter(r => r.link && r.price <= p.budget);
+  rec.candidatesConsidered = ok.slice(0, 8).map(r => r.title + ' (' + r.price + ')');
+  if (!ok.length) { rec.verifyResult = { ok: false, reason: 'nothing_under_budget' }; return { ...rec, ok: false, reason: 'nothing_under_budget' }; }
+  const best = ok.reduce((a, b) => (b.price < a.price ? b : a)), url = doc.defaultView.location.href;
+  await ghost(doc, best.link, 'Opening cheapest under ₹' + p.budget + ': ' + best.title, ctx.slow);
+  best.link.click(); await settle(doc);
+  let v = verify.open(doc, best.title, url);
+  if (!v.ok && ctx.trustedClick) {
+    await ctx.trustedClick(best.link); await settle(doc);
+    v = verify.open(doc, best.title, url);
+  }
+  rec.verifyResult = v;
+  return { ...rec, ok: v.ok, resolver: 'generic', level: 0, control: best.title, price: best.price, reason: v.ok ? undefined : 'open_not_verified' };
+}
+
+const SKILLS = {
+  cheapest_under: {
+    abstract: ['search(item)', "sort('price_asc')", 'open_result(price<=budget)'],
+    params: { item: 'string', budget: 'number' },
+    ops: [opSearch, opSort, opOpen]
+  }
+};
+
+/* ---------- hash-chained receipts (tamper-evident run log) ---------- */
+async function sha(s) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function chain(receipts, body) {
+  const prev = receipts.length ? receipts[receipts.length - 1].hash : '0'.repeat(64);
+  receipts.push({ ...body, prev, hash: await sha(prev + JSON.stringify(body)) });
+}
+async function verifyChain(receipts) {
+  let prev = '0'.repeat(64);
+  for (const { prev: p, hash, ...body } of receipts) {
+    if (p !== prev || hash !== await sha(p + JSON.stringify(body))) return false;
+    prev = hash;
+  }
+  return true;
+}
+
+/* ---------- public API ---------- */
+async function run(name, params, opts = {}) {
+  const doc = opts.doc || root.document, sk = SKILLS[name], site = doc.defaultView.location.host || doc.defaultView.location.pathname.split('/').pop();
+  const adapters = opts.adapters || {}; adapters[site] = adapters[site] || {};
+  const ctx = { doc, ad: adapters[site], rank: opts.rank, slow: opts.slow || 0, trustedClick: opts.trustedClick, onStep: opts.onStep }, steps = [], receipts = [];
+  const dismissed = await dismissConsent(doc);
+  for (const label of dismissed) {
+    await chain(receipts, { skill: name, site, step: 'dismiss_consent', ok: true, resolver: 'consent_allowlist', level: 0, modelCalls: 0, control: label });
+  }
+  let ok = true;
+  for (const op of sk.ops) {
+    if (typeof opts.beforeOp === 'function') {
+      const cap = await opts.beforeOp(op.name === 'opSearch' ? 'search' : (op.name === 'opSort' ? 'sort' : 'open_result'));
+      if (cap && cap.allowed === false) {
+        const blocked = { id: op.name, ok: false, reason: cap.reason || 'capability_blocked', guardianPinRequired: Boolean(cap.guardianPinRequired), modelCalls: 0, tries: 0 };
+        steps.push(blocked);
+        await chain(receipts, { skill: name, site, step: blocked.id, ok: false, resolver: 'policy_gate', level: 0, modelCalls: 0, guardianPinRequired: blocked.guardianPinRequired });
+        ok = false; break;
+      }
+    }
+    const r = await op(ctx, params); steps.push(r);
+    if (typeof ctx.onStep === 'function') { try { await ctx.onStep(r); } catch (_e) {} }
+    console.info('[PolySkill]', r.id, { resolver: r.resolver, level: r.level, candidatesConsidered: r.candidatesConsidered, modelCalls: r.modelCalls, verifyResult: r.verifyResult });
+    await chain(receipts, { skill: name, site, step: r.id, ok: r.ok, resolver: r.resolver, level: r.level, modelCalls: r.modelCalls, control: r.control });
+    if (!r.ok) { ok = false; break; }   // fail closed: stop, do not guess further
+  }
+  const stat = k => steps.filter(s => s.resolver === k).length;
+  return {
+    ok, site, steps, adapters, receipts,
+    needsHuman: ok ? null : steps[steps.length - 1],
+    stats: { modelCalls: steps.reduce((n, s) => n + (s.modelCalls || 0), 0), learned: stat('learned'), healed: stat('healed'), reused: stat('adapter'), reuseRate: steps.length ? stat('adapter') / steps.length : 0 }
+  };
+}
+function ollamaRanker({ model = 'bonsai-2:4b', url = 'http://localhost:11434' } = {}) {
+  return async ({ intent, candidates }) => {
+    const list = candidates.map((c, i) => i + '. [' + c.role + '] ' + c.label).join('\n');
+    const r = await fetch(url + '/api/generate', { method: 'POST', body: JSON.stringify({ model, stream: false, format: 'json',
+      prompt: 'Task: ' + intent + '\nPick the ONE control that does this. Reply JSON {"choice":<number>}.\n' + list }) });
+    try { return JSON.parse((await r.json()).response).choice; } catch (e) { return -1; }
+  };
+}
+async function teachClick(doc, stepId, el, { beforePrices = [], item = '', adapters = {} } = {}) {
+  if (!el) return { ok: false, reason: 'no_element' };
+  const label = nameOf(el);
+  if (BLOCK.test(label)) return { ok: false, reason: 'blocked_control', label };
+  const role = roleOf(el) || 'button';
+  const custom = !roleOf(el);
+  const site = doc.defaultView.location.host || doc.defaultView.location.pathname.split('/').pop();
+  adapters[site] = adapters[site] || {};
+  await settle(doc, 140, 1200);
+  if (stepId === 'sort') {
+    const after = extractResults(doc).map(r => r.price);
+    const v = beforePrices.length ? verify.sort(beforePrices, after) : { ok: after.length >= 2 && isAsc(after), asc: isAsc(after) };
+    if (!v.ok) return { ok: false, reason: 'sort_not_verified', verifyResult: v };
+    adapters[site].sort = { role, name: label, taughtByHuman: true, ...(custom ? { custom: true } : {}) };
+    return { ok: true, stepId, control: label, adapters, verifyResult: v };
+  }
+  return { ok: false, reason: 'unsupported_step' };
+}
+
+async function execStep(name, stepIdx, params, opts = {}) {
+  const doc = opts.doc || root.document;
+  const site = doc.defaultView.location.host || doc.defaultView.location.pathname.split('/').pop();
+  const adapters = opts.adapters || {}; adapters[site] = adapters[site] || {};
+  const ctx = { doc, ad: adapters[site], rank: opts.rank, slow: opts.slow || 0, trustedClick: opts.trustedClick };
+  const dismissed = stepIdx === 0 ? await dismissConsent(doc) : [];
+  const beforeUrl = doc.defaultView.location.href;
+  const beforePrices = extractResults(doc).map(r => r.price);
+  const preState = { url: beforeUrl, prices: beforePrices };
+
+  if (stepIdx === 0) {
+    // search(item)
+    const ad = ctx.ad.search;
+    if (ad) {
+      const i = resolve(doc, ad.type), s = ad.submit.key ? 'Enter' : (resolve(doc, ad.submit) || {}).el;
+      if (i && s) {
+        await ghost(doc, i.el, 'Typing "' + params.item + '"', ctx.slow);
+        setValue(i.el, params.item);
+        const cand = { search: ad, resolver: 'adapter', level: i.level, control: ad.type.name };
+        if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+        if (s === 'Enter') pressEnter(i.el); else s.click();
+        await settle(doc);
+        const v = verify.search(doc, params.item);
+        if (v.ok) return { status: 'settled', dismissed, adapters, step: { id: 'search', ok: true, resolver: 'adapter', level: i.level, modelCalls: 0, control: ad.type.name, verifyResult: v } };
+        if (doc.defaultView.location.href !== beforeUrl) return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
+      }
+      delete ctx.ad.search;
+    }
+    const ins = ranked(snapshot(doc).filter(isSearchInputCandidate).map(x => ({ ...x, label: x.name })), W.textin);
+    if (!ins.length) return { status: 'settled', dismissed, adapters, step: { id: 'search', ok: false, reason: 'no_text_input', modelCalls: 0 } };
+    const rec = { id: 'search', modelCalls: 0, tries: 0 };
+    const inp = (await pickFirst(ctx, rec, 'the box where you type what to search for', ins))[0];
+    const subs = ranked(snapshot(doc).filter(x => x.role === 'button' && !BLOCK.test(x.name)).map(x => ({ ...x, label: x.name })), W.submit).filter(c => c.score > 0);
+    for (const s of [...subs.slice(0, 2), 'Enter']) {
+      setValue(inp.el, params.item); rec.tries++;
+      const learnedAd = { type: { role: inp.role, name: inp.name }, submit: s === 'Enter' ? { key: 'Enter' } : { role: s.role, name: s.name } };
+      const cand = { search: learnedAd, resolver: 'learned', level: 0, control: inp.name, modelCalls: rec.modelCalls };
+      if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+      if (s === 'Enter') pressEnter(inp.el); else s.el.click();
+      await settle(doc);
+      const v = verify.search(doc, params.item);
+      if (v.ok) {
+        ctx.ad.search = learnedAd;
+        return { status: 'settled', dismissed, adapters, step: { ...rec, ok: true, resolver: 'learned', level: 0, control: inp.name, verifyResult: v } };
+      }
+      if (doc.defaultView.location.href !== beforeUrl) {
+        return { status: 'navigating', dismissed, preState, candidate: { search: learnedAd, resolver: 'learned', level: 0, control: inp.name, modelCalls: rec.modelCalls }, adapters };
+      }
+    }
+    return { status: 'settled', dismissed, adapters, step: { ...rec, ok: false, reason: 'search_not_verified', candidates: ins.map(c => c.name) } };
+  }
+
+  if (stepIdx === 1) {
+    // sort(price_asc)
+    const ad = ctx.ad.sort;
+    if (ad) {
+      if (ad.trigger) {
+        const trig = resolve(doc, ad.trigger);
+        if (trig) { trig.el.click(); await settle(doc, 120, 900); }
+      }
+      const r = resolve(doc, ad);
+      if (r) {
+        await ghost(doc, r.el, 'Sorting by price, low to high', ctx.slow);
+        const cand = { sort: ad, resolver: 'adapter', level: r.level, control: ad.name };
+        if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+        choose({ el: r.el, option: ad.option }); await settle(doc);
+        const a = extractResults(doc).map(x => x.price);
+        if (isAsc(a) && a.length >= 2) return { status: 'settled', adapters, step: { id: 'sort', ok: true, resolver: 'adapter', level: r.level, modelCalls: 0, control: ad.name } };
+        if (doc.defaultView.location.href !== beforeUrl) return { status: 'navigating', preState, candidate: { sort: ad, resolver: 'adapter', level: r.level, control: ad.name }, adapters };
+      }
+      delete ctx.ad.sort;
+    }
+    if (isAsc(beforePrices) && beforePrices.length >= 2) {
+      return { status: 'settled', adapters, step: { id: 'sort', ok: true, resolver: 'already_satisfied', level: 0, modelCalls: 0 } };
+    }
+    const cands = [];
+    for (const x of snapshot(doc)) {
+      if (x.role === 'combobox' && x.el.options) for (const o of x.el.options) cands.push({ ...x, option: o.textContent.trim(), label: x.name + ' ' + o.textContent });
+      else if (['button', 'tab', 'link', 'menuitem', 'radio'].includes(x.role)) cands.push({ ...x, label: x.name });
+    }
+    const safe = cands.filter(c => !BLOCK.test(c.label) && !c.el.closest('li,article,tr,.product-card'));
+    let list = ranked(safe, W.sort).filter(c => c.score > -3).slice(0, 30);
+    const rec = { id: 'sort', modelCalls: 0, tries: 0 };
+    list = await pickFirst(ctx, rec, 'sort the results by price from lowest to highest', list);
+    for (const c of list.slice(0, 5)) {
+      const learnedSort = { role: c.role, name: c.name, ...(c.option != null ? { option: c.option } : {}) };
+      const cand = { sort: learnedSort, resolver: 'learned', level: 0, control: c.label.trim(), modelCalls: rec.modelCalls };
+      if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+      if (!choose(c)) continue; rec.tries++; await settle(doc);
+      if (verify.sort(beforePrices, extractResults(doc).map(x => x.price)).ok) {
+        ctx.ad.sort = learnedSort;
+        return { status: 'settled', adapters, step: { ...rec, ok: true, resolver: 'learned', level: 0, control: c.label.trim() } };
+      }
+      if (doc.defaultView.location.href !== beforeUrl) {
+        return { status: 'navigating', preState, candidate: { sort: learnedSort, resolver: 'learned', level: 0, control: c.label.trim(), modelCalls: rec.modelCalls }, adapters };
+      }
+      if (c.option == null && (c.el.getAttribute('aria-haspopup') || /^sort\b/i.test(c.label.trim()))) {
+        const menuOpts = ranked(snapshot(doc).filter(x => ['menuitem', 'option', 'radio', 'link', 'button'].includes(x.role) && !BLOCK.test(x.name)).map(x => ({ ...x, label: x.name })), W.sort).filter(o => o.score >= 2);
+        for (const opt of menuOpts.slice(0, 3)) {
+          opt.el.click(); rec.tries++; await settle(doc);
+          const learnedMenuSort = { trigger: { role: c.role, name: c.name }, role: opt.role, name: opt.name };
+          if (verify.sort(beforePrices, extractResults(doc).map(x => x.price)).ok) {
+            ctx.ad.sort = learnedMenuSort;
+            return { status: 'settled', adapters, step: { ...rec, ok: true, resolver: 'learned', level: 0, control: opt.label.trim() } };
+          }
+          if (doc.defaultView.location.href !== beforeUrl) {
+            return { status: 'navigating', preState, candidate: { sort: learnedMenuSort, resolver: 'learned', level: 0, control: opt.label.trim(), modelCalls: rec.modelCalls }, adapters };
+          }
+        }
+      }
+    }
+    return { status: 'settled', adapters, step: { ...rec, ok: false, reason: 'sort_not_verified', candidates: list.slice(0, 5).map(c => c.label.trim()) } };
+  }
+
+  // stepIdx === 2: open_result
+  const ok = extractResults(doc).filter(r => r.link && r.price <= params.budget);
+  if (!ok.length) return { status: 'settled', adapters, step: { id: 'open_result', ok: false, reason: 'nothing_under_budget', modelCalls: 0, tries: 1 } };
+  const best = ok.reduce((a, b) => (b.price < a.price ? b : a));
+  const cand = { title: best.title, price: best.price, href: best.link.href || '', targetBlank: best.link.getAttribute('target') === '_blank' };
+  if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+  await ghost(doc, best.link, 'Opening cheapest under ₹' + params.budget + ': ' + best.title, ctx.slow);
+  best.link.click(); await settle(doc);
+  const v = verify.open(doc, best.title, beforeUrl);
+  if (v.ok) {
+    return { status: 'settled', adapters, step: { id: 'open_result', ok: true, resolver: 'generic', level: 0, modelCalls: 0, tries: 1, control: best.title, price: best.price, verifyResult: v } };
+  }
+  return { status: 'navigating', preState, candidate: cand, adapters };
+}
+
+async function verifyStep(name, stepIdx, params, preState, candidate, opts = {}) {
+  const doc = opts.doc || root.document;
+  const site = doc.defaultView.location.host || doc.defaultView.location.pathname.split('/').pop();
+  const adapters = opts.adapters || {}; adapters[site] = adapters[site] || {};
+  await settle(doc, 160, 1500);
+  const curUrl = doc.defaultView.location.href;
+  const urlChanged = curUrl !== (preState && preState.url);
+
+  if (stepIdx === 0) {
+    const res = extractResults(doc);
+    const toks = norm(params.item).split(' ');
+    const strictOk = verify.search(doc, params.item).ok;
+    const navOk = urlChanged && res.length > 0 && res.some(x => toks.some(t => norm(x.title).includes(t)));
+    if (strictOk || navOk) {
+      if (candidate && candidate.search) adapters[site].search = candidate.search;
+      return { ok: true, adapters, step: { id: 'search', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', verifyResult: { ok: true, n: res.length } } };
+    }
+    return { ok: false, adapters, step: { id: 'search', ok: false, reason: 'search_not_verified', modelCalls: (candidate && candidate.modelCalls) || 0 } };
+  }
+
+  if (stepIdx === 1) {
+    const afterPrices = extractResults(doc).map(r => r.price);
+    const v = { ok: afterPrices.length >= 2 && isAsc(afterPrices), asc: isAsc(afterPrices), count: afterPrices.length };
+    if (v.ok) {
+      if (candidate && candidate.sort) adapters[site].sort = candidate.sort;
+      return { ok: true, adapters, step: { id: 'sort', ok: true, resolver: (candidate && candidate.resolver) || 'learned', level: (candidate && candidate.level) || 0, modelCalls: (candidate && candidate.modelCalls) || 0, control: (candidate && candidate.control) || '', verifyResult: v } };
+    }
+    return { ok: false, adapters, step: { id: 'sort', ok: false, reason: 'sort_not_verified', verifyResult: v, modelCalls: (candidate && candidate.modelCalls) || 0 } };
+  }
+
+  const v = verify.open(doc, (candidate && candidate.title) || '', (preState && preState.url) || '');
+  return {
+    ok: v.ok || urlChanged,
+    adapters,
+    step: { id: 'open_result', ok: v.ok || urlChanged, resolver: 'generic', level: 0, modelCalls: 0, tries: 1, control: (candidate && candidate.title) || '', price: candidate && candidate.price, verifyResult: v }
+  };
+}
+
+root.PolySkill = { run, execStep, verifyStep, verifyChain, ollamaRanker, snapshot, extractResults, dismissConsent, teachClick, verify, SKILLS };
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,7 +1,7 @@
 /* Webx service worker: orchestration, cross-tab state, and run memory. */
 "use strict";
 
-importScripts("providers.js", "policy.js", "receipt.js", "vault.js", "skills_recorder.js");
+importScripts("providers.js", "policy.js", "receipt.js", "vault.js", "skills_recorder.js", "polyskill_worker.js");
 
 const SETTINGS_KEY = "webxSettings";
 const STATE_KEY = "webxState";
@@ -1883,6 +1883,9 @@ async function handleMessage(message, sender) {
     return { ok: false, error: "Content events must come from a web page." };
   }
 
+  if (typeof type === "string" && type.startsWith("polyskill:") && self.__webxPolySkillWorker) {
+    return await self.__webxPolySkillWorker.handleMessage(type, payload, sender);
+  }
   switch (type) {
     case "state:get": {
       const state = await getState();
@@ -7900,6 +7903,30 @@ async function executeVoiceCommand(payload = {}) {
             actionPill = `✓ ${typeRes.submitted ? "Searched" : "Typed"}`;
             spokenReply = typeRes.spoken || `Typed ${params.text || ""}.`;
           }
+        }
+      }
+    } else if (action === "polyskill_run") {
+      if (!activeTab || !activeTab.id) {
+        actionPill = "! No active tab";
+        spokenReply = "No active web tab to run PolySkill on.";
+      } else if (!self.__webxPolySkillWorker) {
+        actionPill = "! PolySkill unavailable";
+        spokenReply = "PolySkill worker is not loaded.";
+      } else {
+        const res = await self.__webxPolySkillWorker.runOrchestrated({
+          tabId: activeTab.id,
+          skill: "cheapest_under",
+          params: {
+            item: String(params.item || "headphones"),
+            budget: Number(params.budget || 5000),
+          },
+        }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+        if (res && res.ok) {
+          actionPill = res.cacheHit ? "✓ PolySkill (0 calls)" : "✓ PolySkill verified";
+          spokenReply = `Found ${params.item || "item"} under ${params.budget || 5000} with ${res.modelCalls || 0} model calls.`;
+        } else {
+          actionPill = "! PolySkill stopped";
+          spokenReply = (res && (res.error || res.status)) || "PolySkill could not complete on this page.";
         }
       }
     } else if (action === "jarvis_briefing") {
