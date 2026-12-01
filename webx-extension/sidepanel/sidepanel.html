@@ -62,10 +62,10 @@
 
       <nav class="seg-tabs" id="workspace-tabs" role="tablist" aria-label="Webx Workspaces">
         <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
-        <button class="seg-tab active" id="tab-live" type="button" role="tab" data-tab="live" aria-selected="true"
-          tabindex="0" aria-controls="panel-live">Live</button>
-        <button class="seg-tab" id="tab-vault" type="button" role="tab" data-tab="vault" aria-selected="false"
-          tabindex="-1" aria-controls="panel-vault">Vault</button>
+        <button class="seg-tab active" id="tab-vault" type="button" role="tab" data-tab="vault" aria-selected="true"
+          tabindex="0" aria-controls="panel-vault">Apply</button>
+        <button class="seg-tab" id="tab-live" type="button" role="tab" data-tab="live" aria-selected="false"
+          tabindex="-1" aria-controls="panel-live">Live</button>
         <button class="seg-tab" id="tab-skills" type="button" role="tab" data-tab="skills" aria-selected="false"
           tabindex="-1" aria-controls="panel-skills">Skills</button>
       </nav>
@@ -73,48 +73,67 @@
 
     <main class="content">
       <div id="panel-live" class="tab-panel" role="tabpanel" aria-labelledby="tab-live">
-        <section class="card glass jarvis-stage" id="jarvis-stage-card" aria-labelledby="jarvis-title">
-          <div class="jarvis-orb-row">
-            <button class="jarvis-orb" id="jarvis-orb-btn" type="button" aria-pressed="false"
-              aria-label="Talk to Webx hands-free">
-              <canvas id="jarvis-orb-canvas" width="76" height="76" aria-hidden="true"
-                style="position:absolute;inset:-12px;width:76px;height:76px;pointer-events:none;"></canvas>
-              <span class="jarvis-orb-ring" aria-hidden="true"></span>
-              <span class="jarvis-orb-core" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
-                  stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" y1="19" x2="12" y2="23" />
-                  <line x1="8" y1="23" x2="16" y2="23" />
-                </svg>
-              </span>
-            </button>
-            <div class="jarvis-orb-meta">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <h2 id="jarvis-title" style="margin:0;">Talk to Webx</h2>
-                <span class="tag jarvis-state-tag" id="jarvis-state-badge">Idle</span>
-              </div>
-              <p class="field-note" id="jarvis-live-caption" style="margin:4px 0 0;">Tap once and speak — hands-free
-                continuous co-pilot.</p>
+        <section class="card glass jarvis-stage" id="jarvis-stage-card" data-state="idle" aria-labelledby="jarvis-title">
+          <div class="jarvis-header">
+            <div class="jarvis-title-group">
+              <h2 class="jarvis-eyebrow" id="jarvis-title">TALK TO WEBX</h2>
+              <span class="tag jarvis-state-tag" id="jarvis-state-badge" data-state="idle" role="status"
+                aria-live="polite">Idle</span>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <label class="check-row" style="min-height:44px;gap:6px;margin:0;font-size:12px;">
+            <div class="jarvis-header-actions">
+              <label class="check-row jarvis-autolisten-label">
                 <input id="jarvis-autolisten-toggle" type="checkbox">
                 <span>Auto-listen</span>
               </label>
-              <button class="btn-secondary jarvis-stop-btn" id="jarvis-stop-btn" type="button" hidden
-                style="min-height:44px;">Stop</button>
+              <button class="btn-secondary jarvis-stop-btn" id="jarvis-stop-btn" type="button" hidden>Stop</button>
             </div>
           </div>
 
-          <div class="jarvis-hints" id="jarvis-hints" role="group" aria-label="Voice command examples">
-            <button class="jarvis-hint-chip" type="button"
-              data-voice-hint="Open YouTube and play PewDiePie's latest video">"Open YouTube &amp; play…"</button>
-            <button class="jarvis-hint-chip" type="button" data-voice-hint="Explain this in 3 mins">"Explain this in 3
-              mins"</button>
-            <button class="jarvis-hint-chip" type="button" data-voice-hint="Organize my tabs">"Organize my
-              tabs"</button>
+          <div class="jarvis-hero-center">
+            <button class="jarvis-orb" id="jarvis-orb-btn" type="button" data-state="idle" aria-pressed="false"
+              aria-label="Talk to Webx hands-free (Alt+Shift+V)" title="Talk to Webx (Alt+Shift+V)">
+              <canvas id="jarvis-orb-canvas" width="76" height="76" aria-hidden="true"
+                style="position:absolute;inset:-12px;width:76px;height:76px;pointer-events:none;"></canvas>
+              <span class="jarvis-orb-ring" aria-hidden="true"></span>
+              <span class="jarvis-orb-ring jarvis-orb-ring--outer" aria-hidden="true"></span>
+              <span class="jarvis-orb-core" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.9"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                  <line x1="8.5" y1="22" x2="15.5" y2="22" />
+                </svg>
+              </span>
+            </button>
+            <p class="jarvis-caption" id="jarvis-live-caption" aria-live="polite">Tap to speak</p>
+          </div>
+
+          <form class="command-bar talk-composer" id="command-form">
+            <label class="sr-only" for="command-input">Command</label>
+            <input id="command-input" name="command" type="text" placeholder="Type a command…" autocomplete="off"
+              spellcheck="false">
+            <button class="btn-secondary talk-plan-btn" id="plan-btn" type="button"
+              title="Generate step-by-step plan for approval">Plan</button>
+            <button class="btn-primary btn--round send-button" id="send-btn" type="submit" aria-label="Run command"
+              title="Run command (Enter)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </form>
+
+          <div class="talk-suggestions">
+            <p class="talk-suggestions-label">Suggested commands:</p>
+            <div class="jarvis-hints" id="jarvis-hints" role="group" aria-label="Suggested commands">
+              <button class="jarvis-hint-chip" type="button"
+                data-voice-hint="Open YouTube and play PewDiePie's latest video">Open YouTube &amp; play…</button>
+              <button class="jarvis-hint-chip" type="button" data-voice-hint="Explain this in 3 mins">Explain this in 3
+                mins</button>
+              <button class="jarvis-hint-chip" type="button" data-voice-hint="Organize my tabs">Organize my
+                tabs</button>
+            </div>
           </div>
 
           <div class="jarvis-feed" id="jarvis-feed" hidden aria-live="polite"></div>
@@ -142,6 +161,14 @@
               <div class="canvas-progress-fill" id="proactive-progress-fill"></div>
             </div>
           </div>
+          <div class="hero-error" id="hero-error" hidden role="alert" style="margin-top:10px;">
+            <p class="hero-error-text" id="hero-error-text"></p>
+            <div class="hero-error-actions">
+              <button class="hero-retry-btn" id="hero-retry-btn" type="button">Try again</button>
+              <button class="hero-cancel-btn" id="hero-error-dismiss-btn" type="button">Dismiss</button>
+            </div>
+          </div>
+          <div class="hero-result" id="hero-result" hidden aria-live="polite" style="margin-top:10px;"></div>
         </section>
 
         <section class="empty-state" id="empty-state" aria-labelledby="empty-title" hidden>
@@ -194,7 +221,7 @@
             </summary>
             <div class="tools-dropdown-menu">
               <div class="brief-pills" id="more-tools-pills" role="group" aria-label="Additional page actions" hidden></div>
-              <div class="brief-pills" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers">
+              <div class="brief-pills brief-pills--tools" id="everyday-tools-pills" role="group" aria-label="Everyday Superpowers">
                 <button class="brief-pill" id="sp-clean-link-btn" type="button">Copy clean link</button>
                 <button class="brief-pill" id="sp-comfort-btn" type="button">Comfort Lens</button>
                 <button class="brief-pill" id="sp-unit-price-btn" type="button">Unit-Price X-Ray</button>
@@ -279,26 +306,6 @@
             <span class="tag" id="mission-status">Running</span>
           </div>
           <ol class="timeline" id="mission-stepper-list"></ol>
-        </section>
-
-        <section class="card" id="dropzone-card" aria-labelledby="dropzone-title">
-          <div class="card-head">
-            <h2 id="dropzone-title">File &amp; Paper Dropzone</h2>
-            <span class="tag">Local · Zero Cloud</span>
-          </div>
-          <div id="dropzone-area"
-            style="border:1.5px dashed var(--line);border-radius:12px;padding:12px;text-align:center;">
-            <p class="field-note" style="margin:0 0 8px;">Drop PDF, DOCX, PPTX, XLSX, CSV, TXT, or Photo (bill/ID/notes)
-            </p>
-            <input id="dropzone-file-input" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.jpg,.jpeg,.png"
-              style="max-width:100%;" />
-          </div>
-          <p class="field-note" id="dropzone-status" hidden></p>
-          <div class="action-row" id="dropzone-actions" style="margin-top:8px;flex-wrap:wrap;" hidden>
-            <button class="btn-primary" id="dropzone-autofill-btn" type="button">Autofill active form</button>
-            <button class="btn-secondary" id="dropzone-mindmap-btn" type="button">Turn into Mindmap</button>
-            <button class="btn-secondary" id="dropzone-explain-btn" type="button">Explain with Juno &amp; Mira</button>
-          </div>
         </section>
 
         <section class="card" id="tab-organizer-card" aria-labelledby="tab-organizer-title" hidden>
@@ -413,7 +420,6 @@
                 tabs</button>
               <button class="chip" type="button" data-action="compare">Compare search</button>
               <button class="chip" type="button" data-action="healA11y">Heal a11y</button>
-              <button class="chip" id="open-demo" type="button">Open target form</button>
             </div>
             <section class="card" id="search-compare-card" aria-labelledby="search-compare-title">
               <div class="card-head">
@@ -473,76 +479,6 @@
               </div>
             </section>
 
-            <section class="card runbook" aria-labelledby="runbook-title">
-              <div class="card-head">
-                <h2 id="runbook-title">Task &amp; steps</h2>
-                <span class="mono" id="run-time">—</span>
-              </div>
-              <p class="task-text" id="transcript" aria-live="polite">No active task yet.</p>
-              <ol class="timeline" id="timeline">
-                <li class="step" data-phase="consent" data-state="idle">
-                  <span class="step-index">1</span>
-                  <span class="step-copy"><strong>Privacy sentinel</strong><small
-                      id="phase-consent">Waiting</small></span>
-                  <span class="step-mark" aria-hidden="true"></span>
-                </li>
-                <li class="step" data-phase="capture" data-state="idle">
-                  <span class="step-index">2</span>
-                  <span class="step-copy"><strong>Context capture</strong><small
-                      id="phase-capture">Waiting</small></span>
-                  <span class="step-mark" aria-hidden="true"></span>
-                </li>
-                <li class="step" data-phase="handoff" data-state="idle">
-                  <span class="step-index">3</span>
-                  <span class="step-copy"><strong>Cross-tab handoff</strong><small
-                      id="phase-handoff">Waiting</small></span>
-                  <span class="step-mark" aria-hidden="true"></span>
-                </li>
-                <li class="step" data-phase="fill" data-state="idle">
-                  <span class="step-index">4</span>
-                  <span class="step-copy"><strong>Form fill</strong><small id="phase-fill">Waiting</small></span>
-                  <span class="step-mark" aria-hidden="true"></span>
-                </li>
-                <li class="step" data-phase="verify" data-state="idle">
-                  <span class="step-index">5</span>
-                  <span class="step-copy"><strong>Receipt verify</strong><small id="phase-verify">Waiting</small></span>
-                  <span class="step-mark" aria-hidden="true"></span>
-                </li>
-              </ol>
-            </section>
-
-            <section class="card capture" aria-labelledby="capture-title">
-              <div class="card-head">
-                <h2 id="capture-title">Results</h2>
-                <span class="tag" id="capture-method">No data</span>
-              </div>
-              <p class="empty" id="capture-empty">No price captured yet.</p>
-              <div class="capture-body" id="capture-body" hidden>
-                <p class="capture-price" id="capture-price">$0.00</p>
-                <p id="capture-product" class="task-text"></p>
-                <p id="capture-source" class="field-note"></p>
-                <p id="capture-note" class="field-note"></p>
-              </div>
-              <div id="compare-list" hidden>
-                <p id="compare-summary" class="field-note"></p>
-                <button class="text-button" id="show-overlay" type="button">Show overlay</button>
-                <div class="table-wrap">
-                  <table id="compare-table">
-                    <thead>
-                      <tr>
-                        <th data-sort="host">Site</th>
-                        <th data-sort="priceValue">Price</th>
-                        <th data-sort="availability">Stock</th>
-                        <th data-sort="confidence">Conf</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody id="compare-body"></tbody>
-                  </table>
-                </div>
-              </div>
-            </section>
-
             <section class="receipt-ticket" id="receipt-ticket-card" aria-labelledby="receipt-ticket-title">
               <div class="card-head">
                 <h2 id="receipt-ticket-title">Signed Receipt</h2>
@@ -558,63 +494,218 @@
               </div>
             </section>
 
-            <section class="card" aria-labelledby="activity-title">
-              <div class="card-head">
-                <h2 id="activity-title">Activity</h2>
-                <div>
-                  <button class="text-button" id="cloud-sync" type="button">Sync</button>
-                  <button class="text-button" id="clear-log" type="button">Clear</button>
-                </div>
-              </div>
-              <ul class="log-list" id="log-list"></ul>
-            </section>
+            <details class="tools-subdrawer card" id="diagnostics-drawer">
+              <summary class="tools-drawer-summary" id="diagnostics-toggle">
+                <span>Runbook, Results &amp; Activity</span>
+                <span class="tools-drawer-chevron" aria-hidden="true">▾</span>
+              </summary>
+              <div class="tools-drawer-body">
+                <section class="card runbook" aria-labelledby="runbook-title">
+                  <div class="card-head">
+                    <h2 id="runbook-title">Task &amp; steps</h2>
+                    <span class="mono" id="run-time">—</span>
+                  </div>
+                  <p class="task-text" id="transcript" aria-live="polite">No active task yet.</p>
+                  <ol class="timeline" id="timeline">
+                    <li class="step" data-phase="consent" data-state="idle">
+                      <span class="step-index">1</span>
+                      <span class="step-copy"><strong>Privacy sentinel</strong><small
+                          id="phase-consent">Waiting</small></span>
+                      <span class="step-mark" aria-hidden="true"></span>
+                    </li>
+                    <li class="step" data-phase="capture" data-state="idle">
+                      <span class="step-index">2</span>
+                      <span class="step-copy"><strong>Context capture</strong><small
+                          id="phase-capture">Waiting</small></span>
+                      <span class="step-mark" aria-hidden="true"></span>
+                    </li>
+                    <li class="step" data-phase="handoff" data-state="idle">
+                      <span class="step-index">3</span>
+                      <span class="step-copy"><strong>Cross-tab handoff</strong><small
+                          id="phase-handoff">Waiting</small></span>
+                      <span class="step-mark" aria-hidden="true"></span>
+                    </li>
+                    <li class="step" data-phase="fill" data-state="idle">
+                      <span class="step-index">4</span>
+                      <span class="step-copy"><strong>Form fill</strong><small id="phase-fill">Waiting</small></span>
+                      <span class="step-mark" aria-hidden="true"></span>
+                    </li>
+                    <li class="step" data-phase="verify" data-state="idle">
+                      <span class="step-index">5</span>
+                      <span class="step-copy"><strong>Receipt verify</strong><small id="phase-verify">Waiting</small></span>
+                      <span class="step-mark" aria-hidden="true"></span>
+                    </li>
+                  </ol>
+                </section>
 
-            <section class="card" id="history-card" hidden aria-labelledby="history-title">
-              <div class="card-head">
-                <h2 id="history-title">Run history <span class="tag" id="history-count">0</span></h2>
-                <button class="text-button" id="refresh-history" type="button">Refresh</button>
+                <section class="card capture" aria-labelledby="capture-title">
+                  <div class="card-head">
+                    <h2 id="capture-title">Results</h2>
+                    <span class="tag" id="capture-method">No data</span>
+                  </div>
+                  <p class="empty" id="capture-empty">No price captured yet.</p>
+                  <div class="capture-body" id="capture-body" hidden>
+                    <p class="capture-price" id="capture-price">$0.00</p>
+                    <p id="capture-product" class="task-text"></p>
+                    <p id="capture-source" class="field-note"></p>
+                    <p id="capture-note" class="field-note"></p>
+                  </div>
+                  <div id="compare-list" hidden>
+                    <p id="compare-summary" class="field-note"></p>
+                    <button class="text-button" id="show-overlay" type="button">Show overlay</button>
+                    <div class="table-wrap">
+                      <table id="compare-table">
+                        <thead>
+                          <tr>
+                            <th data-sort="host">Site</th>
+                            <th data-sort="priceValue">Price</th>
+                            <th data-sort="availability">Stock</th>
+                            <th data-sort="confidence">Conf</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody id="compare-body"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="card" aria-labelledby="activity-title">
+                  <div class="card-head">
+                    <h2 id="activity-title">Activity</h2>
+                    <div>
+                      <button class="text-button" id="cloud-sync" type="button">Sync</button>
+                      <button class="text-button" id="clear-log" type="button">Clear</button>
+                    </div>
+                  </div>
+                  <ul class="log-list" id="log-list"></ul>
+                </section>
+
+                <section class="card" id="history-card" hidden aria-labelledby="history-title">
+                  <div class="card-head">
+                    <h2 id="history-title">Run history <span class="tag" id="history-count">0</span></h2>
+                    <button class="text-button" id="refresh-history" type="button">Refresh</button>
+                  </div>
+                  <ul class="log-list" id="history-list"></ul>
+                </section>
               </div>
-              <ul class="log-list" id="history-list"></ul>
-            </section>
+            </details>
           </div>
         </details>
       </div>
 
-      <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault" hidden>
+      <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault">
+        <section class="card glass apply-welcome" aria-labelledby="apply-welcome-title">
+          <p class="apply-kicker">WEBX APPLY</p>
+          <h1 id="apply-welcome-title">Apply with your facts in control</h1>
+          <p class="field-note">Save your details once. Check the job source, review every suggested answer, then decide whether to submit.</p>
+          <ol class="apply-journey" aria-label="Application steps">
+            <li><span>1</span>Profile</li>
+            <li><span>2</span>Job link</li>
+            <li><span>3</span>Review</li>
+            <li><span>4</span>Submit</li>
+            <li><span>5</span>Receipt</li>
+          </ol>
+        </section>
+
+        <section class="card glass" id="dropzone-card" aria-labelledby="dropzone-title">
+          <div class="card-head">
+            <h2 id="dropzone-title">1. Set up your profile</h2>
+            <span class="tag">Local Â· Zero Cloud</span>
+          </div>
+          <p class="field-note resume-dropzone-intro">Add a resume once, or type your details. Webx shows extracted suggestions before saving them.</p>
+          <button class="btn-secondary" id="profile-manual-entry-btn" type="button">Type my details</button>
+          <p class="field-note">PDF, Office, and photo files use the local Webx reader. Text files can be read directly in the extension.</p>
+          <div id="dropzone-area" class="resume-dropzone-area">
+            <label class="field-note" for="dropzone-file-input">Drop your resume here, or choose PDF, DOCX, PPTX, XLSX, TXT, CSV, or a photo</label>
+            <input id="dropzone-file-input" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.jpg,.jpeg,.png" />
+          </div>
+          <p class="field-note" id="dropzone-status" hidden></p>
+          <div id="resume-profile-preview" class="resume-profile-preview" hidden></div>
+          <div class="action-row resume-dropzone-actions" id="dropzone-actions" hidden>
+            <button class="btn-primary" id="dropzone-autofill-btn" type="button">Save selected details to profile</button>
+            <button class="btn-secondary" id="dropzone-review-form-btn" type="button" disabled>Review open form</button>
+          </div>
+          <details class="resume-more-actions">
+            <summary>Explore this document</summary>
+            <div class="action-row">
+              <button class="btn-secondary" id="dropzone-mindmap-btn" type="button">Turn into Mindmap</button>
+              <button class="btn-secondary" id="dropzone-explain-btn" type="button">Explain with Juno &amp; Mira</button>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" id="job-apply-card" aria-labelledby="job-apply-title">
+          <div class="card-head">
+            <div>
+              <h2 id="job-apply-title">2. Open and check a job</h2>
+              <p class="field-note">Paste a job or application link. Webx opens it in a tab so you can inspect the source and continue on the employer's site.</p>
+            </div>
+          </div>
+          <label class="job-link-label" for="job-url-input">Job or application URL</label>
+          <input id="job-url-input" class="job-url-input" type="url" inputmode="url" autocomplete="url"
+            placeholder="https://company.com/careers/job..." />
+          <div class="action-row job-link-actions">
+            <button class="btn-primary" id="job-open-link-btn" type="button">Open job link</button>
+            <button class="btn-secondary" id="job-check-page-btn" type="button">Check current page</button>
+            <button class="text-button" id="job-clear-context-btn" type="button" hidden>Clear selected job</button>
+          </div>
+          <section id="job-inspection-card" class="job-inspection-card" hidden aria-live="polite" aria-labelledby="job-inspection-title">
+            <div class="job-inspection-head">
+              <h3 id="job-inspection-title">Job details found</h3>
+              <span class="tag" id="job-source-badge">Source not checked</span>
+            </div>
+            <p class="job-inspection-role" id="job-inspection-role"></p>
+            <p class="field-note" id="job-inspection-meta"></p>
+            <p class="field-note job-source-explainer" id="job-source-explainer"></p>
+          </section>
+          <p class="field-note" id="job-link-status" role="status" aria-live="polite">You can also check the page already open in this tab.</p>
+        </section>
+
         <section class="card" id="form-autopilot-card" aria-labelledby="form-autopilot-title">
           <div class="card-head">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <h2 id="form-autopilot-title">Form Autopilot</h2>
-              <span class="tag" id="vault-lock-badge">Unlocked</span>
+            <h2 id="form-autopilot-title">3. Review and fill the application</h2>
+          </div>
+          <p class="field-note form-autopilot-intro">Open the employer's application form, then review what Webx found. Your answers are filled only after you approve them; submission is a separate step.</p>
+          <div class="action-row form-autopilot-entry-actions">
+            <button class="btn-primary form-start-button" id="fill-form-autopilot-btn" type="button">Review this page's application</button>
+            <button class="btn-secondary" id="open-demo" type="button">Open example form</button>
+          </div>
+          <p class="field-note">The example is a local demo. It does not send your details to a real employer.</p>
+          <section id="autopilot-mapping" class="autopilot-review" hidden aria-live="polite" aria-labelledby="autopilot-review-title">
+            <div class="autopilot-review-head">
+              <div>
+                <p class="field-note" id="autopilot-review-status">Looking for a form</p>
+                <h3 id="autopilot-review-title">Review this form</h3>
+              </div>
+              <button class="text-button" id="autopilot-takeover-btn" type="button">Show page</button>
             </div>
-            <button class="btn-primary" id="fill-form-autopilot-btn" type="button">Fill Form</button>
-          </div>
-          <div class="action-row" style="margin-bottom:8px;">
-            <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase (e.g. demo1234)"
-              aria-label="Vault passphrase" />
-            <button class="btn-secondary" id="vault-unlock-btn" type="button">Lock</button>
-            <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load Demo Vault</button>
-          </div>
-          <div class="action-row" style="margin-bottom:8px;">
-            <label for="vault-persona-select" class="field-note">Persona:</label>
-            <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
-              <option value="Student / Hackathon">Student / Hackathon</option>
-              <option value="Job Seeker">Job Seeker</option>
-              <option value="Shopping">Shopping</option>
-            </select>
-            <button class="text-button" id="firewall-inspect-btn" type="button">Check Fields</button>
-          </div>
-          <div id="field-firewall-box" class="firewall-box" hidden>
-            <div class="field-note" style="margin-bottom:4px;">Per-Site Field Firewall (uncheck to block):</div>
-            <div id="firewall-fields-list" class="firewall-list"></div>
+            <ol class="autopilot-progress" aria-label="Form filling steps">
+              <li data-form-step="review">Review answers</li>
+              <li data-form-step="fill">Fill the page</li>
+              <li data-form-step="submit">Submit and confirm</li>
+            </ol>
+            <p class="field-note" id="autopilot-review-context"></p>
+            <div id="autopilot-review-warnings"></div>
+            <div id="autopilot-review-fields" class="autopilot-review-fields"></div>
+            <div class="autopilot-review-actions" id="autopilot-review-actions"></div>
+          </section>
+        </section>
+
+        <section class="card profile-card" id="profile-card" aria-labelledby="profile-title">
+          <div class="card-head">
+            <div>
+              <h2 id="profile-title">Your saved profile</h2>
+              <p class="field-note" id="profile-summary">Add your details once; Webx keeps them in this browser.</p>
+            </div>
+            <button class="btn-secondary" id="profile-edit-btn" type="button">Add your details</button>
+            <span class="tag" id="vault-lock-badge">Profile</span>
           </div>
           <details id="profile-vault-details">
-            <summary
-              style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-              Local Profile Vault (AES-256-GCM)</summary>
+            <summary>Edit saved information</summary>
             <div class="action-row" style="margin:8px 0;">
-              <button class="btn-secondary" id="load-demo-profile-btn" type="button">Load Demo Profile</button>
-              <button class="text-button" id="save-profile-vault-btn" type="button">Save Profile</button>
+              <button class="btn-secondary" id="load-demo-profile-btn" type="button">Use sample profile</button>
+              <button class="btn-primary" id="save-profile-vault-btn" type="button">Save my profile</button>
             </div>
             <div class="vault-grid">
               <label class="vault-field"><span>Full name</span><input id="pv-full_name" type="text" /></label>
@@ -624,6 +715,10 @@
               <label class="vault-field"><span>Phone</span><input id="pv-phone" type="tel" /></label>
               <label class="vault-field"><span>Organization</span><input id="pv-organization" type="text" /></label>
               <label class="vault-field"><span>Role</span><input id="pv-role" type="text" /></label>
+              <label class="vault-field"><span>Education / degree</span><input id="pv-education" type="text" /></label>
+              <label class="vault-field"><span>Work experience</span><textarea id="pv-experience" rows="2"></textarea></label>
+              <label class="vault-field"><span>Skills</span><textarea id="pv-skills" rows="2"></textarea></label>
+              <label class="vault-field"><span>Certifications</span><textarea id="pv-certifications" rows="2"></textarea></label>
               <label class="vault-field"><span>City</span><input id="pv-city" type="text" /></label>
               <label class="vault-field"><span>Postal / Pin code</span><input id="pv-postal_code" type="text" /></label>
               <label class="vault-field"><span>Country</span><input id="pv-country" type="text" /></label>
@@ -638,13 +733,40 @@
                   rows="2"></textarea></label>
             </div>
           </details>
-          <details id="data-ledger-details" style="margin-top:6px;">
-            <summary
-              style="cursor:pointer;font-size:12px;color:var(--text-2);min-height:36px;display:flex;align-items:center;">
-              Where My Data Went (Ledger)</summary>
-            <div id="data-ledger-list"></div>
+
+          <details id="vault-advanced-details" class="profile-advanced">
+            <summary>Privacy, personas, and demo settings</summary>
+            <p class="field-note">Optional: encrypt this profile with a passphrase or switch between saved personas.</p>
+            <p class="field-note">If you loaded the sample encrypted vault without setting a password, its passphrase is demo1234.</p>
+            <div class="action-row">
+              <input id="vault-passphrase-input" type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" />
+              <button class="btn-secondary" id="vault-unlock-btn" type="button">Unlock vault</button>
+              <button class="btn-secondary" id="load-demo-vault-btn" type="button">Load encrypted demo</button>
+            </div>
+            <div class="action-row">
+              <label for="vault-persona-select" class="field-note">Profile type</label>
+              <select id="vault-persona-select" aria-label="Active Vault Persona" style="flex:1 1 150px;">
+                <option value="Student / Hackathon">Student / Hackathon</option>
+                <option value="Job Seeker">Job Seeker</option>
+                <option value="Shopping">Shopping</option>
+              </select>
+              <button class="text-button" id="firewall-inspect-btn" type="button">Choose fields for this site</button>
+            </div>
+            <div id="field-firewall-box" class="firewall-box" hidden>
+              <div class="field-note" style="margin-bottom:4px;">Uncheck any details you do not want Webx to use on this site.</div>
+              <div id="firewall-fields-list" class="firewall-list"></div>
+            </div>
           </details>
-          <div id="autopilot-mapping" hidden></div>
+        </section>
+
+        <section class="card" id="form-history-card" aria-labelledby="form-history-title">
+          <div class="card-head">
+            <div>
+              <h2 id="form-history-title">4. Application history <span class="tag" id="form-history-count">0</span></h2>
+              <p class="field-note">See what was filled, submitted, or confirmed. Personal field values are not stored in this history.</p>
+            </div>
+          </div>
+          <div id="data-ledger-list" aria-live="polite"></div>
         </section>
       </div>
 
@@ -681,32 +803,19 @@
       </div>
     </main>
 
-    <footer class="command-dock glass voice-first-dock">
-      <form class="command-bar" id="command-form">
+    <footer class="command-dock glass voice-first-dock woof-status-footer">
+      <div class="woof-footer-row">
         <button class="btn-primary btn--round mic-button mic-hero dock-blob-btn" id="mic-button" type="button"
-          aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)">
+          aria-label="Start voice command" aria-pressed="false" title="Voice command (Alt+Shift+V)"
+          style="width:44px;height:44px;min-width:44px;min-height:44px;">
           <canvas id="dock-voice-blob-canvas" width="54" height="54" aria-hidden="true"
             style="position:absolute;inset:-5px;width:54px;height:54px;pointer-events:none;"></canvas>
-          <svg viewBox="0 0 24 24" aria-hidden="true" style="position:relative;z-index:1;">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="position:relative;z-index:1;">
             <rect x="8.5" y="3.5" width="7" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3M8.8 20.7h6.4" fill="none" stroke="currentColor"
               stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
-        <label class="sr-only" for="command-input">Command</label>
-        <input id="command-input" name="command" type="text"
-          placeholder="Say anything — e.g. 'Explain this', 'Clean page', 'Jump to…'" autocomplete="off"
-          spellcheck="false">
-        <button class="btn-secondary" id="plan-btn" type="button" title="Generate plan for approval">Plan</button>
-        <button class="btn-primary btn--round send-button" id="send-btn" type="submit" aria-label="Run command"
-          title="Run command">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-              stroke-linejoin="round" />
-          </svg>
-        </button>
-      </form>
-      <div class="woof-footer-row">
         <div class="woof-footer" id="woof-attribution">Voice by Underdog Woof</div>
         <div class="woof-eq" id="woof-equalizer" aria-hidden="true">
           <span class="eq-bar"></span>

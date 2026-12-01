@@ -100,6 +100,15 @@ storefront and verifies the local receipt.
 See [`webx-extension/README.md`](webx-extension/README.md) for load steps,
 commands, settings, permissions, and troubleshooting.
 
+### Review and fill a general form
+
+Form Autopilot uses the profile you save once in the Webx side panel. Open a form
+in the active tab and choose **Find form on this page**. Review the suggested values,
+then choose **Fill reviewed fields**. Webx waits for a separate submit approval and
+records the site, fields, and result in **Forms filled** without saving entered
+values. For the local demo, start `./run_demo.sh` and open
+<http://127.0.0.1:4173/form/autopilot.html>.
+
 ## Demo flow
 
 1. Opens the local Nimbus Supply Co. storefront in tab 1.

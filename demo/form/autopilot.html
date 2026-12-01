@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A local-only synthetic form for testing Webx Form Autopilot.">
+  <title>Webx Form Autopilot · Safe Test Form</title>
+  <link rel="stylesheet" href="autopilot.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-head">
+      <p class="eyebrow">WEBX · LOCAL TEST FORM</p>
+      <h1>Hackathon registration</h1>
+      <p>This synthetic form stays in this browser. Use it to review Webx field matching, dropdowns, checkboxes, radio buttons, missing details, and the submit confirmation gate.</p>
+      <p class="notice">Dummy data only. This is not a real event or registration.</p>
+    </header>
+
+    <form id="autopilot-test-form" aria-label="Hackathon registration form">
+      <label>Full name
+        <input name="full_name" autocomplete="name" required>
+      </label>
+      <label>Email address
+        <input name="email" type="email" autocomplete="email" required>
+      </label>
+      <label>Phone number
+        <input name="phone" type="tel" autocomplete="tel">
+      </label>
+      <label>College name
+        <input name="college" required>
+      </label>
+      <label>Course / major
+        <input name="course" required>
+      </label>
+      <label>Country
+        <select name="country" required>
+          <option value="">Choose a country</option>
+          <option value="India">India</option>
+          <option value="United States">United States</option>
+          <option value="United Kingdom">United Kingdom</option>
+        </select>
+      </label>
+      <label>Preferred workshop date
+        <input name="event_date" type="date" required>
+      </label>
+      <fieldset>
+        <legend>Preferred workshop slot</legend>
+        <label class="choice"><input type="radio" name="workshop_slot" value="morning" required> Morning</label>
+        <label class="choice"><input type="radio" name="workshop_slot" value="afternoon"> Afternoon</label>
+      </fieldset>
+      <label class="choice terms"><input type="checkbox" name="demo_terms" required> I agree to the synthetic demo terms.</label>
+      <button type="submit">Submit registration</button>
+    </form>
+
+    <section id="autopilot-confirmation" data-webx-confirmation role="status" aria-live="polite" hidden>
+      <p class="eyebrow">LOCAL CONFIRMATION</p>
+      <h2>Demo form submitted</h2>
+      <p>Webx detected this page confirmation. No registration was sent to a server.</p>
+    </section>
+  </main>
+  <script src="autopilot.js"></script>
+</body>
+</html>

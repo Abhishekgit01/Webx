@@ -54,6 +54,7 @@ _SENSITIVE_TYPES: frozenset[str] = frozenset({"password", "hidden"})
 _SENSITIVE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"password", re.I),
     re.compile(r"passcode", re.I),
+    re.compile(r"one\s*time\s*code|\botp\b|verification\s+code|authentication\s+code|security\s+code", re.I),
     re.compile(r"\bcc\s+(?:number|csc|exp)\b", re.I),
     re.compile(r"\b(?:credit\s+card|creditcard|card\s+number|cardnumber)\b", re.I),
     re.compile(r"\b(?:cvv\d*|cvc\d*|ssn)\b", re.I),
