@@ -899,6 +899,8 @@ def create_bridge_server(
                     items=data.get("items") if isinstance(data.get("items"), list) else [],
                     priority=str(data.get("priority") or "best_overall"),
                     custom_preference=str(data.get("custom_preference") or ""),
+                    query=str(data.get("query") or ""),
+                    price_weight=data.get("price_weight"),
                 )
                 self._send_json(200, res)
                 return

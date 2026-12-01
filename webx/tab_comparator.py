@@ -89,20 +89,117 @@ def _category_chips(category: str) -> tuple[str, list[dict[str, str]]]:
     )
 
 
-def _extract_spec_signals(item: dict[str, Any]) -> dict[str, Any]:
+def _parse_bought(val: Any) -> int:
+    if isinstance(val, (int, float)):
+        return max(0, int(val))
+    s = str(val or "").strip().lower()
+    if not s:
+        return 0
+    m = re.search(r"(\d+(?:\.\d+)?)\s*([km])?", s)
+    if not m:
+        return 0
+    num = float(m.group(1))
+    if m.group(2) == "k":
+        num *= 1000.0
+    elif m.group(2) == "m":
+        num *= 1_000_000.0
+    return int(round(num))
+
+
+def _filter_candidates(
+    items: list[dict[str, Any]],
+    query: str = "",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate qualifying items from excluded items, recording explicit reasons."""
+    q_low = str(query or "").lower()
+    q_cap_m = _CAP_KG_RE.search(q_low)
+    q_cap_kg = float(q_cap_m.group(1)) if q_cap_m else None
+
+    is_appliance_query = any(k in q_low for k in ("washing machine", "washer", "fridge", "refrigerator", "laptop", "tv"))
+    accessory_re = re.compile(r"\b(cover|stand|trolley|inlet\s*pipe|drain\s*pipe|hose|descaler|detergent|filter|cleaner|bracket)\b", re.I)
+
+    prices = sorted(_parse_num(it.get("price_num") or it.get("priceValue") or it.get("price")) for it in items)
+    valid_prices = [p for p in prices if p > 0]
+    median_p = valid_prices[len(valid_prices) // 2] if valid_prices else 0.0
+
+    qualifying: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+
+    for it in items:
+        title = str(it.get("title") or "")
+        price_val = _parse_num(it.get("price_num") or it.get("priceValue") or it.get("price"))
+        reason = None
+        code = None
+
+        if is_appliance_query and accessory_re.search(title) and not any(k in title.lower() for k in ("washing machine", "refrigerator", "laptop")):
+            code = "accessory"
+            reason = "Accessory / spare part rather than main product"
+        elif q_cap_kg is not None:
+            t_cap_m = _CAP_KG_RE.search(title)
+            if t_cap_m:
+                t_cap = float(t_cap_m.group(1))
+                if abs(t_cap - q_cap_kg) > 1.5:
+                    code = "wrong_capacity"
+                    reason = f"Capacity mismatch (query ~{q_cap_kg:g} kg, item {t_cap:g} kg)"
+
+        if reason is None and len(valid_prices) >= 4 and median_p > 0 and price_val > 0:
+            if price_val < 0.22 * median_p or price_val > 3.5 * median_p:
+                code = "price_outlier"
+                reason = f"Price outlier vs median ({it.get('price') or price_val} vs median {int(median_p)})"
+
+        if reason:
+            excluded.append({
+                "title": redact_pii(title)[:120],
+                "price": str(it.get("price") or "—"),
+                "site": str(it.get("site") or "Web"),
+                "url": str(it.get("url") or ""),
+                "code": code,
+                "reason": reason,
+            })
+        else:
+            qualifying.append(it)
+
+    if not qualifying and excluded:
+        return items, []
+    return qualifying, excluded
+
+
+def _extract_spec_signals(item: dict[str, Any], query_cap_kg: float | None = None) -> dict[str, Any]:
     specs = item.get("key_specs") if isinstance(item.get("key_specs"), dict) else {}
+    spec_tokens = item.get("specTokens") if isinstance(item.get("specTokens"), dict) else {}
     specs_text = " ".join(f"{k} {v}" for k, v in specs.items()) + " " + str(item.get("title") or "")
     star_m = _STAR_RE.search(specs_text)
     cap_l_m = _CAP_L_RE.search(specs_text)
     cap_kg_m = _CAP_KG_RE.search(specs_text)
     war_m = _WARRANTY_RE.search(str(specs.get("Warranty") or specs.get("Motor Warranty") or specs_text))
 
-    price_num = _parse_num(item.get("price_num") or item.get("price"))
+    price_num = _parse_num(item.get("price_num") or item.get("priceValue") or item.get("price"))
     fee_num = _parse_num(item.get("extra_fees"))
     true_price = price_num + fee_num if price_num > 0 else 0.0
-    rating = min(5.0, max(0.0, _parse_num(item.get("rating"))))
-    reviews = max(0, int(_parse_num(item.get("review_count"))))
+
+    raw_rating = item.get("rating")
+    rating = min(5.0, max(0.0, float(raw_rating))) if isinstance(raw_rating, (int, float)) and raw_rating > 0 else (
+        min(5.0, max(0.0, _parse_num(raw_rating))) if raw_rating not in (None, "", 0, "0") else None
+    )
+    raw_reviews = item.get("review_count") if item.get("review_count") is not None else item.get("reviewCount")
+    reviews = max(0, int(_parse_num(raw_reviews))) if raw_reviews not in (None, "") else 0
+    bought_last_month = _parse_bought(item.get("bought_last_month") or item.get("boughtLastMonth") or item.get("boughtText"))
     discount_pct = min(90.0, max(0.0, _parse_num(item.get("discount_pct"))))
+    sponsored = bool(item.get("sponsored", False))
+    delivery_text = str(item.get("delivery_text") or item.get("deliveryText") or "").strip()
+
+    cap_kg = spec_tokens.get("capacity_kg") or (float(cap_kg_m.group(1)) if cap_kg_m else None)
+    energy_stars = float(spec_tokens.get("star_rating") or (star_m.group(1) if star_m else 0.0))
+    load_type = str(spec_tokens.get("load_type") or "").lower()
+    if not load_type:
+        if "front load" in specs_text.lower():
+            load_type = "front load"
+        elif "top load" in specs_text.lower():
+            load_type = "top load"
+        elif "semi" in specs_text.lower():
+            load_type = "semi-automatic"
+    inverter = bool(spec_tokens.get("inverter")) or bool(re.search(r"\b(inverter|ai\s*ecobubble|direct\s*drive)\b", specs_text, re.I))
+    cap_match = bool(query_cap_kg and cap_kg and abs(float(cap_kg) - query_cap_kg) <= 0.5)
 
     return {
         "price_num": price_num,
@@ -110,11 +207,18 @@ def _extract_spec_signals(item: dict[str, Any]) -> dict[str, Any]:
         "true_price": true_price,
         "rating": rating,
         "reviews": reviews,
+        "bought_last_month": bought_last_month,
         "discount_pct": discount_pct,
-        "energy_stars": float(star_m.group(1)) if star_m else 0.0,
-        "capacity_val": float(cap_l_m.group(1)) if cap_l_m else (float(cap_kg_m.group(1)) * 30.0 if cap_kg_m else 0.0),
+        "sponsored": sponsored,
+        "delivery_text": delivery_text,
+        "energy_stars": energy_stars,
+        "capacity_kg": cap_kg,
+        "cap_match": cap_match,
+        "load_type": load_type,
+        "inverter": inverter,
+        "capacity_val": float(cap_l_m.group(1)) if cap_l_m else (float(cap_kg) * 30.0 if cap_kg else 0.0),
         "warranty_years": float(war_m.group(1)) if war_m else 0.0,
-        "spec_count": len(specs),
+        "spec_count": len(specs) + (1 if energy_stars else 0) + (1 if cap_kg else 0) + (1 if load_type else 0) + (1 if inverter else 0),
         "specs": specs,
     }
 
@@ -124,12 +228,22 @@ def _score_items(
     *,
     priority: str,
     custom_preference: str,
+    query: str = "",
+    price_weight: float | None = None,
 ) -> list[dict[str, Any]]:
-    signals = [_extract_spec_signals(it) for it in items]
+    q_cap_m = _CAP_KG_RE.search(str(query or "").lower())
+    query_cap_kg = float(q_cap_m.group(1)) if q_cap_m else None
+
+    signals = [_extract_spec_signals(it, query_cap_kg=query_cap_kg) for it in items]
     valid_prices = [s["true_price"] for s in signals if s["true_price"] > 0]
     min_p = min(valid_prices) if valid_prices else 1.0
     max_p = max(valid_prices) if valid_prices else 1.0
     price_span = max(1.0, max_p - min_p)
+
+    # Bayesian prior C = mean rating of rated candidates (fallback 3.8)
+    rated_vals = [s["rating"] for s in signals if s["rating"] is not None and s["rating"] > 0]
+    prior_c = (sum(rated_vals) / len(rated_vals)) if rated_vals else 3.8
+    m_prior = 50.0
 
     pref_low = custom_preference.lower()
     budget_m = re.search(r"(?:under|below|max|<=?)\s*(?:rs\.?|inr|₹|\$)?\s*(\d[\d,]*k?)", pref_low)
@@ -140,41 +254,52 @@ def _score_items(
 
     scored: list[dict[str, Any]] = []
     for idx, (item, sig) in enumerate(zip(items, signals)):
-        # 1. Price / Value component (0..30) using relative price ratio (not harsh 0..1 min-max)
-        if sig["true_price"] > 0 and min_p > 0:
-            price_norm = min(1.0, min_p / sig["true_price"])
+        # 1. Bayesian Trust (0..38) + bought_last_month volume signal (0..8)
+        r_val = sig["rating"]
+        v_cnt = sig["reviews"]
+        if r_val is not None and r_val > 0:
+            bayesian_r = ((v_cnt / (v_cnt + m_prior)) * r_val) + ((m_prior / (v_cnt + m_prior)) * prior_c)
         else:
-            price_norm = 0.6
-        spec_richness = min(1.0, sig["spec_count"] / 6.0)
-        value_score = (price_norm * 14.0) + (spec_richness * 14.0) + (sig["discount_pct"] * 0.08)
+            bayesian_r = prior_c  # Missing rating gets the prior, not zero and not a boost
+        vol_bonus = min(8.0, math.log10(1.0 + sig["bought_last_month"]) * 2.2) if sig["bought_last_month"] > 0 else 0.0
+        trust_component = min(100.0, max(0.0, (bayesian_r - 2.5) / 2.5) * 78.0 + min(22.0, vol_bonus * 2.75))
 
-        # 2. Trust & Reviews (0..32) weighted by log10(review_count + 1)
-        # A 5.0 with 2 reviews gets log10(3)=0.48 -> ~12/32, whereas 4.4 with 4000 reviews gets log10(4001)=3.6 -> ~30/32.
-        review_weight = min(1.0, math.log10(sig["reviews"] + 1) / 3.5) if sig["reviews"] > 0 else 0.15
-        rating_norm = sig["rating"] / 5.0 if sig["rating"] > 0 else 0.55
-        trust_score = 32.0 * (0.30 * rating_norm + 0.70 * rating_norm * review_weight)
+        # 2. Spec Quality & Value per Rupee (0..36)
+        star_q = min(1.0, sig["energy_stars"] / 5.0) if sig["energy_stars"] > 0 else 0.4
+        cap_q = 1.0 if sig["cap_match"] else (0.75 if sig["capacity_val"] > 0 else 0.45)
+        load_q = 0.95 if sig["load_type"] == "front load" else (0.75 if sig["load_type"] == "top load" else 0.55)
+        inv_q = 0.15 if sig["inverter"] else 0.0
+        war_q = min(1.0, sig["warranty_years"] / 10.0) if sig["warranty_years"] > 0 else 0.3
+        spec_quality = min(1.0, 0.30 * star_q + 0.25 * cap_q + 0.20 * load_q + 0.15 * war_q + inv_q)
 
-        # 3. Category Priorities (0..34)
-        energy_norm = min(1.0, sig["energy_stars"] / 5.0) if sig["energy_stars"] > 0 else 0.35
-        cap_norm = min(1.0, sig["capacity_val"] / 300.0) if sig["capacity_val"] > 0 else 0.4
-        war_norm = min(1.0, sig["warranty_years"] / 10.0) if sig["warranty_years"] > 0 else 0.3
-        cat_score = 12.0 * energy_norm + 12.0 * cap_norm + 10.0 * war_norm
+        price_ratio = (min_p / sig["true_price"]) if (sig["true_price"] > 0 and min_p > 0) else 0.6
+        min_max_price = (1.0 - ((sig["true_price"] - min_p) / price_span)) if (sig["true_price"] > 0 and max_p > min_p) else 0.6
 
-        # Dynamic priority adjustments
+        # Priority weights
+        w_price, w_trust, w_spec = 0.14, 0.50, 0.36
         if priority == "lowest_cost":
-            min_max_norm = (1.0 - ((sig["true_price"] - min_p) / price_span)) if (sig["true_price"] > 0 and max_p > min_p) else 0.6
-            value_score = min_max_norm * 44.0 + spec_richness * 5.0
-            cat_score *= 0.55
+            w_price, w_trust, w_spec = 0.72, 0.16, 0.12
         elif priority == "best_value":
-            value_score = price_norm * 22.0 + spec_richness * 18.0
-        elif priority == "energy_efficiency":
-            value_score = price_norm * 8.0 + spec_richness * 10.0
-            cat_score = 30.0 * energy_norm + 8.0 * war_norm + 4.0 * cap_norm
-        elif priority == "capacity_performance":
-            value_score = price_norm * 8.0 + spec_richness * 10.0
-            cat_score = 26.0 * cap_norm + 8.0 * war_norm + 4.0 * energy_norm
+            w_price, w_trust, w_spec = 0.38, 0.30, 0.32
         elif priority == "top_rated":
-            trust_score *= 1.35
+            w_price, w_trust, w_spec = 0.10, 0.68, 0.22
+        elif priority == "energy_efficiency":
+            w_price, w_trust, w_spec = 0.15, 0.30, 0.55
+            spec_quality = star_q * 0.75 + war_q * 0.25
+        elif priority == "capacity_performance":
+            w_price, w_trust, w_spec = 0.15, 0.30, 0.55
+            spec_quality = min(1.0, (sig["capacity_val"] / 300.0) * 0.7 + load_q * 0.3)
+
+        if price_weight is not None:
+            pw = max(0.0, min(1.0, float(price_weight)))
+            rem = max(0.05, 1.0 - pw)
+            t_ratio = w_trust / max(0.01, w_trust + w_spec)
+            w_price = pw
+            w_trust = rem * t_ratio
+            w_spec = rem * (1.0 - t_ratio)
+
+        price_component = (min_max_price if priority == "lowest_cost" else price_ratio) * 100.0
+        spec_component = spec_quality * 100.0
 
         # Custom preference adjustments
         pref_bonus = 0.0
@@ -182,55 +307,61 @@ def _score_items(
             pref_bonus += 10.0 if sig["true_price"] <= budget_cap else -14.0
         if ("5 star" in pref_low or "5-star" in pref_low or "energy" in pref_low) and sig["energy_stars"] >= 5:
             pref_bonus += 10.0
-        if ("front load" in pref_low or "inverter" in pref_low or "frost free" in pref_low):
+        if "front load" in pref_low or "inverter" in pref_low or "frost free" in pref_low:
             blob = f"{item.get('title', '')} {json.dumps(sig['specs'])}".lower()
             for kw in ("front load", "inverter", "frost free"):
                 if kw in pref_low and kw in blob:
                     pref_bonus += 8.0
-        if ("warranty" in pref_low) and sig["warranty_years"] >= 5:
+        if "warranty" in pref_low and sig["warranty_years"] >= 5:
             pref_bonus += 7.0
 
-        # 4. Red Flags / Hidden Costs penalty (0..-16)
+        # Penalties
         red_flags: list[str] = []
         penalty = 0.0
-        if 0 < sig["reviews"] < 15:
+        if sig["sponsored"]:
+            penalty += 6.0
+            red_flags.append("Sponsored listing")
+        if r_val is None or r_val <= 0:
+            penalty += 8.0
+            red_flags.append("No rating on card")
+        elif 0 < v_cnt < 15:
+            penalty += 7.0
+            red_flags.append(f"Low sample size ({v_cnt} reviews)")
+        if sig["delivery_text"] and re.search(r"unavailable|out of stock|7-10\s*days|2\s*weeks", sig["delivery_text"], re.I):
             penalty += 5.0
-            red_flags.append(f"Low sample size ({sig['reviews']} reviews)")
-        elif sig["reviews"] == 0 and sig["rating"] == 0:
-            penalty += 4.0
-            red_flags.append("No verified ratings found")
+            red_flags.append(f"Slow/uncertain delivery ({sig['delivery_text']})")
         if sig["fee_num"] > 0:
             penalty += min(6.0, sig["fee_num"] / 250.0)
             red_flags.append(f"Extra fee ({item.get('extra_fees')})")
-        if sig["warranty_years"] == 0 and sig["spec_count"] > 0:
-            penalty += 2.0
-            red_flags.append("Warranty duration not stated")
         ret_policy = str(sig["specs"].get("Return Policy") or "").lower()
         if "non-returnable" in ret_policy or "no return" in ret_policy:
             penalty += 4.0
             red_flags.append("Strict / non-returnable policy")
 
-        raw_total = value_score + trust_score + cat_score + pref_bonus - penalty + 10.0
-        final_score = max(18, min(98, int(round(raw_total))))
+        raw_total = (
+            w_price * price_component
+            + w_trust * trust_component
+            + w_spec * spec_component
+            + pref_bonus
+            - penalty
+        )
+        final_score = max(5, min(99, int(round(raw_total))))
 
-        # Build concrete bullets from extracted data
         why_bullets: list[str] = []
-        if sig["rating"] > 0:
+        if r_val is not None and r_val > 0:
             why_bullets.append(
-                f"Rated {sig['rating']:.1f}/5 across {sig['reviews']:,} reviews"
-                if sig["reviews"] > 0
-                else f"Rated {sig['rating']:.1f}/5"
+                f"Rated {r_val:.1f}/5 across {v_cnt:,} reviews (Bayesian {bayesian_r:.2f})"
+                if v_cnt > 0
+                else f"Rated {r_val:.1f}/5"
             )
+        if sig["bought_last_month"] > 0:
+            why_bullets.append(f"{sig['bought_last_month']:,}+ bought last month")
         if sig["energy_stars"] > 0:
             why_bullets.append(f"{int(sig['energy_stars'])}-Star energy rating")
-        if sig["warranty_years"] > 0:
-            why_bullets.append(f"{int(sig['warranty_years'])}-year motor/compressor warranty")
-        for k, v in list(sig["specs"].items())[:3]:
-            if len(why_bullets) >= 3:
-                break
-            entry = f"{k}: {v}"
-            if entry not in why_bullets:
-                why_bullets.append(entry)
+        if sig["load_type"]:
+            why_bullets.append(f"{sig['load_type'].title()}{' · Inverter' if sig['inverter'] else ''}")
+        if sig["warranty_years"] > 0 and len(why_bullets) < 3:
+            why_bullets.append(f"{int(sig['warranty_years'])}-year warranty")
         if not why_bullets:
             why_bullets.append(f"Listed at {item.get('price') or 'N/A'} on {item.get('site') or 'tab'}")
 
@@ -244,6 +375,7 @@ def _score_items(
             "orig_index": idx,
             "item": item,
             "sig": sig,
+            "bayesian_rating": round(bayesian_r, 2),
             "score": final_score,
             "why_it_wins": why_bullets[:3],
             "tradeoffs": tradeoff,
@@ -358,6 +490,8 @@ def compare_tabs_with_reasoning(
     custom_preference: str = "",
     chat_fn: Callable[[str], str] | None = None,
     model: str = "bonsai-2:4b",
+    query: str = "",
+    price_weight: float | None = None,
 ) -> dict[str, Any]:
     """Score, rank, and generate reasoning + spec matrix across selected open tabs."""
     clean_items = [it for it in (items or []) if isinstance(it, dict)]
@@ -367,12 +501,20 @@ def compare_tabs_with_reasoning(
             "error": "No comparable tabs selected.",
             "detected_category": "Products",
             "rankings": [],
+            "excluded": [],
             "spec_matrix": [],
         }
 
-    category = _detect_category(clean_items)
+    qualifying_items, excluded_items = _filter_candidates(clean_items, query=query)
+    category = _detect_category(qualifying_items)
     default_q, chips = _category_chips(category)
-    scored = _score_items(clean_items, priority=priority, custom_preference=custom_preference)
+    scored = _score_items(
+        qualifying_items,
+        priority=priority,
+        custom_preference=custom_preference,
+        query=query,
+        price_weight=price_weight,
+    )
 
     badges_by_rank = {
         1: "🏆 Best Overall",
@@ -409,7 +551,11 @@ def compare_tabs_with_reasoning(
             "price": price_str,
             "price_num": entry["sig"]["price_num"],
             "rating": entry["sig"]["rating"],
+            "bayesian_rating": entry["bayesian_rating"],
             "review_count": entry["sig"]["reviews"],
+            "bought_last_month": entry["sig"]["bought_last_month"],
+            "delivery_text": entry["sig"]["delivery_text"],
+            "sponsored": entry["sig"]["sponsored"],
             "score": entry["score"],
             "badge": badges_by_rank.get(idx, f"#{idx} Option"),
             "why_it_wins": entry["why_it_wins"],
@@ -466,6 +612,26 @@ def compare_tabs_with_reasoning(
 
     spec_matrix = _build_spec_matrix(raw_for_matrix[:5])
     top = rankings[0]
+
+    # Column winners for UI table highlighting
+    priced_rows = [r for r in rankings if r["price_num"] > 0]
+    best_price_row = min(priced_rows, key=lambda r: r["price_num"]) if priced_rows else None
+    rated_rows = [r for r in rankings if r["rating"] is not None and r["rating"] > 0]
+    best_rating_row = max(rated_rows, key=lambda r: (r["bayesian_rating"], r["review_count"])) if rated_rows else None
+    column_winners = {
+        "price": best_price_row["tabId"] if best_price_row else None,
+        "rating": best_rating_row["tabId"] if best_rating_row else None,
+        "score": top["tabId"],
+    }
+
+    n_total = max(1, len(qualifying_items))
+    null_rates = {
+        "rating": round(sum(1 for e in scored if e["sig"]["rating"] is None) / n_total, 2),
+        "review_count": round(sum(1 for e in scored if e["sig"]["reviews"] == 0) / n_total, 2),
+        "bought_last_month": round(sum(1 for e in scored if e["sig"]["bought_last_month"] == 0) / n_total, 2),
+        "delivery_text": round(sum(1 for e in scored if not e["sig"]["delivery_text"]) / n_total, 2),
+    }
+
     verdict_spoken = (
         f"Out of {len(rankings)} {category.lower()}, {top['site']} wins at {top['score']} out of 100 "
         f"for {top['price']}. {top['why_it_wins'][0] if top['why_it_wins'] else ''}"
@@ -479,6 +645,9 @@ def compare_tabs_with_reasoning(
         "follow_up_question": follow_up_q,
         "suggested_chips": chips,
         "rankings": rankings,
+        "excluded": excluded_items,
+        "column_winners": column_winners,
+        "null_rates": null_rates,
         "spec_matrix": spec_matrix,
         "verdict_spoken": verdict_spoken,
         "fallback_used": used_fallback,

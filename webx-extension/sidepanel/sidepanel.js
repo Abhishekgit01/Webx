@@ -2189,12 +2189,31 @@ function bindEvents() {
 
     const winners = document.createElement("div");
     winners.style.cssText = "font-size:12px;margin-bottom:8px;";
-    winners.textContent = (res.perTabWinners || [])
-      .map((w) => `Best on ${w.site}: ${w.best ? `${w.best.title.slice(0, 32)} (${w.best.price})` : "none"}`)
-      .join(" vs ");
+    const topRanked = Array.isArray(res.rankings) && res.rankings.length ? res.rankings[0] : null;
+    if (topRanked) {
+      winners.textContent = `#1 Best Overall: ${String(topRanked.title || "").slice(0, 40)} (${topRanked.price}) · Score ${topRanked.score}/100`;
+    } else {
+      winners.textContent = (res.perTabWinners || [])
+        .map((w) => `Best on ${w.site}: ${w.best ? `${w.best.title.slice(0, 32)} (${w.best.price})` : "none"}`)
+        .join(" vs ");
+    }
     box.appendChild(winners);
 
-    if (res.whyFiltered) {
+    const excludedList = Array.isArray(res.excluded) ? res.excluded : [];
+    if (excludedList.length) {
+      const det = document.createElement("details");
+      det.style.cssText = "font-size:11px;margin-bottom:6px;";
+      const sum = document.createElement("summary");
+      sum.textContent = `Excluded (${excludedList.length}) — click for reasons`;
+      det.appendChild(sum);
+      for (const ex of excludedList) {
+        const p = document.createElement("div");
+        p.className = "field-note";
+        p.textContent = `• ${String(ex.title || "").slice(0, 44)} (${ex.price || "—"}): ${ex.reason}`;
+        det.appendChild(p);
+      }
+      box.appendChild(det);
+    } else if (res.whyFiltered) {
       const wf = document.createElement("p");
       wf.className = "field-note";
       wf.textContent = res.whyFiltered;
@@ -2208,16 +2227,20 @@ function bindEvents() {
       box.appendChild(warn);
     }
 
-    for (const row of res.combined || []) {
+    const rowsToRender = (Array.isArray(res.rankings) && res.rankings.length) ? res.rankings : (res.combined || []);
+    for (const row of rowsToRender) {
       const div = document.createElement("div");
       div.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid rgba(128,128,128,0.18);font-size:12px;";
       const info = document.createElement("div");
       const specs = (row.matchedSpecs || []).join(" ");
-      const adj = row.adjustedRating ? `★ ${row.adjustedRating} (${row.reviewCount || 0})` : "unrated";
+      const rVal = row.rating || row.adjustedRating;
+      const rCnt = row.review_count ?? row.reviewCount ?? 0;
+      const adj = rVal ? `★ ${Number(rVal).toFixed(1)} (${rCnt.toLocaleString()})` : "no rating on card";
+      const scoreVal = row.score ?? row.valueIndex ?? "—";
       const titleStrong = document.createElement("strong");
-      titleStrong.textContent = String(row.title || "").slice(0, 48);
+      titleStrong.textContent = `${row.rank ? `#${row.rank} ` : ""}${String(row.title || "").slice(0, 48)}`;
       const subSmall = document.createElement("small");
-      subSmall.textContent = `[${row.site}] · ${row.price} · ${adj}${specs ? " · " + specs : ""} · VI ${row.valueIndex ?? "—"}`;
+      subSmall.textContent = `[${row.site}] · ${row.price} · ${adj}${specs ? " · " + specs : ""} · Score ${scoreVal}`;
       info.appendChild(titleStrong);
       info.appendChild(document.createElement("br"));
       info.appendChild(subSmall);

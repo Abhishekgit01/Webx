@@ -2182,6 +2182,27 @@ async function handleMessage(message, sender) {
       return bridgePostJson("/scamshield/family_alert/test", payload || {}, 5000);
     case "diagram:generate":
       return bridgePostJson("/diagram/generate", payload || {}, 12000).catch(() => ({ ok: false, offline: true }));
+    case "search:deepCheckTop3": {
+      const urls = Array.isArray(payload && payload.urls) ? payload.urls.slice(0, 3) : [];
+      if (!urls.length) return { ok: false, error: "No product URLs provided." };
+      const enriched = [];
+      for (const u of urls) {
+        if (!isHttpUrl(u)) continue;
+        let bgTab = null;
+        try {
+          bgTab = await chrome.tabs.create({ url: u, active: false });
+          await waitForTabLoad(bgTab.id, 7000);
+          await ensureContentScript(bgTab.id);
+          const pdp = await sendToTab(bgTab.id, "pdp:extract", null, 4000).catch(() => null);
+          enriched.push({ url: u, pdp: pdp || {} });
+        } catch (_e) {
+          enriched.push({ url: u, pdp: {} });
+        } finally {
+          if (bgTab && bgTab.id) await chrome.tabs.remove(bgTab.id).catch(() => { });
+        }
+      }
+      return { ok: true, enriched };
+    }
     case "dryrun:verify_receipt":
       return bridgePostJson("/dryrun/receipt/verify", payload || {}, 4000);
     case "dryrun:trigger": {
@@ -3058,16 +3079,39 @@ async function compareSearchAcrossTabs(payload = {}) {
   if (cmpSettings.autoGroupTabs && perTabResults.length >= 2) {
     await groupWebxTabs(perTabResults.map((r) => r.tabId), "Webx");
   }
+  let bridgeRanked = null;
+  if (combined.length) {
+    bridgeRanked = await bridgePostJson("/tabs/compare", {
+      items: combined.slice(0, 24),
+      query,
+      priority: payload.priority || "best_overall",
+      custom_preference: payload.customPreference || "",
+      price_weight: payload.priceWeight !== undefined ? payload.priceWeight : null,
+    }, 6000).catch(() => null);
+  }
+
+  const rankings = (bridgeRanked && bridgeRanked.ok && Array.isArray(bridgeRanked.rankings)) ? bridgeRanked.rankings : [];
+  const excluded = (bridgeRanked && bridgeRanked.ok && Array.isArray(bridgeRanked.excluded))
+    ? bridgeRanked.excluded
+    : perTabResults.flatMap((r) => (r.scored.filteredOut || []).map((f) => ({
+      title: f.title,
+      price: f.price,
+      site: r.site,
+      reason: f.filteredOut === "accessory" ? "Accessory / spare part" : "Price or spec mismatch",
+    })));
+
   if (currencies.length === 1 && combined.length) {
     combined.sort((a, b) => (b.valueIndex || 0) - (a.valueIndex || 0) || a.priceValue - b.priceValue);
+    const itemsForBadges = rankings.length ? rankings.slice(0, 10) : combined.slice(0, 10);
     await sendToTab(activeTab.id, "search:renderBadges", {
       queryLabel: query ? `Query: "${query}"` : "",
-      rankLabel: `${perTabResults.length} tabs · ${combined.length} qualifying`,
+      rankLabel: `${perTabResults.length} tabs · ${itemsForBadges.length} qualifying`,
       reason: crossRetailer
-        ? `Cross-tab search (${perTabResults.map((r) => r.site).join(" vs ")}) · ${whyFiltered} · cross-retailer rating calibration is lower confidence`
-        : `Best on ${activeHost} · ${whyFiltered}`,
+        ? `Cross-tab search (${perTabResults.map((r) => r.site).join(" vs ")}) · ${excluded.length} excluded with reasons`
+        : `Best on ${activeHost} · ${excluded.length ? `${excluded.length} excluded with reasons` : "All cards ranked by quality & value"}`,
       cardBadges: activeBadges,
-      items: combined.slice(0, 10),
+      items: itemsForBadges,
+      excluded,
     }, 4000).catch(() => { });
   }
 
@@ -3077,7 +3121,7 @@ async function compareSearchAcrossTabs(payload = {}) {
     targetName: perTabResults.map((r) => r.site).join(" vs "),
     verification: "verified",
     policyDecision: "allow",
-    details: { query, combinedCount: combined.length, whyFiltered },
+    details: { query, combinedCount: combined.length, excludedCount: excluded.length },
   });
   const receipt = await rb.finalize();
   loopState.lastReceipt = receipt;
@@ -3086,14 +3130,18 @@ async function compareSearchAcrossTabs(payload = {}) {
     ok: true,
     query,
     currencies,
-    whyFiltered,
+    whyFiltered: excluded.length ? `${excluded.length} excluded (see reasons)` : "All cards ranked by quality & value",
+    excluded,
+    rankings,
+    column_winners: (bridgeRanked && bridgeRanked.column_winners) || null,
+    null_rates: (bridgeRanked && bridgeRanked.null_rates) || null,
     crossRetailerWarning: crossRetailer,
     perTabWinners: perTabResults.map((r) => ({
       tabId: r.tabId,
       site: r.site,
       qualifyingCount: r.scored.qualifyingCount,
       filteredOutCount: r.scored.filteredOut.length,
-      best: r.best,
+      best: rankings[0] || r.best,
     })),
     combined: combined.slice(0, 12),
     receipt,

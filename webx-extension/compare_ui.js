@@ -520,7 +520,7 @@
       priceEl.textContent = item.price || "—";
       const ratEl = document.createElement("span");
       ratEl.className = "cmp-rating";
-      ratEl.textContent = item.rating ? `★ ${item.rating}/5 (${Number(item.review_count || 0).toLocaleString()})` : "No ratings";
+      ratEl.textContent = item.rating ? `★ ${item.rating}/5 (${Number(item.review_count || 0).toLocaleString()})` : "no rating on card";
       priceRow.appendChild(priceEl);
       priceRow.appendChild(ratEl);
       card.appendChild(priceRow);
@@ -560,25 +560,97 @@
     }
     modal.appendChild(podium);
 
-    // 5. Remaining #3+ Runners
-    if (rankings.length > 2) {
-      const runners = document.createElement("div");
-      runners.className = "cmp-runners";
-      for (const item of rankings.slice(2)) {
-        const row = document.createElement("div");
-        row.className = "cmp-runner-row";
-        const info = document.createElement("span");
-        info.textContent = `${item.badge || `#${item.rank}`} · ${item.site} · ${String(item.title || "").slice(0, 48)} · ${item.price} (${item.score}/100)`;
-        const jumpBtn = document.createElement("button");
-        jumpBtn.type = "button";
-        jumpBtn.className = "cmp-btn";
-        jumpBtn.textContent = (global.__webxI18n && global.__webxI18n.t("jump_to_tab")) || "Jump to Tab →";
-        jumpBtn.addEventListener("click", () => sendMsg("tabs:jumpTo", { tabId: item.tabId }));
-        row.appendChild(info);
-        row.appendChild(jumpBtn);
-        runners.appendChild(row);
+    // 5. Ranked Table (Rank, Product, Price, Rating (reviews), Score) with column winners marked
+    if (rankings.length > 0) {
+      const colWin = (data && data.column_winners) || {};
+      const rTbl = document.createElement("table");
+      rTbl.className = "cmp-table";
+      const rHead = document.createElement("thead");
+      const rhRow = document.createElement("tr");
+      for (const hTxt of ["Rank", "Product", "Price", "Rating (reviews)", "Score"]) {
+        const th = document.createElement("th");
+        th.textContent = hTxt;
+        rhRow.appendChild(th);
       }
-      modal.appendChild(runners);
+      rHead.appendChild(rhRow);
+      rTbl.appendChild(rHead);
+
+      const rBody = document.createElement("tbody");
+      for (const item of rankings.slice(0, 8)) {
+        const tr = document.createElement("tr");
+        const tdRank = document.createElement("td");
+        tdRank.textContent = `#${item.rank}`;
+        const tdProd = document.createElement("td");
+        tdProd.textContent = `[${item.site}] ${String(item.title || "").slice(0, 44)}`;
+        const tdPrice = document.createElement("td");
+        tdPrice.textContent = item.price || "—";
+        if (colWin.price !== undefined && item.tabId === colWin.price) {
+          tdPrice.className = "cmp-cell-win";
+          tdPrice.textContent = `★ ${tdPrice.textContent}`;
+        }
+        const tdRat = document.createElement("td");
+        tdRat.textContent = item.rating
+          ? `${Number(item.rating).toFixed(1)} (${Number(item.review_count || 0).toLocaleString()})`
+          : "no rating on card";
+        if (colWin.rating !== undefined && item.tabId === colWin.rating) {
+          tdRat.className = "cmp-cell-win";
+          tdRat.textContent = `★ ${tdRat.textContent}`;
+        }
+        const tdScore = document.createElement("td");
+        tdScore.textContent = `${item.score}/100`;
+        if (colWin.score !== undefined && item.tabId === colWin.score) {
+          tdScore.className = "cmp-cell-win";
+          tdScore.textContent = `★ ${tdScore.textContent}`;
+        }
+        tr.appendChild(tdRank);
+        tr.appendChild(tdProd);
+        tr.appendChild(tdPrice);
+        tr.appendChild(tdRat);
+        tr.appendChild(tdScore);
+        rBody.appendChild(tr);
+      }
+      rTbl.appendChild(rBody);
+      modal.appendChild(rTbl);
+    }
+
+    // 5b. Excluded items with explicit reasons (never silently dropped)
+    const excluded = Array.isArray(data && data.excluded) ? data.excluded : [];
+    if (excluded.length > 0) {
+      const exDet = document.createElement("details");
+      exDet.className = "cmp-matrix-details";
+      const exSum = document.createElement("summary");
+      exSum.className = "cmp-matrix-summary";
+      exSum.textContent = `Excluded (${excluded.length}) — click for reasons`;
+      exDet.appendChild(exSum);
+      for (const ex of excluded) {
+        const row = document.createElement("div");
+        row.style.cssText = "font-size:12px;color:#cbd5e1;padding:4px 0;";
+        row.textContent = `• ${String(ex.title || "").slice(0, 52)} (${ex.price || "—"}): ${ex.reason}`;
+        exDet.appendChild(row);
+      }
+      modal.appendChild(exDet);
+    }
+
+    // 5c. Optional "Check top 3 deeply" toggle (off by default, asks before opening tabs)
+    if (rankings.length > 0) {
+      const deepRow = document.createElement("div");
+      deepRow.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;";
+      const deepBtn = document.createElement("button");
+      deepBtn.type = "button";
+      deepBtn.className = "cmp-btn";
+      deepBtn.textContent = "Check top 3 deeply";
+      deepBtn.addEventListener("click", async () => {
+        const urls = rankings.slice(0, 3).map((r) => r.url).filter(Boolean);
+        if (!urls.length) return;
+        const ok = global.confirm ? global.confirm(`Open top ${urls.length} product pages in background tabs to read specs/warranty/returns?`) : false;
+        if (!ok) return;
+        deepBtn.disabled = true;
+        deepBtn.textContent = "Checking top 3…";
+        await sendMsg("search:deepCheckTop3", { urls });
+        deepBtn.textContent = "Deep check complete ✓";
+      });
+      deepRow.appendChild(deepBtn);
+      modal.appendChild(deepRow);
     }
 
     // 6. Collapsible Spec Matrix
