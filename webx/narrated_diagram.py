@@ -158,21 +158,67 @@ def build_fallback_diagram(
         res = validate_diagram(candidate)
         return res["cleaned"] if res["ok"] and res["cleaned"] else candidate
 
-    # Default workflow fallback from headings/sentences in reading order (max 7 nodes)
-    raw_lines = [ln.strip("•-* \t") for ln in text.splitlines() if 8 <= len(ln.strip()) <= 160]
-    if len(raw_lines) < 2:
-        raw_lines = [s.strip() for s in re.split(r"[.!?]+", text) if len(s.strip()) >= 10]
-    chunks = raw_lines[:6] or [title]
-
+    # Default workflow fallback from content headings/sentences in reading order (max 7 nodes)
+    _ui_verb_re = re.compile(
+        r"^(?:jump\s+to\b|toggle\b|hide\b|show\b|log\s*in\b|sign\s*in\b|create\s+account\b|skip\s+to\b|menu\b|contents\b|edit\b|view\s+history\b)",
+        re.IGNORECASE,
+    )
+    _boiler_re = re.compile(
+        r"^(?:references|external\s+links|see\s+also|notes|further\s+reading|bibliography|citations|sources|contents|navigation)$",
+        re.IGNORECASE,
+    )
+    raw_headings = page_context.get("headings") if isinstance(page_context.get("headings"), list) else []
     wf_nodes: list[dict[str, Any]] = []
     wf_edges: list[dict[str, Any]] = []
     wf_narr: list[dict[str, Any]] = []
-    for idx, ch in enumerate(chunks, start=1):
-        kind = "start" if idx == 1 else ("end" if idx == len(chunks) and len(chunks) > 1 else "step")
-        label = " ".join(ch.split())[:26]
-        wf_nodes.append({"id": f"n{idx}", "label": label, "kind": kind, "quote": ch[:200]})
-        if idx > 1:
-            wf_edges.append({"from": f"n{idx - 1}", "to": f"n{idx}", "style": "normal"})
+
+    if len(raw_headings) >= 2:
+        cleaned_h: list[tuple[str, str]] = []
+        seen_h: set[str] = set()
+        for item in raw_headings:
+            if isinstance(item, dict):
+                hd = " ".join(str(item.get("heading") or "").split())
+                qt = " ".join(str(item.get("quote") or hd).split())
+            else:
+                hd = " ".join(str(item).split())
+                qt = hd
+            if not hd or _ui_verb_re.search(hd) or _boiler_re.match(hd):
+                continue
+            k = hd.lower()
+            if k in seen_h:
+                continue
+            seen_h.add(k)
+            cleaned_h.append((hd, qt))
+            if len(cleaned_h) >= 7:
+                break
+        if len(cleaned_h) >= 2:
+            for idx, (hd, qt) in enumerate(cleaned_h, start=1):
+                kind = "start" if idx == 1 else ("end" if idx == len(cleaned_h) else "step")
+                wf_nodes.append({"id": f"n{idx}", "label": hd[:26], "kind": kind, "quote": qt[:200]})
+                if idx > 1:
+                    wf_edges.append({"from": f"n{idx - 1}", "to": f"n{idx}", "style": "normal"})
+                wf_narr.append({
+                    "voice": "juno" if idx % 2 == 1 else "mira",
+                    "text": f"{hd}: {qt[:120]}.",
+                    "focus_nodes": [f"n{idx}"],
+                    "focus_edges": [],
+                })
+
+    if not wf_nodes:
+        raw_lines = [
+            ln.strip("•-* \t")
+            for ln in text.splitlines()
+            if 8 <= len(ln.strip()) <= 160 and not _ui_verb_re.search(ln.strip()) and not _boiler_re.match(ln.strip())
+        ]
+        if len(raw_lines) < 2:
+            raw_lines = [s.strip() for s in re.split(r"[.!?]+", text) if len(s.strip()) >= 10 and not _ui_verb_re.search(s.strip())]
+        chunks = raw_lines[:7] or [title]
+        for idx, ch in enumerate(chunks, start=1):
+            kind = "start" if idx == 1 else ("end" if idx == len(chunks) and len(chunks) > 1 else "step")
+            label = " ".join(ch.split())[:26]
+            wf_nodes.append({"id": f"n{idx}", "label": label, "kind": kind, "quote": ch[:200]})
+            if idx > 1:
+                wf_edges.append({"from": f"n{idx - 1}", "to": f"n{idx}", "style": "normal"})
         wf_narr.append(
             {
                 "voice": "juno" if idx % 2 == 1 else "mira",

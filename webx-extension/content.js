@@ -1947,10 +1947,159 @@
     return { ok: true, hasSearchBox: true, submitted: true };
   }
 
+  function parseBoughtCount(text) {
+    const m = String(text || "").match(/(\d+(?:\.\d+)?)\s*([kKmM])?\+?\s*bought(?:\s+in\s+past\s+month)?/i);
+    if (!m) return { count: null, text: null };
+    let num = Number.parseFloat(m[1]);
+    if (!Number.isFinite(num)) return { count: null, text: null };
+    const suf = (m[2] || "").toLowerCase();
+    if (suf === "k") num *= 1000;
+    else if (suf === "m") num *= 1000000;
+    return { count: Math.round(num), text: m[0].trim() };
+  }
+
+  function parseSpecTokens(title, cardText) {
+    const t = String(title || "");
+    const all = `${t} ${String(cardText || "")}`;
+    const capM = all.match(/(\d+(?:\.\d+)?)\s*kg\b/i);
+    const starM = all.match(/(\d)\s*star\b/i);
+    const loadM = all.match(/\b(front\s*load|top\s*load|semi[- ]?automatic|fully[- ]?automatic)\b/i);
+    const inverter = /\b(inverter|ai\s*ecobubble|direct\s*drive|digital\s*inverter)\b/i.test(all);
+    const knownBrand = t.match(/\b(LG|Samsung|Whirlpool|Bosch|IFB|Haier|Godrej|Voltas|Beko|Panasonic|Midea|Onida|Lloyd|MarQ|Realme|Acer|HP|Dell|Lenovo|Apple|Sony)\b/i);
+    const fallbackBrand = t.trim().split(/\s+/)[0] || null;
+    return {
+      capacity_kg: capM ? Number.parseFloat(capM[1]) : null,
+      star_rating: starM ? Number.parseInt(starM[1], 10) : null,
+      load_type: loadM ? loadM[1].toLowerCase().replace(/\s+/g, " ") : null,
+      inverter,
+      brand: knownBrand ? knownBrand[1] : fallbackBrand,
+    };
+  }
+
+  function extractCardQuality(card, cardIdx, priceRe, ratingRe, reviewsRe) {
+    const txt = clampText(card.innerText || card.textContent || "", 600);
+    const priceEl = card.querySelector(".a-price .a-offscreen, .Nx9bqj, ._30jeq3");
+    const priceRaw = (priceEl && clampText(priceEl.textContent || "", 40)) || (txt.match(priceRe) || [])[0] || "";
+    const parsed = parsePrice(priceRaw, metaCurrency());
+    if (!parsed) return null;
+
+    const heading = card.querySelector("h2 a span, h2 a, h2, .KzDlHZ, .wjcEIp, h1, h3, h4, a[title], a");
+    const title = clampText(
+      (heading && (heading.getAttribute("title") || heading.innerText || heading.textContent)) || txt,
+      160
+    );
+    if (!title) return null;
+
+    // Rating: check aria-label / .a-icon-alt / Flipkart rating pill first, then text
+    let rating = null;
+    const ratingEl = card.querySelector("[aria-label*='out of 5'], .a-icon-alt, ._3LWZlK, .XQDdHH, [data-testid*='rating']");
+    const ratingAria = ratingEl ? (ratingEl.getAttribute("aria-label") || ratingEl.textContent || "") : "";
+    const rm = ratingAria.match(/(\d(?:\.\d)?)\s*(?:out of 5|\/\s*5|stars?)?/i) || txt.match(ratingRe);
+    if (rm) {
+      const rv = Number.parseFloat(rm[1]);
+      if (Number.isFinite(rv) && rv >= 0 && rv <= 5) rating = rv;
+    }
+
+    // Review count: check Amazon review count link / aria-label / Flipkart ._2_R_DZ / text
+    let reviewCount = null;
+    const revEl = card.querySelector("a[href*='#customerReviews'] span, span.a-size-base.s-underline-text, [aria-label*='ratings'], ._2_R_DZ, .Wphh3N");
+    const revRaw = revEl ? (revEl.getAttribute("aria-label") || revEl.textContent || "") : "";
+    const revNumM = revRaw.match(/(\d[\d,]*)/);
+    if (revNumM) {
+      reviewCount = Number.parseInt(revNumM[1].replace(/,/g, ""), 10);
+    } else {
+      const revTxtM = txt.match(reviewsRe) || txt.match(/\b\d\.\d\s*\((\d[\d,]*)\)/);
+      if (revTxtM) reviewCount = Number.parseInt(revTxtM[1].replace(/,/g, ""), 10);
+    }
+
+    const bought = parseBoughtCount(txt);
+    const delivM = txt.match(/(?:FREE\s+delivery[^.\n]{0,45}|Get\s+it\s+by\s+[^.\n]{0,35}|Delivery\s+by\s+[^.\n]{0,35}|Arrives\s+[^.\n]{0,35})/i);
+    const deliveryText = delivM ? clampText(delivM[0], 60) : null;
+
+    const sponsored = Boolean(
+      card.querySelector(".puis-sponsored-label-text, [data-component-type='sp-sponsored-result'], [aria-label='Sponsored']") ||
+      /^\s*Sponsored\b/i.test(txt)
+    );
+
+    const linkEl = card.querySelector("h2 a[href], a.a-link-normal[href*='/dp/'], a.CGtC98[href], a[href]");
+    let productUrl = location.href;
+    if (linkEl && linkEl.getAttribute("href")) {
+      try { productUrl = new URL(linkEl.getAttribute("href"), location.href).href; } catch (_e) {}
+    }
+
+    const img = card.querySelector("img");
+    return {
+      cardIdx,
+      title,
+      name: title,
+      price: parsed.display,
+      priceValue: Number(parsed.value.toFixed(2)),
+      currency: parsed.currency,
+      availability: parseAvailability(txt),
+      rating,
+      reviewCount,
+      review_count: reviewCount,
+      boughtLastMonth: bought.count,
+      bought_last_month: bought.count,
+      boughtText: bought.text,
+      deliveryText,
+      delivery_text: deliveryText,
+      sponsored,
+      specTokens: parseSpecTokens(title, txt),
+      key_specs: parseSpecTokens(title, txt),
+      image: img ? img.getAttribute("src") || img.getAttribute("data-src") || "" : "",
+      tier: "listing",
+      confidence: rating !== null ? "high" : "medium",
+      method: "listing-card",
+      url: productUrl,
+      matchedSnippet: priceRaw,
+    };
+  }
+
+  function logNullRates(cards) {
+    if (!cards.length) return;
+    const fields = ["rating", "reviewCount", "boughtLastMonth", "deliveryText"];
+    const rates = {};
+    for (const f of fields) {
+      const missing = cards.filter((c) => c[f] === null || c[f] === undefined).length;
+      rates[f] = Number((missing / cards.length).toFixed(2));
+    }
+    try { console.info("[Webx Compare] extraction null-rates:", JSON.stringify(rates)); } catch (_e) {}
+  }
+
   function extractListingCards(maxCards = 60) {
     const priceRe = /(?:US\$|\$|£|€|₹|¥|Rs\.?\s?|INR\s?)\s?\d[\d.,]*/i;
-    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?)/i;
+    const ratingRe = /(\d(?:\.\d)?)\s*(?:\/\s*5|out of 5|stars?|\u2605)/i;
     const reviewsRe = /\b(\d[\d,]*)\s*(?:reviews?|ratings?)\b/i;
+
+    // 1. Amazon & Flipkart structured search-result cards first
+    const structuredSelectors = [
+      "[data-component-type='s-search-result']",
+      "[data-id] .tUxRFH",
+      "[data-id] .slAVV4",
+      "div[data-id]",
+    ];
+    for (const sel of structuredSelectors) {
+      const nodes = Array.from(document.querySelectorAll(sel)).filter((el) => isVisible(el));
+      if (nodes.length >= 2) {
+        const cards = [];
+        const els = [];
+        for (const node of nodes.slice(0, maxCards)) {
+          const item = extractCardQuality(node, cards.length, priceRe, ratingRe, reviewsRe);
+          if (item) {
+            els.push(node);
+            cards.push(item);
+          }
+        }
+        if (cards.length >= 2) {
+          lastCardElements = els;
+          logNullRates(cards);
+          return cards;
+        }
+      }
+    }
+
+    // 2. Generic sibling-group fallback
     let best = [];
     let bestEls = [];
 
@@ -1968,39 +2117,11 @@
         const cards = [];
         const els = [];
         for (const card of siblings.slice(0, maxCards)) {
-          const txt = clampText(card.innerText || card.textContent || "", 400);
-          const pm = txt.match(priceRe);
-          if (!pm) continue;
-          const parsed = parsePrice(pm[0], metaCurrency());
-          if (!parsed) continue;
-          const heading = card.querySelector("h1, h2, h3, h4, a[title], a");
-          const title = clampText(
-            (heading && (heading.getAttribute("title") || heading.innerText || heading.textContent)) || txt,
-            140
-          );
-          if (!title) continue;
-          const rm = txt.match(ratingRe);
-          const revm = txt.match(reviewsRe);
-          const img = card.querySelector("img");
-          const cardIdx = cards.length;
-          els.push(card);
-          cards.push({
-            cardIdx,
-            title,
-            name: title,
-            price: parsed.display,
-            priceValue: Number(parsed.value.toFixed(2)),
-            currency: parsed.currency,
-            availability: parseAvailability(txt),
-            rating: rm ? Number.parseFloat(rm[1]) : null,
-            reviewCount: revm ? Number.parseInt(revm[1].replace(/,/g, ""), 10) : null,
-            image: img ? img.getAttribute("src") || img.getAttribute("data-src") || "" : "",
-            tier: "listing",
-            confidence: "medium",
-            method: "listing-card",
-            url: location.href,
-            matchedSnippet: pm[0],
-          });
+          const item = extractCardQuality(card, cards.length, priceRe, ratingRe, reviewsRe);
+          if (item) {
+            els.push(card);
+            cards.push(item);
+          }
         }
         if (cards.length >= 2 && cards.length > best.length) {
           best = cards;
@@ -2009,6 +2130,7 @@
       }
     }
     lastCardElements = bestEls;
+    logNullRates(best);
     return best;
   }
 
@@ -3234,7 +3356,10 @@
         return { ok: true, direction: dir };
       }
       case "page:extractText": {
-        const text = extractReadablePageText(6000);
+        const nd = window.__webxNarratedDiagram;
+        const text = (nd && typeof nd.extractCleanContentText === "function")
+          ? (nd.extractCleanContentText(6000) || extractReadablePageText(6000))
+          : extractReadablePageText(6000);
         return { ok: true, title: clampText(document.title || "", 140), url: location.href, text };
       }
       case "skill:guideStep": {

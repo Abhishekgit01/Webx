@@ -15,10 +15,20 @@ from typing import Any, Callable
 from webx.pii import redact_pii
 from webx.voice_router import LANGUAGE_NAMES, resolve_lang_code
 
-_KEY_FACT_RE = re.compile(r"(?:₹|Rs\.?|\$)\s?[\d,]+(?:\.\d+)?(?:/\w+)?|\b\d+(?:\.\d+)?%|\b[A-Z][a-zA-Z0-9-]{3,}\b")
+_KEY_FACT_RE = re.compile(
+    r"(?:₹|Rs\.?|US\$|\$|€|£)\s?[\d,]+(?:\.\d+)?(?:/\w+)?"
+    r"|\b\d+(?:\.\d+)?\s?(?:%|M☉|kg|km|ms|s|Hz|GHz|GB|MB|TB|px|days?|months?|years?)\b"
+    r"|\b\d+-(?:day|month|year|step|bit|core)\b"
+    r"|\b[A-Z]{2,6}\b"
+)
+_DEFINED_TERM_RE = re.compile(
+    r"\b(?:event horizon|general relativity|hawking radiation|spacetime|singularity|"
+    r"auto[- ]?renew(?:al)?|cancellation fee|early termination|annual commitment)\b",
+    re.IGNORECASE,
+)
 
 
-def _ollama_chat(prompt: str, *, model: str = "bonsai-2:4b", timeout: float = 5.0) -> str:
+def _ollama_chat(prompt: str, *, model: str = "bonsai-2:4b", timeout: float = 3.2) -> str:
     payload = {
         "model": model,
         "think": False,
@@ -64,34 +74,45 @@ def _extract_anchor_quote(sentence: str) -> str:
 
 def _extract_highlights(sentence: str, title: str = "") -> list[str]:
     hits: list[str] = []
-    for m in _KEY_FACT_RE.findall(sentence):
-        clean = m.strip(".,;:()")
-        if clean and clean not in hits:
-            hits.append(clean)
-        if len(hits) >= 3:
-            break
+    for rx in (_KEY_FACT_RE, _DEFINED_TERM_RE):
+        for m in rx.findall(sentence):
+            clean = str(m).strip(".,;:()")
+            if clean and clean.lower() not in {h.lower() for h in hits}:
+                hits.append(clean)
+            if len(hits) >= 3:
+                return hits[:3]
     if not hits and title:
         hits.append(title.split(" - ")[0][:28])
     return hits[:3]
 
 
 def _fallback_beats(text: str, title: str, lang: str) -> list[dict[str, Any]]:
-    clean = " ".join(str(text or "").split())
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean) if len(s.strip()) >= 20]
-    if not sents:
-        sents = [clean[:240] or title or "Page overview."]
+    raw_paras = [p.strip() for p in re.split(r"\n{2,}", str(text or "")) if len(p.strip()) >= 20]
+    lead_block = raw_paras[0] if raw_paras else str(text or "")
+    lead_clean = " ".join(lead_block.split())
+    lead_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", lead_clean) if len(s.strip()) >= 20]
 
-    # Pick up to 4 evenly distributed sentences
-    if len(sents) <= 4:
-        picked = sents
-    else:
-        idxs = [0, len(sents) // 3, (2 * len(sents)) // 3, len(sents) - 1]
-        picked = []
-        seen_idx: set[int] = set()
-        for ix in idxs:
-            if ix not in seen_idx:
-                seen_idx.add(ix)
-                picked.append(sents[ix])
+    clean_all = " ".join(str(text or "").split())
+    all_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean_all) if len(s.strip()) >= 20]
+    if not all_sents:
+        all_sents = [clean_all[:240] or title or "Page overview."]
+
+    # Lead sentence + top section intros + Takeaway from the end of the lead section (never mid-article trivia)
+    lead_window = lead_sents if len(lead_sents) >= 2 else all_sents[:4]
+    takeaway = lead_window[-1]
+    picked: list[str] = [lead_window[0]]
+    for p in raw_paras[1:3]:
+        p_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", " ".join(p.split())) if len(s.strip()) >= 20]
+        if p_sents and p_sents[0] not in picked and p_sents[0] != takeaway:
+            picked.append(p_sents[0])
+    if len(picked) < 3:
+        for s in lead_window[1:-1]:
+            if s not in picked and s != takeaway:
+                picked.append(s)
+            if len(picked) >= 3:
+                break
+    if takeaway not in picked:
+        picked.append(takeaway)
 
     en_labels = ["Overview", "Key Mechanism", "Important Catch", "Takeaway"]
     kn_labels = ["ಪರಿಚಯ", "ಮುಖ್ಯ ಅಂಶ", "ಗಮನಿಸಬೇಕಾದ ಅಂಶ", "ಸಾರಾಂಶ"]

@@ -111,6 +111,142 @@
     }
   }
 
+  const CHROME_CONTAINER_SELECTOR = 'nav, header, footer, aside, [role="navigation"], .toc, #toc, .vector-toc, [aria-hidden="true"], .mw-editsection, script, style, noscript, template';
+  const UI_VERB_RE = /^(?:jump\s+to\b|toggle\b|hide\b|show\b|log\s*in\b|sign\s*in\b|create\s+account\b|skip\s+to\b|menu\b|contents\b|edit\b|view\s+history\b|read\s+view\b|close\b|open\s+menu\b)/i;
+  const BOILERPLATE_HEADING_RE = /^(?:references|external\s+links|see\s+also|notes|further\s+reading|bibliography|citations|sources|contents|navigation|footnotes)$/i;
+
+  function isChromeNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (typeof el.closest === "function" && el.closest(CHROME_CONTAINER_SELECTOR)) return true;
+    const text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+    if (!text) return true;
+    if (el.querySelectorAll) {
+      const interactive = el.querySelectorAll("a, button");
+      if (interactive.length > 0) {
+        let interactiveLen = 0;
+        for (const item of interactive) interactiveLen += String(item.textContent || "").trim().length;
+        if (interactiveLen / Math.max(1, text.length) >= 0.7 && text.length < 240) return true;
+      }
+    }
+    return false;
+  }
+
+  function isUiVerbLine(line) {
+    const s = String(line || "").replace(/\s+/g, " ").trim();
+    if (!s) return true;
+    if (UI_VERB_RE.test(s)) return true;
+    if (/^toggle\s+.+\s+subsection$/i.test(s)) return true;
+    return false;
+  }
+
+  function getMainContentRoot() {
+    const selectors = [
+      "#mw-content-text .mw-parser-output",
+      "#mw-content-text",
+      "main",
+      "article",
+      '[role="main"]',
+      "#content",
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el && !isChromeNode(el) && String(el.innerText || el.textContent || "").trim().length >= 80) {
+        return el;
+      }
+    }
+    const candidates = Array.from(document.querySelectorAll("section, div"));
+    let best = document.body || document.documentElement;
+    let bestLen = 0;
+    for (const el of candidates) {
+      if (isChromeNode(el)) continue;
+      const len = String(el.innerText || el.textContent || "").trim().length;
+      if (len > bestLen) {
+        bestLen = len;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function extractCleanContentText(maxChars = 3500) {
+    const contentRoot = getMainContentRoot();
+    if (!contentRoot) return "";
+    const blocks = Array.from(contentRoot.querySelectorAll("p, h1, h2, h3, li"));
+    const out = [];
+    let total = 0;
+    for (const b of blocks) {
+      if (isChromeNode(b)) continue;
+      const txt = String(b.innerText || b.textContent || "").replace(/\s+/g, " ").trim();
+      if (txt.length < 15 || isUiVerbLine(txt)) continue;
+      if (out.includes(txt)) continue;
+      out.push(txt);
+      total += txt.length + 1;
+      if (total >= maxChars) break;
+    }
+    if (!out.length) {
+      return String(contentRoot.innerText || contentRoot.textContent || "").replace(/\s+/g, " ").trim().slice(0, maxChars);
+    }
+    return out.join("\n").slice(0, maxChars);
+  }
+
+  function extractContentHeadings(maxCount = 7) {
+    const contentRoot = getMainContentRoot();
+    if (!contentRoot) return [];
+    const h2s = Array.from(contentRoot.querySelectorAll("h2"));
+    const seen = new Set();
+    const results = [];
+    for (const h2 of h2s) {
+      if (isChromeNode(h2)) continue;
+      const rawHeading = String(h2.innerText || h2.textContent || "").replace(/\[edit\]/gi, "").replace(/\s+/g, " ").trim();
+      if (!rawHeading || rawHeading.length < 2) continue;
+      if (isUiVerbLine(rawHeading) || BOILERPLATE_HEADING_RE.test(rawHeading)) continue;
+      const key = rawHeading.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      let quote = "";
+      let sib = h2.nextElementSibling;
+      // Wikipedia wraps h2 in .mw-heading; walk parent's sibling if needed
+      if (!sib && h2.parentElement && h2.parentElement !== contentRoot && /heading/i.test(h2.parentElement.className || "")) {
+        sib = h2.parentElement.nextElementSibling;
+      }
+      for (let steps = 0; sib && steps < 6; steps += 1, sib = sib.nextElementSibling) {
+        if (sib.tagName === "H2") break;
+        if (isChromeNode(sib)) continue;
+        const pTxt = String(sib.innerText || sib.textContent || "").replace(/\s+/g, " ").trim();
+        if (pTxt.length >= 25 && !isUiVerbLine(pTxt)) {
+          quote = pTxt.slice(0, 180);
+          break;
+        }
+      }
+      results.push({ heading: rawHeading.slice(0, 60), quote: quote || rawHeading.slice(0, 180) });
+      if (results.length >= maxCount) break;
+    }
+    return results;
+  }
+
+  function measureStickyHeaderBottom() {
+    let maxBottom = 0;
+    try {
+      const els = document.querySelectorAll("header, nav, [role='banner'], div, section");
+      const limit = Math.min(els.length, 160);
+      for (let i = 0; i < limit; i += 1) {
+        const el = els[i];
+        if (!el || (el.closest && el.closest("[data-webx-lens-host],[data-webx-host],[data-webx-cinema-host]"))) continue;
+        const cs = root.getComputedStyle ? root.getComputedStyle(el) : null;
+        if (!cs || (cs.position !== "fixed" && cs.position !== "sticky")) continue;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!r || r.width < 200 || r.height <= 0) continue;
+        if (r.top <= 20 && r.bottom > 0 && r.bottom < 220) {
+          maxBottom = Math.max(maxBottom, r.bottom);
+        }
+      }
+    } catch (_e) {}
+    return maxBottom;
+  }
+
+  root.__webxGetMainContentRoot = getMainContentRoot;
+
   function findAndLocateQuote(quote) {
     if (!quote) return false;
     const q = String(quote).trim().toLowerCase();
@@ -349,10 +485,12 @@
     if (!canvas) return { ok: false, errors: ["LensCanvas unavailable"] };
 
     const layout = computeLayout(diagram);
+    const headerBottom = measureStickyHeaderBottom();
+    const topPx = Math.max(14, Math.ceil(headerBottom + 12));
     const card = document.createElement("section");
     card.setAttribute("role", "region");
     card.setAttribute("aria-label", diagram.title);
-    card.style.cssText = "position:fixed;top:14px;left:50%;transform:translateX(-50%);width:min(880px,calc(100vw - 28px));max-height:70vh;overflow:auto;background:rgba(15,23,42,0.95);color:#f8fafc;border:1px solid rgba(16,185,129,0.45);border-radius:14px;padding:14px 16px;font:500 13px/1.4 system-ui,sans-serif;pointer-events:auto;box-shadow:0 18px 48px rgba(0,0,0,0.45);";
+    card.style.cssText = `position:fixed;top:${topPx}px;left:50%;transform:translateX(-50%);width:min(880px,calc(100vw - 28px));max-height:calc(100vh - ${topPx + 90}px);overflow:auto;background:rgba(15,23,42,0.98);color:#f8fafc;border:1px solid rgba(16,185,129,0.5);border-radius:14px;padding:14px 16px;font:500 13px/1.4 system-ui,sans-serif;pointer-events:auto;box-shadow:0 18px 48px rgba(0,0,0,0.55);`;
 
     // Header
     const hdr = document.createElement("div");
@@ -587,7 +725,33 @@
       return { type: "lifecycle", title: `Terms Timeline: ${title}`.slice(0, 80), lang: langClean, nodes, edges, narration };
     }
 
-    const lines = text.split(/\n+/).map((s) => s.trim()).filter((s) => s.length >= 10 && s.length <= 160).slice(0, 6);
+    const headingItems = Array.isArray(pageContext && pageContext.headings) && pageContext.headings.length
+      ? pageContext.headings
+      : extractContentHeadings(7);
+
+    if (headingItems.length >= 2) {
+      const picked = headingItems.slice(0, 7);
+      const nodes = picked.map((item, idx) => ({
+        id: `n${idx + 1}`,
+        label: String(item.heading || "").slice(0, 26),
+        kind: idx === 0 ? "start" : (idx === picked.length - 1 ? "end" : "step"),
+        quote: String(item.quote || item.heading || "").slice(0, 180),
+      }));
+      const edges = nodes.slice(1).map((n, idx) => ({ from: nodes[idx].id, to: n.id, style: "normal" }));
+      const narration = nodes.map((n, idx) => ({
+        voice: idx % 2 === 0 ? "juno" : "mira",
+        text: `${picked[idx].heading}: ${String(picked[idx].quote || "").slice(0, 120)}.`,
+        focus_nodes: [n.id],
+        focus_edges: [],
+      }));
+      return { type: "workflow", title: title || "Process Overview", lang: langClean, nodes, edges, narration };
+    }
+
+    const lines = text
+      .split(/\n+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 10 && s.length <= 160 && !isUiVerbLine(s))
+      .slice(0, 6);
     const chunks = lines.length >= 2 ? lines : [title, "Review Key Details"];
     const nodes = chunks.map((ch, idx) => ({
       id: `n${idx + 1}`,
@@ -610,7 +774,8 @@
     const pageContext = opts.pageContext || {
       title: document.title || "",
       url: root.location.href,
-      visible_text_excerpt: (document.body && document.body.innerText || "").slice(0, 3500),
+      visible_text_excerpt: extractCleanContentText(3500),
+      headings: extractContentHeadings(7),
       extracted_facts: opts.extracted_facts || [],
     };
     let diagram = null;
@@ -631,10 +796,26 @@
   }
 
   function hasProcessStructure() {
-    const text = (document.body && document.body.innerText || "").slice(0, 6000);
-    if (/\b(?:how\s+it\s+works|step\s+1|auto[- ]?renew|cancellation\s+fee|pricing)\b/i.test(text)) return true;
-    const headings = document.querySelectorAll("h1, h2, h3").length;
-    return headings >= 3;
+    const contentRoot = getMainContentRoot();
+    if (!contentRoot) return false;
+    const ols = Array.from(contentRoot.querySelectorAll("ol"));
+    for (const ol of ols) {
+      if (isChromeNode(ol)) continue;
+      const lis = Array.from(ol.children).filter((ch) => ch.tagName === "LI");
+      if (lis.length >= 3) return true;
+    }
+    const headings = Array.from(contentRoot.querySelectorAll("h1, h2, h3, h4"));
+    for (const h of headings) {
+      if (isChromeNode(h)) continue;
+      const hTxt = String(h.innerText || h.textContent || "").trim();
+      if (/\bhow\s+it\s+works\b/i.test(hTxt) || /\bstep\s+\d+\b/i.test(hTxt)) return true;
+    }
+    const cleanText = extractCleanContentText(6000);
+    if (/\bstep\s+\d+\b/i.test(cleanText)) return true;
+    if (/\b(?:auto[- ]?renew|automatically\s+renew|cancellation\s+fee|early\s+termination|annual\s+commitment|billing\s+cycle|pricing\s+tier)\b/i.test(cleanText)) {
+      return true;
+    }
+    return false;
   }
 
   root.__webxNarratedDiagram = {
@@ -645,6 +826,9 @@
     openFromPage,
     buildOfflineFallbackDiagram,
     hasProcessStructure,
+    getMainContentRoot,
+    extractCleanContentText,
+    extractContentHeadings,
     nextBeat: () => currentDiagram && playBeat(Math.min((currentDiagram.narration.length || 1) - 1, currentBeatIdx + 1)),
     prevBeat: () => currentDiagram && playBeat(Math.max(0, currentBeatIdx - 1)),
     findAndLocateQuote,
