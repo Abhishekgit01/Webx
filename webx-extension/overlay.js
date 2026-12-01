@@ -2714,7 +2714,7 @@
       } else if (kind === "shopping_prices" || kind === "shopping" || priceCount >= 2) {
         obsText = `${priceCount} prices found`;
         chips = [
-          { label: "True-Cost X-Ray", intent: "unit_price", primary: true },
+          { label: "Price Audit", intent: "unit_price", primary: true },
           { label: "Compare Tabs", intent: "compare_tabs", primary: false },
         ];
         ambientState.collapsed = false;
@@ -3715,29 +3715,86 @@
 
       const memConflicts = Array.isArray(remote.memory_contradictions) ? remote.memory_contradictions : [];
       const finePrints = Array.isArray(remote.fine_print_traps) ? remote.fine_print_traps : [];
+      const findAnchor = (window.__webxXrayScanner && typeof window.__webxXrayScanner.findAnchorForText === "function")
+        ? window.__webxXrayScanner.findAnchorForText
+        : () => null;
 
-      memConflicts.forEach((mc, idx) => {
-        canvas.pinToElement({ left: 24, top: 72 + idx * 78, width: 160, height: 24 }, {
-          color: "purple",
-          badge: "MEMORY",
-          title: mc.title || "Memory Contradiction",
-          detail: mc.detail || "",
-        });
+      const unanchoredFindings = [];
+      memConflicts.forEach((mc) => {
+        const hit = findAnchor(mc.quote || mc.detail || mc.title);
+        if (hit) {
+          canvas.pinToElement(hit.element || hit.rect, {
+            color: "purple",
+            badge: "MEMORY",
+            title: mc.title || "Memory Contradiction",
+            detail: mc.detail || "",
+          });
+        } else {
+          unanchoredFindings.push({ color: "purple", badge: "MEMORY", title: mc.title || "Memory Contradiction", detail: mc.detail || "" });
+        }
       });
 
-      if (!(scan.darkPatterns || []).length) {
-        finePrints.forEach((fp, idx) => {
-          canvas.pinToElement({ left: 24, top: 72 + (memConflicts.length + idx) * 78, width: 160, height: 24 }, {
+      const extraFinePrints = [];
+      const domDetailsLower = (scan.darkPatterns || []).map((d) => String(d.detail || "").toLowerCase());
+      finePrints.forEach((fp) => {
+        const fpLow = String(fp.detail || "").toLowerCase().slice(0, 32);
+        const alreadyInDom = fpLow && domDetailsLower.some((d) => d.includes(fpLow) || fpLow.includes(d.slice(0, 24)));
+        if (alreadyInDom) return;
+        extraFinePrints.push(fp);
+        const hit = findAnchor(fp.quote || fp.detail || fp.title);
+        if (hit) {
+          canvas.pinToElement(hit.element || hit.rect, {
             color: "amber",
             badge: "FINE PRINT",
             title: fp.title || "Fine-Print Trap",
             detail: fp.detail || "",
           });
-        });
+        } else {
+          unanchoredFindings.push({ color: "amber", badge: "FINE PRINT", title: fp.title || "Fine-Print Trap", detail: fp.detail || "" });
+        }
+      });
+
+      if (unanchoredFindings.length && typeof canvas.mountCard === "function") {
+        const card = document.createElement("section");
+        card.className = "lens-panel";
+        card.style.position = "fixed";
+        card.style.top = "66px";
+        card.style.left = "50%";
+        card.style.transform = "translateX(-50%)";
+        card.style.width = "min(440px, calc(100vw - 32px))";
+        card.style.pointerEvents = "auto";
+        const detailsEl = document.createElement("details");
+        detailsEl.open = true;
+        const summaryEl = document.createElement("summary");
+        summaryEl.style.cursor = "pointer";
+        summaryEl.style.fontWeight = "700";
+        summaryEl.style.fontSize = "12px";
+        summaryEl.textContent = `X-Ray Findings (${unanchoredFindings.length})`;
+        detailsEl.appendChild(summaryEl);
+        const listEl = document.createElement("div");
+        listEl.style.display = "flex";
+        listEl.style.flexDirection = "column";
+        listEl.style.gap = "6px";
+        listEl.style.marginTop = "8px";
+        for (const item of unanchoredFindings) {
+          const row = document.createElement("div");
+          row.style.fontSize = "12px";
+          row.style.padding = "6px 8px";
+          row.style.borderRadius = "8px";
+          row.style.background = item.color === "purple" ? "rgba(124, 58, 237, 0.14)" : "rgba(217, 119, 6, 0.14)";
+          const b = document.createElement("strong");
+          b.textContent = `[${item.badge}] ${item.title}: `;
+          row.appendChild(b);
+          row.appendChild(document.createTextNode(item.detail));
+          listEl.appendChild(row);
+        }
+        detailsEl.appendChild(listEl);
+        card.appendChild(detailsEl);
+        canvas.mountCard("xray-findings", card);
       }
 
       const trapCount = (scan.traps || []).length;
-      const dpCount = (scan.darkPatterns || []).length + (!(scan.darkPatterns || []).length ? finePrints.length : 0);
+      const dpCount = (scan.darkPatterns || []).length + extraFinePrints.length;
       const memCount = memConflicts.length;
       const total = trapCount + dpCount + memCount;
 

@@ -96,3 +96,37 @@ def test_bridge_xray_analyze_endpoint(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_xray_adobe_terms_regression_and_cross_tab_conflict(tmp_path):
+    store = LocalMemoryStore(db_path=tmp_path / "adobe_mem.db")
+    store.record(
+        url="https://compare.example.com/creative-plans",
+        title="Creative Suite Comparison",
+        domain="compare.example.com",
+        kind="shopping",
+        summary="Monthly creative subscription ₹398.99/mo with free cancellation anytime.",
+        prices=["₹398.99"],
+    )
+
+    adobe_body = (
+        "Special Offer Terms. Offer starts at ₹398.99/mo for the first year, then your subscription will "
+        "automatically renew at ₹7,005.96/yr unless canceled. "
+        "Business plan jumps from ₹1,199.00/mo to ₹2,714.00/mo after the offer term. "
+        "Price subject to change at renewal. Requires a 12-month annual commitment and is non-refundable after 14 days."
+    )
+
+    # Even if LLM returns empty lists, deterministic merge must detect >= 2 Amber traps + Purple conflict
+    res = analyze_xray(
+        url="https://www.adobe.com/in/offer-terms/cc-full-special-offer.html",
+        title="Adobe Offer Terms",
+        text=adobe_body,
+        memory_store=store,
+        chat_fn=lambda _p: json.dumps({"memory_contradictions": [], "fine_print_traps": []}),
+    )
+
+    assert res["ok"] is True
+    assert len(res["fine_print_traps"]) >= 2
+    assert len(res["memory_contradictions"]) >= 1
+    combined_fp = " ".join(f["detail"].lower() for f in res["fine_print_traps"])
+    assert "automatically renew" in combined_fp or "price subject to change" in combined_fp or "12-month" in combined_fp

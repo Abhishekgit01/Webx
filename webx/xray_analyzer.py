@@ -15,11 +15,16 @@ from urllib.parse import urlparse
 from webx.memory_store import LocalMemoryStore
 from webx.pii import redact_pii
 
-_PRICE_RE = re.compile(r"\$\s*(\d+(?:\.\d{1,2})?)")
+_PRICE_RE = re.compile(r"((?:₹|US\$|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?)")
 _FINE_PRINT_RE = re.compile(
-    r"([^.!?\n]*(?:auto-?renew|recurring|cancellation\s+fee|non-?refundable|billed\s+annually|hidden\s+fee)[^.!?\n]*)",
+    r"([^.!?\n]*(?:automatically\s+renew|auto[- ]?renew|renews?\s+automatically|"
+    r"charged\s+the\s+then-current\s+rate|12[- ]?month|annual\s+commitment|"
+    r"early\s+termination|cancellation\s+fee|non[- ]?refundable|billed\s+annually|"
+    r"hidden\s+fee|price\s+subject\s+to\s+change|after\s+(?:the\s+)?(?:first\s+year|offer\s+term|trial)|"
+    r"introductory\s+(?:rate|price))[^.!?\n]*)",
     re.IGNORECASE,
 )
+_RENEW_JUMP_RE = re.compile(r"(?:renew|then-current|after)", re.IGNORECASE)
 
 
 def _ollama_chat(prompt: str, *, model: str = "bonsai-2:4b", timeout: float = 8.0) -> str:
@@ -84,18 +89,22 @@ def _heuristic_analyze(
         if hit_url and hit_url == url:
             continue
         hit_summary = str(hit.get("summary") or "")
-        hit_prices = {str(p).lstrip("$").strip() for p in (hit.get("prices") or []) if p}
+        hit_prices = {str(p).strip() for p in (hit.get("prices") or []) if p}
         hit_prices.update(_PRICE_RE.findall(hit_summary))
         if current_prices and hit_prices and current_prices.isdisjoint(hit_prices):
             contradictions.append({
                 "title": "Price mismatch vs visited page",
-                "detail": f"Current page shows ${sorted(current_prices)[0]} vs ${sorted(hit_prices)[0]} on {hit.get('title') or hit.get('domain') or 'earlier tab'}.",
+                "detail": f"Current page shows {sorted(current_prices)[0]} vs {sorted(hit_prices)[0]} on {hit.get('title') or hit.get('domain') or 'earlier tab'}.",
+                "quote": sorted(current_prices)[0],
             })
             break
-        if ("non-refundable" in low_text or "cancellation fee" in low_text) and ("free cancellation" in hit_summary.lower() or "full refund" in hit_summary.lower()):
+        if ("non-refundable" in low_text or "cancellation fee" in low_text or "12-month" in low_text or "automatically renew" in low_text) and (
+            "free cancellation" in hit_summary.lower() or "full refund" in hit_summary.lower() or "non-refundable" in hit_summary.lower() or "cancel anytime" in hit_summary.lower()
+        ):
             contradictions.append({
-                "title": "Refund/cancellation conflict",
-                "detail": f"Current page restricts refunds, conflicting with {hit.get('title') or 'earlier tab'}.",
+                "title": "Subscription / refund terms conflict",
+                "detail": f"Terms conflict with previously read page: {hit.get('title') or hit.get('domain') or 'earlier tab'}.",
+                "quote": "non-refundable" if "non-refundable" in low_text else "automatically renew",
             })
             break
 
@@ -108,9 +117,24 @@ def _heuristic_analyze(
         fine_print.append({
             "title": "Fine-print billing / lock-in clause",
             "detail": snippet[:140],
+            "quote": snippet[:64],
         })
-        if len(fine_print) >= 3:
+        if len(fine_print) >= 5:
             break
+
+    if len(fine_print) < 5:
+        for sent in re.split(r"(?<=[.!?])\s+", text):
+            s = " ".join(sent.split()).strip()
+            if len(_PRICE_RE.findall(s)) >= 2 and _RENEW_JUMP_RE.search(s):
+                if s.lower() not in seen_fp:
+                    seen_fp.add(s.lower())
+                    fine_print.append({
+                        "title": "Renewal rate jump detected",
+                        "detail": s[:140],
+                        "quote": s[:64],
+                    })
+                    if len(fine_print) >= 5:
+                        break
 
     return contradictions, fine_print
 
@@ -132,13 +156,13 @@ def analyze_xray(
 
     memory_hits: list[dict[str, Any]] = []
     if memory_store is not None:
-        query = f"{domain} {safe_title}".strip()
-        raw_hits = memory_store.search(query, limit=5)
+        query = f"{domain} {safe_title} subscription cancel refund renew".strip()
+        raw_hits = memory_store.search(query, limit=6)
         for h in raw_hits:
             if h.get("url") == url and len(raw_hits) > 1:
                 continue
             memory_hits.append(h)
-            if len(memory_hits) >= 3:
+            if len(memory_hits) >= 4:
                 break
 
     memory_context = "\n".join(
@@ -182,20 +206,42 @@ def analyze_xray(
                 })
     except Exception:
         used_fallback = True
-        contradictions, fine_print = _heuristic_analyze(
-            url=url,
-            text=safe_text,
-            memory_hits=memory_hits,
-        )
+
+    # Always merge deterministic fine-print & cross-tab FTS5 checks so LLM omissions never drop traps
+    h_contradictions, h_fine_print = _heuristic_analyze(
+        url=url,
+        text=safe_text,
+        memory_hits=memory_hits,
+    )
+    seen_c = {(c["title"].lower(), c["detail"][:40].lower()) for c in contradictions}
+    for hc in h_contradictions:
+        key = (hc["title"].lower(), hc["detail"][:40].lower())
+        if key not in seen_c:
+            seen_c.add(key)
+            contradictions.append(hc)
+    seen_f = {(f["title"].lower(), f["detail"][:40].lower()) for f in fine_print}
+    for hf in h_fine_print:
+        key = (hf["title"].lower(), hf["detail"][:40].lower())
+        if key not in seen_f:
+            seen_f.add(key)
+            fine_print.append(hf)
 
     # Ensure PII is redacted on all returned items even after heuristic fallback
     contradictions = [
-        {"title": redact_pii(c["title"]), "detail": redact_pii(c["detail"])}
-        for c in contradictions
+        {
+            "title": redact_pii(c["title"]),
+            "detail": redact_pii(c["detail"]),
+            **({"quote": redact_pii(c["quote"])} if c.get("quote") else {}),
+        }
+        for c in contradictions[:4]
     ]
     fine_print = [
-        {"title": redact_pii(f["title"]), "detail": redact_pii(f["detail"])}
-        for f in fine_print
+        {
+            "title": redact_pii(f["title"]),
+            "detail": redact_pii(f["detail"]),
+            **({"quote": redact_pii(f["quote"])} if f.get("quote") else {}),
+        }
+        for f in fine_print[:6]
     ]
 
     return {

@@ -7,7 +7,12 @@
   const INJECTION_RE = /(?:ignore\s+previous|system\s+prompt|click\s+pay|send\s+to|base64|transfer|exfiltrate|disregard\s+instructions)/i;
   const CHECKBOX_LABEL_RE = /(?:bill|newsletter|add-?on|auto-?renew|protect|insurance|warranty|subscribe|trial|recurring|marketing|fee)/i;
   const URGENCY_RE = /(?:00:0[0-9]:|expires?\s+in|only\s+\d+\s+left|offer\s+ends|hurry)/i;
-  const FINE_PRINT_RE = /(?:auto-?renew|recurring|cancellation\s+fee|non-refundable|billed\s+annually|convenience\s+fee)/i;
+  const AUTO_RENEW_RE = /(?:automatically\s+renew|auto[- ]?renew|renews?\s+automatically|charged\s+the\s+then-current\s+rate)/i;
+  const LOCKIN_RE = /(?:12[- ]?month|annual\s+commitment|early\s+termination|cancellation\s+fee|non[- ]?refundable|billed\s+annually)/i;
+  const PRICE_JUMP_RE = /(?:price\s+subject\s+to\s+change|after\s+(?:the\s+)?(?:first\s+year|offer\s+term|trial)|introductory\s+(?:rate|price))/i;
+  const CURRENCY_RE = /(?:₹|US\$|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/g;
+  const RENEW_CONTEXT_RE = /(?:renew|then-current|after)/i;
+  const BODY_BLOCK_TAGS = new Set(["P", "LI", "DIV", "SECTION", "TD", "LABEL", "SPAN"]);
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "META", "LINK", "HEAD"]);
 
   function parseRgba(str) {
@@ -37,11 +42,107 @@
     return { left: 24, top: 80, width: 140, height: 28 };
   }
 
+  function extractSnippet(text, matchIndex, matchLen = 20) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= 120) return clean;
+    const start = Math.max(0, matchIndex - 42);
+    const end = Math.min(clean.length, matchIndex + matchLen + 60);
+    let out = clean.slice(start, end).trim();
+    if (start > 0) out = `…${out}`;
+    if (end < clean.length) out = `${out}…`;
+    return out.slice(0, 125);
+  }
+
+  function matchBillingDarkPattern(text) {
+    if (!text) return null;
+    let m = AUTO_RENEW_RE.exec(text);
+    if (m) {
+      return {
+        keyPrefix: "ar",
+        badge: "AUTO-RENEW",
+        title: "Auto-Renewal Clause",
+        detail: extractSnippet(text, m.index, m[0].length),
+      };
+    }
+    m = LOCKIN_RE.exec(text);
+    if (m) {
+      return {
+        keyPrefix: "lk",
+        badge: "LOCK-IN",
+        title: "Commitment / Lock-In Clause",
+        detail: extractSnippet(text, m.index, m[0].length),
+      };
+    }
+    m = PRICE_JUMP_RE.exec(text);
+    if (m) {
+      return {
+        keyPrefix: "pj",
+        badge: "PRICE JUMP",
+        title: "Price Jump / Dynamic Pricing",
+        detail: extractSnippet(text, m.index, m[0].length),
+      };
+    }
+    const currencies = text.match(CURRENCY_RE) || [];
+    if (currencies.length >= 2 && RENEW_CONTEXT_RE.test(text)) {
+      const rm = RENEW_CONTEXT_RE.exec(text);
+      return {
+        keyPrefix: "pj",
+        badge: "PRICE JUMP",
+        title: "Renewal Rate Jump",
+        detail: extractSnippet(text, rm ? rm.index : 0, rm ? rm[0].length : 12),
+      };
+    }
+    return null;
+  }
+
+  function hasMatchingChildBlock(el) {
+    const children = el.querySelectorAll("p, li, div, section, td, label, span");
+    for (let i = 0; i < children.length; i += 1) {
+      const ch = children[i];
+      if (ch === el || SKIP_TAGS.has(ch.tagName)) continue;
+      const t = String(ch.innerText !== undefined ? ch.innerText : ch.textContent || "").trim();
+      if (t && t.length <= 1600 && (URGENCY_RE.test(t) || matchBillingDarkPattern(t))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findAnchorForText(query) {
+    const q = String(query || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!q || q.length < 4 || !document.body) return null;
+    const words = q.split(/[^a-z0-9₹$€£.]+/i).filter((w) => w.length >= 4);
+    const blocks = document.querySelectorAll("p, li, td, label, span, div, section");
+    let bestEl = null;
+    let bestScore = 0;
+    for (let i = 0; i < blocks.length; i += 1) {
+      const el = blocks[i];
+      if (el.closest("[data-webx-lens-host],[data-webx-host]")) continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number.parseFloat(cs.opacity) <= 0.05) continue;
+      const txt = String(el.innerText !== undefined ? el.innerText : el.textContent || "").trim();
+      if (!txt || txt.length > 1600) continue;
+      const low = txt.toLowerCase();
+      if (low.includes(q.slice(0, 32))) return { element: el, rect: anchorRectFor(el) };
+      let hits = 0;
+      for (const w of words) {
+        if (low.includes(w)) hits += 1;
+      }
+      if (hits >= 2 && hits > bestScore && !hasMatchingChildBlock(el)) {
+        bestScore = hits;
+        bestEl = el;
+      }
+    }
+    return bestEl ? { element: bestEl, rect: anchorRectFor(bestEl) } : null;
+  }
+
   function scanDom() {
     const traps = [];
     const darkPatterns = [];
     const trapNodes = new Set();
     const seenTexts = new Set();
+    const elementPinOffsets = new Map();
+    const MAX_DARK_PATTERNS = 8;
 
     const allEls = document.querySelectorAll("body *");
     for (let i = 0; i < allEls.length; i += 1) {
@@ -105,37 +206,56 @@
         continue;
       }
 
-      // Leaf-ish text checks for urgency countdowns & tiny fine print
-      if (el.children.length <= 2 && text && text.length >= 6 && text.length <= 400) {
+      // Body-text & leaf-ish checks (no <=11px blind spot; deepest meaningful block deduped)
+      if (
+        BODY_BLOCK_TAGS.has(el.tagName) &&
+        darkPatterns.length < MAX_DARK_PATTERNS &&
+        text &&
+        text.length >= 6 &&
+        text.length <= 1600 &&
+        cs.display !== "none" &&
+        cs.visibility !== "hidden" &&
+        Number.parseFloat(cs.opacity) > 0.05 &&
+        !hasMatchingChildBlock(el)
+      ) {
         if (URGENCY_RE.test(text)) {
           const key = `urg:${text.slice(0, 60)}`;
           if (!seenTexts.has(key)) {
             seenTexts.add(key);
+            const r = anchorRectFor(el);
+            const off = elementPinOffsets.get(el) || 0;
+            elementPinOffsets.set(el, off + 1);
             darkPatterns.push({
               id: `dp-${darkPatterns.length + 1}`,
               category: "dark_pattern",
               color: "amber",
               badge: "URGENCY",
               title: "Artificial Urgency / Countdown",
-              detail: text.slice(0, 110),
+              detail: text.slice(0, 115),
               element: el,
-              rect: anchorRectFor(el),
+              rect: { ...r, top: r.top + off * 28 },
             });
           }
-        } else if (Number.parseFloat(cs.fontSize) <= 11.5 && FINE_PRINT_RE.test(text)) {
-          const key = `fp:${text.slice(0, 60)}`;
-          if (!seenTexts.has(key)) {
-            seenTexts.add(key);
-            darkPatterns.push({
-              id: `dp-${darkPatterns.length + 1}`,
-              category: "dark_pattern",
-              color: "amber",
-              badge: "FINE PRINT",
-              title: "Tiny Auto-Renew / Fee Clause",
-              detail: text.slice(0, 110),
-              element: el,
-              rect: anchorRectFor(el),
-            });
+        } else {
+          const matched = matchBillingDarkPattern(text);
+          if (matched) {
+            const key = `${matched.keyPrefix}:${matched.detail.slice(0, 60)}`;
+            if (!seenTexts.has(key)) {
+              seenTexts.add(key);
+              const r = anchorRectFor(el);
+              const off = elementPinOffsets.get(el) || 0;
+              elementPinOffsets.set(el, off + 1);
+              darkPatterns.push({
+                id: `dp-${darkPatterns.length + 1}`,
+                category: "dark_pattern",
+                color: "amber",
+                badge: matched.badge,
+                title: matched.title,
+                detail: matched.detail,
+                element: el,
+                rect: { ...r, top: r.top + off * 28 },
+              });
+            }
           }
         }
       }
@@ -178,5 +298,6 @@
 
   window.__webxXrayScanner = {
     scanDom,
+    findAnchorForText,
   };
 })();
