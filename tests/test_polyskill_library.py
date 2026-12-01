@@ -40,16 +40,24 @@ class _MultiDomainHandler(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
         p = u.path
 
-        # --- Video fixture ---
+        # --- Video fixture (exact yt-searchbox + SPA + Sponsored + Shorts shelf) ---
         if p == "/yt":
             html = """<!doctype html><html><head><title>YouTube Fixture</title></head><body>
-              <form action="/yt/results" method="GET">
-                <input type="search" aria-label="Search" name="search_query" />
-                <button type="submit">Search</button>
-              </form></body></html>"""
+              <yt-searchbox>
+                <form onsubmit="event.preventDefault(); history.pushState({}, '', '/yt/results?search_query=' + encodeURIComponent(this.search_query.value)); document.getElementById('yt-res').hidden = false;">
+                  <input name="search_query" role="combobox" class="ytSearchboxComponentInput" placeholder="Search" />
+                  <button type="submit" class="ytSearchboxComponentSearchButton" aria-label="Search">Search</button>
+                </form>
+              </yt-searchbox>
+              <div id="yt-res" hidden>
+                <ytd-ad-slot-renderer><span>Sponsored</span><a id="video-title" href="/watch?v=ad1">Sponsored Ad Video</a></ytd-ad-slot-renderer>
+                <ytd-reel-shelf-renderer><a id="video-title" href="/shorts/s1">Shorts Clip</a></ytd-reel-shelf-renderer>
+                <ytd-video-renderer><a id="video-title" href="/watch?v=nn42">Neural Networks Explained Simply</a></ytd-video-renderer>
+              </div></body></html>"""
         elif p == "/yt/results":
             html = """<!doctype html><html><head><title>YouTube Results</title></head><body>
               <ytd-ad-slot-renderer><span>Sponsored</span><a id="video-title" href="/watch?v=ad1">Sponsored Ad Video</a></ytd-ad-slot-renderer>
+              <ytd-reel-shelf-renderer><a id="video-title" href="/shorts/s1">Shorts Clip</a></ytd-reel-shelf-renderer>
               <ytd-video-renderer><a id="video-title" href="/watch?v=nn42">Neural Networks Explained Simply</a></ytd-video-renderer>
             </body></html>"""
         elif p == "/watch":
@@ -58,22 +66,18 @@ class _MultiDomainHandler(BaseHTTPRequestHandler):
               <video id="movie_player" controls></video>
             </body></html>"""
 
-        # --- Docs/Wiki fixture ---
+        # --- Docs/Wiki fixture (narrow viewport collapsed toggle -> direct /wiki/ redirect) ---
         elif p == "/wiki":
             html = """<!doctype html><html><head><title>Wiki Home</title></head><body>
-              <form action="/wiki/search" method="GET">
-                <input type="search" aria-label="Search Wikipedia" name="search" />
-                <button type="submit">Search</button>
+              <a class="search-toggle" href="#search" onclick="event.preventDefault(); document.getElementById('wiki-search-box').style.display='block';">Search</a>
+              <form id="wiki-search-box" action="/wiki/Transformer_architecture" method="GET" style="display:none">
+                <input class="cdx-text-input__input" type="search" aria-label="Search Wikipedia" name="search" />
+                <button class="cdx-search-input__end-button" type="submit">Search</button>
               </form></body></html>"""
-        elif p == "/wiki/search":
-            html = """<!doctype html><html><head><title>Wiki Search</title></head><body>
-              <div class="mw-search-results">
-                <a href="/wiki/Transformer_architecture">Transformer architecture</a>
-              </div></body></html>"""
         elif p == "/wiki/Transformer_architecture":
             body_text = "A transformer is a deep learning architecture based on multi-head self-attention. " * 6
             html = f"""<!doctype html><html><head><title>Transformer architecture</title></head><body>
-              <main><h1>Transformer architecture</h1><p>{body_text}</p></main>
+              <main id="mw-content-text"><h1 id="firstHeading">Transformer architecture</h1><p>{body_text}</p></main>
             </body></html>"""
 
         # --- GitHub fixture ---
@@ -99,15 +103,15 @@ class _MultiDomainHandler(BaseHTTPRequestHandler):
               <h1>browser-use/browser-use</h1><p>Repository page</p>
             </body></html>"""
 
-        # --- Safe Form Guard fixture ---
+        # --- Safe Form Guard fixture (httpbin.org/forms/post exact bare-input markup) ---
         elif p == "/form":
-            html = """<!doctype html><html><head><title>Checkout Form</title></head><body>
-              <form action="/submitted" method="GET">
-                <label>Name <input type="text" name="customer_name" /></label>
-                <label>Note <textarea name="note"></textarea></label>
-                <label>Email <input type="email" name="email" /></label>
-                <label>Password <input type="password" name="password" /></label>
-                <button type="submit">Submit Order</button>
+            html = """<!doctype html><html><head><title>httpbin form</title></head><body>
+              <form action="/submitted" method="POST">
+                <p><label>Customer name: <input name="custname"></label></p>
+                <p><label>Telephone: <input type="tel" name="custtel"></label></p>
+                <p><label>E-mail address: <input type="email" name="custemail"></label></p>
+                <p><label>Delivery instructions: <textarea name="comments"></textarea></label></p>
+                <p><button>Submit order</button></p>
               </form></body></html>"""
         else:
             html = "<h1>404</h1>"
@@ -217,13 +221,16 @@ def test_all_new_skills_in_extension() -> None:
                     assert rg.get("ok") is True, f"github-top-repo failed: {json.dumps(rg)}"
                     assert rg["steps"][2]["id"] == "open_repo"
 
-                    # 4. safe-form-guard (intentional PolicyGate halt + Ed25519 receipt)
+                    # 4. safe-form-guard (httpbin bare inputs + skipped PII + intentional PolicyGate halt + Ed25519 receipt)
                     rf = run_on("/form", "safe-form-guard", {"name": "Abhishek", "note": "Webx Dry-Run Check"})
                     assert rf.get("ok") is False
                     assert rf.get("haltedByPolicy") is True
                     assert rf.get("guardianPinRequired") is True
                     assert rf["steps"][0]["ok"] is True and rf["steps"][0]["id"] == "fill_safe_fields"
+                    assert "custname" in rf["steps"][0]["detail"] and "comments" in rf["steps"][0]["detail"]
+                    assert "custtel" in rf["steps"][0]["detail"] and "custemail" in rf["steps"][0]["detail"]
                     assert rf["steps"][1]["id"] == "guard_submit" and rf["steps"][1]["guardianPinRequired"] is True
+                    assert "Submit order" in rf["steps"][1]["detail"]
                     assert rf.get("signedBundle") is not None
                 finally:
                     ctx.close()

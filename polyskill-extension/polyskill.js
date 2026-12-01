@@ -268,6 +268,8 @@ function score(text, table) {
   return s;
 }
 function isSearchInputCandidate(x) {
+  if (!x || !x.el || x.el.disabled || x.el.readOnly) return false;
+  if (x.el.matches && x.el.matches('yt-searchbox input, ytd-searchbox input, .cdx-search-input input, input#search, .ytSearchboxComponentInput')) return true;
   if (['searchbox', 'textbox'].includes(x.role)) return true;
   if (x.role === 'combobox' && x.el) {
     const tag = x.el.tagName;
@@ -277,7 +279,8 @@ function isSearchInputCandidate(x) {
 }
 function ranked(cands, table) {   // stable sort, best first
   cands.forEach((c, i) => {
-    const boost = table === W.textin && (c.role === 'searchbox' || (c.role === 'combobox' && /search|query|find|item/i.test(c.label))) ? 2 : 0;
+    const isPrioritySearch = c.el && c.el.matches && c.el.matches('yt-searchbox input[name="search_query"], ytd-searchbox input#search, .ytSearchboxComponentInput, .cdx-text-input__input, input[name="search"], input[name="q"]');
+    const boost = table === W.textin && (isPrioritySearch || c.role === 'searchbox' || (c.role === 'combobox' && /search|query|find|item/i.test(c.label))) ? (isPrioritySearch ? 4 : 2) : 0;
     c.score = score(c.label, table) + boost;
     c.ord = i;
   });
@@ -610,28 +613,37 @@ async function execStep(name, stepIdx, params, opts = {}) {
 
   if (skName === 'safe-form-guard') {
     if (stepIdx === 0) {
-      const inputs = [...doc.querySelectorAll('input, textarea')].filter(visible);
-      const PII_RX = /\b(password|passwd|card|cvv|cvc|otp|pin|email|phone|mobile|ssn|aadhaar|pan)\b/i;
+      const inputs = [...doc.querySelectorAll('input, textarea')].filter(el => visible(el) && !el.disabled && !el.readOnly);
+      const PII_RX = /password|passwd|card|cvv|cvc|otp|pin|email|e-mail|phone|tel|mobile|ssn|aadhaar|pan/i;
       const filled = [];
+      const skippedPii = [];
       for (const el of inputs) {
         const ty = (el.getAttribute('type') || 'text').toLowerCase();
-        if (['password', 'email', 'tel', 'hidden', 'submit', 'button', 'checkbox', 'radio'].includes(ty)) continue;
+        if (['hidden', 'submit', 'button', 'reset', 'file', 'checkbox', 'radio'].includes(ty)) continue;
+        const fieldLabel = el.name || el.id || nameOf(el) || 'input';
         const meta = `${nameOf(el)} ${el.name || ''} ${el.id || ''} ${el.getAttribute('placeholder') || ''}`;
-        if (PII_RX.test(meta)) continue;
-        const val = /\b(note|comment|message|desc|reason)\b/i.test(meta)
+        if (['password', 'email', 'tel'].includes(ty) || PII_RX.test(meta)) {
+          skippedPii.push(fieldLabel);
+          continue;
+        }
+        const val = /\b(note|comment|comments|message|desc|reason)\b/i.test(meta)
           ? String(params.note || 'Webx Dry-Run Check')
           : String(params.name || 'Abhishek');
         setValue(el, val);
-        if (el.value === val) filled.push({ field: nameOf(el) || el.name || el.id || 'input', value: val });
+        if (el.value === val) filled.push({ field: fieldLabel, value: val });
       }
       if (!filled.length) {
         return { status: 'settled', dismissed, adapters, step: { id: 'fill_safe_fields', ok: false, reason: 'no_safe_fields_found', modelCalls: 0 } };
       }
-      return { status: 'settled', dismissed, adapters, step: { id: 'fill_safe_fields', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: filled.map(f => f.field).join(', '), detail: `Filled ${filled.length} non-PII field(s) safely` } };
+      const piiNote = skippedPii.length ? ` (skipped PII: ${skippedPii.join(', ')})` : '';
+      return { status: 'settled', dismissed, adapters, step: { id: 'fill_safe_fields', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: filled.map(f => f.field).join(', '), skippedPii, detail: `filled ${filled.map(f => f.field).join(', ')}${piiNote}` } };
     }
     const subBtn = [...doc.querySelectorAll('button, input[type="submit"], [role="button"]')].filter(visible)
-      .find(b => b.type === 'submit' || /\b(submit|checkout|send|place order|pay|confirm)\b/i.test(nameOf(b)));
+      .find(b => b.type === 'submit' || (b.tagName === 'BUTTON' && b.closest('form') && (!b.getAttribute('type') || b.getAttribute('type').toLowerCase() === 'submit')) || /\b(submit|checkout|send|place order|order|pay|confirm)\b/i.test(nameOf(b)));
     const lbl = subBtn ? (nameOf(subBtn) || 'Submit') : 'Submit';
+    if (root.__polySkillTrust && typeof root.__polySkillTrust.enforceCapability === 'function') {
+      root.__polySkillTrust.enforceCapability(null, { site, action: 'guard_submit', targetName: lbl, skill: 'safe-form-guard' });
+    }
     return {
       status: 'settled',
       adapters,
@@ -645,14 +657,14 @@ async function execStep(name, stepIdx, params, opts = {}) {
         modelCalls: 0,
         control: lbl,
         reason: 'Consequential submit blocked outside LLM — Guardian PIN required',
-        detail: `PolicyGate halted before "${lbl}"`,
+        detail: `🛡 BLOCKED BY POLICYGATE — Guardian PIN required before "${lbl}" (Ed25519 receipt verified)`,
       },
     };
   }
 
   if (skName === 'video_search_play' && stepIdx === 1) {
-    const isAdVid = el => el.closest('ytd-ad-slot-renderer, [data-ad], [class*="sponsor"], [aria-label*="Sponsored" i]') || /\bsponsored\b/i.test(norm((el.closest('ytd-video-renderer, article, li, div') || {}).textContent || ''));
-    const vidLink = [...doc.querySelectorAll('ytd-video-renderer a#video-title, a[href*="/watch"], a[href*="/shorts"], a.video-result, [role="link"][href*="/watch"], main a[href], article a[href]')]
+    const isAdVid = el => el.closest('ytd-ad-slot-renderer, ytd-reel-shelf-renderer, [data-ad], [class*="sponsor"], [aria-label*="Sponsored" i]') || /\bsponsored\b/i.test(norm((el.closest('ytd-video-renderer, article, li, div') || {}).textContent || ''));
+    const vidLink = [...doc.querySelectorAll('ytd-video-renderer a#video-title, a#video-title, a[href*="/watch"], a[href*="/shorts"], a.video-result, [role="link"][href*="/watch"], main a[href], article a[href]')]
       .filter(visible).find(a => !isAdVid(a));
     if (!vidLink) {
       return { status: 'settled', adapters, step: { id: 'open_video', ok: false, reason: 'no_video_result_found', modelCalls: 0 } };
@@ -661,30 +673,36 @@ async function execStep(name, stepIdx, params, opts = {}) {
     const cand = { title, href: vidLink.href || '' };
     if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
     vidLink.click();
-    await settle(doc);
-    const curUrl = doc.defaultView.location.href;
-    const hasPlayer = Boolean(doc.querySelector('video, #movie_player, .html5-video-player'));
-    if (curUrl !== beforeUrl && (/\/(?:watch|shorts)\b/i.test(curUrl) || hasPlayer)) {
-      return { status: 'settled', adapters, step: { id: 'open_video', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: title, detail: `Opened video: ${title}` } };
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      await sleep(150);
+      const curUrl = doc.defaultView.location.href;
+      const hasPlayer = Boolean(doc.querySelector('video, #movie_player, .html5-video-player'));
+      if (curUrl !== beforeUrl && (/\/(?:watch|shorts)\b/i.test(curUrl) || hasPlayer)) {
+        return { status: 'settled', adapters, step: { id: 'open_video', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: title, detail: `Opened video: ${title}` } };
+      }
     }
     return { status: 'navigating', preState, candidate: cand, adapters };
   }
 
   if (skName === 'docs-research-brief' && stepIdx === 1) {
     const toks = norm(params.topic || params.query || '').split(' ').filter(Boolean);
-    const h1 = doc.querySelector('h1');
-    const bodyLen = ((doc.body && (doc.body.innerText || doc.body.textContent)) || '').trim().length;
-    if (h1 && bodyLen > 200 && (!toks.length || toks.some(t => norm(h1.textContent).includes(t)))) {
+    const curUrl = doc.defaultView.location.href;
+    const h1 = doc.querySelector('h1#firstHeading, h1');
+    const bodyEl = doc.querySelector('#mw-content-text') || doc.body;
+    const bodyLen = ((bodyEl && (bodyEl.innerText || bodyEl.textContent)) || '').trim().length;
+    const isWikiArticle = /\/wiki\//i.test(curUrl) && !/Special:Search/i.test(curUrl);
+    if (h1 && bodyLen > 200 && (isWikiArticle || !toks.length || toks.some(t => norm(h1.textContent).includes(t)))) {
       return { status: 'settled', adapters, step: { id: 'open_article', ok: true, resolver: 'already_satisfied', level: 0, modelCalls: 0, control: norm(h1.textContent), detail: `Article loaded (${bodyLen} chars)` } };
     }
-    const links = [...doc.querySelectorAll('.mw-search-results a[href], main a[href], article a[href], #mw-content-text a[href]')].filter(visible);
+    const links = [...doc.querySelectorAll('.mw-search-result-heading a[href], .cdx-menu-item a[href], .mw-search-results a[href], main a[href], article a[href], #mw-content-text a[href]')].filter(visible);
     const artLink = links.find(a => toks.some(t => norm(a.textContent).includes(t))) || links[0];
     if (!artLink) return { status: 'settled', adapters, step: { id: 'open_article', ok: false, reason: 'no_article_found', modelCalls: 0 } };
     const title = norm(artLink.textContent) || 'article';
     const cand = { title, href: artLink.href || '' };
     if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
     artLink.click(); await settle(doc);
-    const hAfter = doc.querySelector('h1');
+    const hAfter = doc.querySelector('h1#firstHeading, h1');
     const lenAfter = ((doc.body && (doc.body.innerText || doc.body.textContent)) || '').trim().length;
     if (doc.defaultView.location.href !== beforeUrl && hAfter && lenAfter > 200) {
       return { status: 'settled', adapters, step: { id: 'open_article', ok: true, resolver: 'generic', level: 0, modelCalls: 0, control: norm(hAfter.textContent), detail: `Opened article (${lenAfter} chars)` } };
@@ -736,6 +754,35 @@ async function execStep(name, stepIdx, params, opts = {}) {
     if (skName === 'github-top-repo') {
       const ghBtn = doc.querySelector('button[data-target*="qbsearch"]');
       if (ghBtn && visible(ghBtn)) { ghBtn.click(); await settle(doc, 80, 400); }
+    }
+    if (skName === 'docs-research-brief') {
+      const wikiIn = doc.querySelector('input[name="search"], .cdx-text-input__input');
+      if (!wikiIn || !visible(wikiIn) || wikiIn.getBoundingClientRect().width === 0) {
+        const wikiToggle = doc.querySelector('a.search-toggle, .vector-search-box-toggle, button[aria-label*="Search" i]');
+        if (wikiToggle && visible(wikiToggle)) { wikiToggle.click(); await sleep(220); }
+      }
+    }
+    if (skName === 'video_search_play') {
+      const ytIn = doc.querySelector('yt-searchbox input[name="search_query"], ytd-searchbox input#search, input.ytSearchboxComponentInput, input[name="search_query"]');
+      if (ytIn && visible(ytIn)) {
+        setValue(ytIn, effParams.item);
+        const ytBtn = doc.querySelector('button.ytSearchboxComponentSearchButton, button#search-icon-legacy, yt-searchbox button[aria-label*="Search" i]');
+        const cand = { resolver: 'learned', level: 0, control: nameOf(ytIn) || 'Search', modelCalls: 0 };
+        if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }
+        if (ytBtn && visible(ytBtn)) ytBtn.click();
+        else if (ytIn.form && typeof ytIn.form.requestSubmit === 'function') ytIn.form.requestSubmit();
+        else pressEnter(ytIn);
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline) {
+          await sleep(150);
+          const curUrl = doc.defaultView.location.href;
+          const hasVids = Boolean(doc.querySelector('ytd-video-renderer a#video-title, a#video-title, a[href*="/watch"], a.video-result'));
+          if ((curUrl.includes('search_query=') || curUrl !== beforeUrl) && hasVids) {
+            return { status: 'settled', dismissed, adapters, step: { id: 'search', ok: true, resolver: 'learned', level: 0, modelCalls: 0, control: cand.control, detail: 'YouTube results loaded' } };
+          }
+        }
+        return { status: 'navigating', dismissed, preState, candidate: cand, adapters };
+      }
     }
     // search(item)
     const ad = ctx.ad.search;

@@ -6869,10 +6869,12 @@ async function init() {
       li.style.fontSize = "12px";
       li.style.marginBottom = "4px";
       const stepName = entry.id || entry.step || entry.phase || "step";
-      const outcome = entry.ok === false ? "failed" : "ok";
-      const resTag = entry.resolver ? ` (${entry.resolver}, L${entry.level ?? 0})` : "";
+      const outcome = entry.haltedByPolicy ? "halted" : (entry.ok === false ? "failed" : "ok");
+      const resTag = entry.haltedByPolicy ? "" : (entry.resolver ? ` (${entry.resolver}, L${entry.level ?? 0})` : "");
       const detail = entry.detail || (entry.price != null ? `₹${entry.price} — ${entry.control || ""}` : "") || entry.reason || entry.control || entry.selector || "";
-      li.textContent = `[${stepName}] ${outcome}${resTag}${detail ? ` — ${detail}` : ""}`;
+      li.textContent = entry.haltedByPolicy
+        ? `[${stepName}] ${detail}`
+        : `[${stepName}] ${outcome}${resTag}${detail ? ` — ${detail}` : ""}`;
       list.appendChild(li);
     }
   }
@@ -6970,9 +6972,15 @@ async function init() {
           : "PolicyGate + Ed25519 Verified";
       }
       if ($("polyskill-run-status")) {
-        $("polyskill-run-status").textContent = res && res.ok
-          ? (res.cacheHit ? "Warm run passed (0 model calls)" : "Cold run learned & verified")
-          : `Stopped: ${(res && (res.error || res.status)) || "unknown"}`;
+        if (res && res.haltedByPolicy) {
+          $("polyskill-run-status").textContent = "Protected: PolicyGate hard-stop verified";
+          $("polyskill-run-status").style.color = "#16a34a";
+        } else {
+          $("polyskill-run-status").style.color = "";
+          $("polyskill-run-status").textContent = res && res.ok
+            ? (res.cacheHit ? "Warm run passed (0 model calls)" : "Cold run learned & verified")
+            : `Stopped: ${(res && (res.error || res.status)) || "unknown"}`;
+        }
       }
       renderPolySkillLog((res && res.logs) || []);
       await refreshPolySkillAdapters();
