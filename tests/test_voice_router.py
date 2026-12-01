@@ -333,3 +333,27 @@ def test_type_and_google_search_not_hijacked_by_vault():
     r5 = route_voice_utterance("open google.com")
     assert r5["action"] == "open_site"
     assert r5["params"]["url"] == "https://google.com"
+
+
+def test_stt_punctuated_google_and_site_search_phrasings():
+    for phrase in (
+        "Search Spider-Man on Google.",
+        "Can you search for Spider-Man on Google?",
+        "Google Spider-Man.",
+        "Open Google and search Spider-Man.",
+        "Please type Spider-Man in Google.",
+    ):
+        res = route_voice_utterance(phrase, active_url="https://www.flipkart.com/search?q=laptop")
+        assert res["action"] == "open_site", f"{phrase} -> {res}"
+        assert "google.com/search?q=Spider-Man" in res["params"]["url"], f"{phrase} -> {res}"
+        assert res["params"]["search_query"] == "Spider-Man"
+
+    amz = route_voice_utterance("Find 7kg washing machine on Amazon.", active_url="https://www.flipkart.com")
+    assert amz["action"] == "open_site"
+    assert "amazon.in/s?k=" in amz["params"]["url"]
+    assert amz["params"]["search_query"] == "7kg washing machine"
+
+    yt = route_voice_utterance("Look up Python tutorial on YouTube!", active_url="https://www.flipkart.com")
+    assert yt["action"] == "open_site"
+    assert "youtube.com/results?search_query=" in yt["params"]["url"]
+    assert yt["params"]["search_query"] == "Python tutorial"

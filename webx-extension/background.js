@@ -7475,8 +7475,16 @@ async function executeVoiceCommand(payload = {}) {
   });
 
   if (!routed) {
-    // Fast client-side fallback when local bridge is offline (strict priority order)
-    const low = utterance.toLowerCase().trim();
+    // Fast client-side fallback when local bridge is offline (strip STT punctuation + polite prefixes)
+    let normTxt = utterance.replace(/\s+/g, " ").trim().replace(/[.?!,;:"']+$/g, "").trim();
+    const politePrefixRe = /^(?:hey\s+webx|ok\s+webx|webx|hey\s+jarvis|jarvis|please|can\s+you|could\s+you|would\s+you|go\s+ahead\s+and|just)\b[\s,]*/i;
+    while (normTxt) {
+      const nxt = normTxt.replace(politePrefixRe, "").trim();
+      if (!nxt || nxt === normTxt) break;
+      normTxt = nxt;
+    }
+    normTxt = normTxt.replace(/[.?!,;:"']+$/g, "").trim() || utterance;
+    const low = normTxt.toLowerCase();
     const activeHost = (() => { try { return activeUrl ? new URL(activeUrl).hostname.toLowerCase() : ""; } catch (_e) { return ""; } })();
     const siteTargets = {
       google: { hosts: ["google.com", "www.google.com"], tmpl: "https://www.google.com/search?q=" },
@@ -7484,20 +7492,32 @@ async function executeVoiceCommand(payload = {}) {
       amazon: { hosts: ["amazon.in", "www.amazon.in", "amazon.com", "www.amazon.com"], tmpl: "https://www.amazon.in/s?k=" },
       flipkart: { hosts: ["flipkart.com", "www.flipkart.com"], tmpl: "https://www.flipkart.com/search?q=" },
       wikipedia: { hosts: ["en.wikipedia.org", "wikipedia.org"], tmpl: "https://en.wikipedia.org/w/index.php?search=" },
+      brave: { hosts: ["search.brave.com"], tmpl: "https://search.brave.com/search?q=" },
+      github: { hosts: ["github.com"], tmpl: "https://github.com/search?q=" },
+      reddit: { hosts: ["reddit.com", "www.reddit.com"], tmpl: "https://www.reddit.com/search/?q=" },
     };
-    const siteM = utterance.match(/^(?:type|enter|write|search(?:\s+for)?)\s+(.+?)\s+(?:in|on|into)\s+(google|youtube|amazon|flipkart|wikipedia)(?:\.(?:com|in|org))?$/i);
-    const ggM = utterance.match(/^google\s+(.+)$/i);
+    const siteM = normTxt.match(/^(?:search|look\s*up|lookup|find|type|enter|write|query)\s+(?:for\s+)?(.+?)\s+(?:on|in|into)\s+(google|youtube|amazon|flipkart|wikipedia|brave|github|reddit)(?:\.(?:com|in|org))?$/i);
+    const openSearchM = normTxt.match(/^(?:open|go\s+to|visit|navigate\s+to)\s+(google|youtube|amazon|flipkart|wikipedia|brave|github|reddit)(?:\.(?:com|in|org))?\s+(?:and\s+)?(?:search|type|enter|look\s*up|lookup|find)\s+(?:for\s+)?(.+)$/i);
+    const ggPhraseM = normTxt.match(/^(?:search\s+google\s+for|search\s+on\s+google\s+for|google\s+search(?:\s+for)?)\s+(.+)$/i);
+    const ggM = normTxt.match(/^google\s+(?:for\s+)?(.+)$/i);
+    const ytM = normTxt.match(/^youtube\s+(?:for\s+)?(.+)$/i);
     const openM = low.match(/^(?:open|go\s+to|visit|navigate\s+to)\s+(.+)$/i);
-    const typeInM = utterance.match(/^(?:type|enter|write)\s+(.+?)\s+(?:in|into)\s+(.+)$/i);
-    const typeM = utterance.match(/^(?:type|enter|write)\s+(.+)$/i);
-    const searchM = utterance.match(/^search\s+(?:for\s+)?(.+)$/i);
+    const typeInM = normTxt.match(/^(?:type|enter|write)\s+(.+?)\s+(?:in|into)\s+(.+)$/i);
+    const typeM = normTxt.match(/^(?:type|enter|write)\s+(.+)$/i);
+    const searchM = normTxt.match(/^search\s+(?:for\s+)?(.+)$/i);
 
     if (/youtube/.test(low) && /\b(play|watch|latest|video)\b/.test(low)) {
-      const q = utterance.replace(/^(?:open\s+youtube\s+(?:and\s+)?|play\s+|watch\s+)/i, "").replace(/\b(?:latest|video|on youtube|youtube)\b/gi, "").trim() || utterance;
+      const q = normTxt.replace(/^(?:open\s+youtube\s+(?:and\s+)?|play\s+|watch\s+)/i, "").replace(/\b(?:latest|video|on youtube|youtube)\b/gi, "").trim() || normTxt;
       routed = { ok: true, action: "youtube_play", params: { query: q, latest: /\blatest\b/i.test(low) }, spoken_reply: `Opening YouTube and playing ${q}.`, route_source: "local_fallback" };
-    } else if (siteM || ggM) {
-      const q = (siteM ? siteM[1] : ggM[1]).trim();
-      const site = siteM ? siteM[2].toLowerCase() : "google";
+    } else if (siteM || openSearchM || ggPhraseM || ggM || ytM) {
+      let q = "";
+      let site = "google";
+      if (siteM) { q = siteM[1]; site = siteM[2].toLowerCase(); }
+      else if (openSearchM) { site = openSearchM[1].toLowerCase(); q = openSearchM[2]; }
+      else if (ggPhraseM) { q = ggPhraseM[1]; site = "google"; }
+      else if (ggM) { q = ggM[1]; site = "google"; }
+      else if (ytM) { q = ytM[1]; site = "youtube"; }
+      q = q.trim().replace(/[.?!,;:"']+$/g, "");
       const info = siteTargets[site];
       if (info && info.hosts.includes(activeHost)) {
         routed = { ok: true, action: "page_action", params: { command: "voice_type", text: q, field: "search", submit: true }, spoken_reply: `Searching ${site} for ${q}.`, route_source: "local_fallback" };

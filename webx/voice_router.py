@@ -142,6 +142,34 @@ def _clean_yt_query(raw: str) -> tuple[str, bool]:
     return (q or raw.strip()), latest
 
 
+_POLITE_PREFIX_RE = re.compile(
+    r"^(?:hey\s+webx|ok\s+webx|webx|hey\s+jarvis|jarvis|please|can\s+you|could\s+you|would\s+you|go\s+ahead\s+and|just)\b[\s,]*",
+    re.I,
+)
+_SITE_TARGETS: dict[str, tuple[set[str], str]] = {
+    "google": ({"google.com", "www.google.com"}, "https://www.google.com/search?q={q}"),
+    "youtube": ({"youtube.com", "www.youtube.com", "m.youtube.com"}, "https://www.youtube.com/results?search_query={q}"),
+    "amazon": ({"amazon.in", "www.amazon.in", "amazon.com", "www.amazon.com"}, "https://www.amazon.in/s?k={q}"),
+    "flipkart": ({"flipkart.com", "www.flipkart.com"}, "https://www.flipkart.com/search?q={q}"),
+    "wikipedia": ({"en.wikipedia.org", "wikipedia.org"}, "https://en.wikipedia.org/w/index.php?search={q}"),
+    "brave": ({"search.brave.com"}, "https://search.brave.com/search?q={q}"),
+    "github": ({"github.com"}, "https://github.com/search?q={q}"),
+    "reddit": ({"reddit.com", "www.reddit.com"}, "https://www.reddit.com/search/?q={q}"),
+}
+
+
+def _normalize_stt_transcript(utterance: str) -> str:
+    """Strip STT trailing punctuation and polite/wake-word prefixes while preserving query casing/hyphens."""
+    s = re.sub(r"\s+", " ", (utterance or "").strip())
+    s = re.sub(r"[.?!,;:\"']+$", "", s).strip()
+    while s:
+        nxt = _POLITE_PREFIX_RE.sub("", s, count=1).strip()
+        if not nxt or nxt == s:
+            break
+        s = nxt
+    return re.sub(r"[.?!,;:\"']+$", "", s).strip()
+
+
 def route_deterministic(
     utterance: str,
     active_url: str = "",
@@ -150,14 +178,14 @@ def route_deterministic(
     history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Fast (< 5 ms) deterministic intent matcher. Returns None if ambiguous."""
-    text = re.sub(r"\s+", " ", (utterance or "").strip())
-    if not text:
+    raw_clean = re.sub(r"\s+", " ", (utterance or "").strip())
+    if not raw_clean:
         return {"ok": True, "action": "chat_reply", "params": {}, "spoken_reply": "I'm listening. What would you like to do?"}
 
-    low = text.lower().strip(" .?!,")
+    raw_low = re.sub(r"[.?!,;:\"']+$", "", raw_clean.lower()).strip()
 
-    # 0a. Wake-up / catch-up briefing phrases
-    if low in {
+    # 0a. Wake-up / catch-up briefing phrases (checked before stripping wake words)
+    if raw_low in {
         "hey jarvis",
         "hey webx",
         "jarvis",
@@ -167,13 +195,17 @@ def route_deterministic(
         "what did i miss",
         "status report",
         "briefing",
-    } or re.match(r"^(?:hey\s+(?:jarvis|webx)|what\s+did\s+i\s+miss|give\s+me\s+(?:an?\s+)?(?:update|status\s+report))$", low):
+    } or re.match(r"^(?:hey\s+(?:jarvis|webx)|what\s+did\s+i\s+miss|give\s+me\s+(?:an?\s+)?(?:update|status\s+report))$", raw_low):
         return {
             "ok": True,
             "action": "jarvis_briefing",
             "params": {},
             "spoken_reply": "Preparing your live briefing.",
         }
+
+    norm = _normalize_stt_transcript(raw_clean)
+    text = norm or raw_clean
+    low = text.lower()
 
     # 0b. Multi-turn affirmative follow-ups ("yes do that", "sure", "go ahead")
     if history and re.match(r"^(?:yes(?:\s+(?:do\s+that|please|go\s+ahead))?|sure|do\s+that|do\s+it|go\s+ahead|okay(?:\s+do\s+that)?|yep)$", low):
@@ -328,7 +360,7 @@ def route_deterministic(
             "spoken_reply": "Circle anything on screen to search or explain it.",
         }
 
-    # 4a. Site-Targeted Type / Search ("type <query> in google", "search <query> on youtube", "google <query>")
+    # 4a. Site-Targeted Type / Search ("Search Spider-Man on Google.", "Open Google and search Spider-Man.", "Google Spider-Man.")
     active_host = ""
     if active_url:
         try:
@@ -336,40 +368,55 @@ def route_deterministic(
         except Exception:
             active_host = ""
 
-    site_targets = {
-        "google": ({"google.com", "www.google.com"}, "https://www.google.com/search?q={q}"),
-        "youtube": ({"youtube.com", "www.youtube.com", "m.youtube.com"}, "https://www.youtube.com/results?search_query={q}"),
-        "amazon": ({"amazon.in", "www.amazon.in", "amazon.com", "www.amazon.com"}, "https://www.amazon.in/s?k={q}"),
-        "flipkart": ({"flipkart.com", "www.flipkart.com"}, "https://www.flipkart.com/search?q={q}"),
-        "wikipedia": ({"en.wikipedia.org", "wikipedia.org"}, "https://en.wikipedia.org/w/index.php?search={q}"),
-    }
+    site_names_re = r"(google|youtube|amazon|flipkart|wikipedia|brave|github|reddit)"
     site_type_m = re.match(
-        r"^(?:type|enter|write|search(?:\s+for)?)\s+(.+?)\s+(?:in|on|into)\s+(google|youtube|amazon|flipkart|wikipedia)(?:\.(?:com|in|org))?$",
+        rf"^(?:search|look\s*up|lookup|find|type|enter|write|query)\s+(?:for\s+)?(.+?)\s+(?:on|in|into)\s+{site_names_re}(?:\.(?:com|in|org))?$",
         text,
         re.I,
     )
-    google_prefix_m = re.match(r"^google\s+(.+)$", text, re.I)
-    if site_type_m or google_prefix_m:
-        if site_type_m:
-            q = site_type_m.group(1).strip(" .?!\"'")
-            site = site_type_m.group(2).lower()
-        else:
-            q = google_prefix_m.group(1).strip(" .?!\"'")
-            site = "google"
+    open_and_search_m = re.match(
+        rf"^(?:open|go\s+to|visit|navigate\s+to)\s+{site_names_re}(?:\.(?:com|in|org))?\s+(?:and\s+)?(?:search|type|enter|look\s*up|lookup|find)\s+(?:for\s+)?(.+)$",
+        text,
+        re.I,
+    )
+    google_phrase_m = re.match(r"^(?:search\s+google\s+for|search\s+on\s+google\s+for|google\s+search(?:\s+for)?)\s+(.+)$", text, re.I)
+    google_prefix_m = re.match(r"^google\s+(?:for\s+)?(.+)$", text, re.I)
+    youtube_prefix_m = re.match(r"^youtube\s+(?:for\s+)?(.+)$", text, re.I)
+
+    matched_site = None
+    matched_q = ""
+    if site_type_m:
+        matched_q = site_type_m.group(1)
+        matched_site = site_type_m.group(2).lower()
+    elif open_and_search_m:
+        matched_site = open_and_search_m.group(1).lower()
+        matched_q = open_and_search_m.group(2)
+    elif google_phrase_m:
+        matched_site = "google"
+        matched_q = google_phrase_m.group(1)
+    elif google_prefix_m:
+        matched_site = "google"
+        matched_q = google_prefix_m.group(1)
+    elif youtube_prefix_m:
+        matched_site = "youtube"
+        matched_q = youtube_prefix_m.group(1)
+
+    if matched_site and matched_q:
+        q = re.sub(r"[.?!,;:\"']+$", "", matched_q.strip()).strip(" '\"")
         if q:
-            hosts, tmpl = site_targets[site]
+            hosts, tmpl = _SITE_TARGETS[matched_site]
             if active_host in hosts:
                 return {
                     "ok": True,
                     "action": "page_action",
                     "params": {"command": "voice_type", "text": q, "field": "search", "submit": True},
-                    "spoken_reply": f"Searching {site.title()} for {q}.",
+                    "spoken_reply": f"Searching {matched_site.title()} for {q}.",
                 }
             return {
                 "ok": True,
                 "action": "open_site",
-                "params": {"url": tmpl.format(q=quote_plus(q)), "search_query": q, "site": site},
-                "spoken_reply": f"Searching {site.title()} for {q}.",
+                "params": {"url": tmpl.format(q=quote_plus(q)), "search_query": q, "site": matched_site},
+                "spoken_reply": f"Searching {matched_site.title()} for {q}.",
             }
 
     # 4b. Direct Site Open ("open google.com", "open github", "go to youtube")
@@ -682,21 +729,23 @@ def route_voice_utterance(
     )
 
     prompt = (
-        "You are Webx, a concise browser co-pilot voice router. "
+        "You are Webx, an active browser agent voice router. "
+        "You CAN open sites, search Google/YouTube/Amazon/Flipkart/Wikipedia/Brave/GitHub/Reddit, click elements, type into inputs, explain pages, run X-Ray, and compare tabs. "
+        "NEVER say 'I cannot search' or 'I cannot open' or tell the user to visit a site manually. "
         "Return ONLY valid JSON with keys: action, params, spoken_reply.\n"
         f"{lang_instruction}"
         f"Context: url={active_url!r}, title={active_title!r}, open_tabs={open_tab_count}.\n"
         f"{history_block}"
         "Allowed actions:\n"
         '- "youtube_play": {"query": str, "latest": bool}\n'
-        '- "open_site": {"url": str, "search_query": str}\n'
+        '- "open_site": {"url": str, "site": str, "search_query": str} (use for opening any site or searching Google/YouTube/Amazon/Flipkart/Wikipedia/Brave/GitHub/Reddit, e.g. "pull up spider-man on google" -> {"action": "open_site", "params": {"url": "https://www.google.com/search?q=spider-man", "site": "google", "search_query": "spider-man"}, "spoken_reply": "Searching Google for spider-man."})\n'
         '- "explain_page": {"duration_mins": int|null, "focus": str}\n'
         '- "video_control": {"command": "play"|"pause"|"jump"|"chapters", "query": str}\n'
         '- "organize_tabs": {"hibernate": bool}\n'
         '- "visual_explain": {"topic": str}\n'
         '- "page_action": {"command": "disarm_traps"|"fill_form"|"comfort_lens"|"unit_price"|"circle_search"|"scroll_down"|"scroll_up"|"go_back"|"show_numbers"|"click_number", "number": int|null}\n'
         '- "jarvis_briefing": {} (when user greets or asks for a status/catch-up briefing)\n'
-        '- "chat_reply": {} (answer user question concisely in spoken_reply, max 2-3 sentences)\n'
+        '- "chat_reply": {} (ONLY for pure knowledge/conversational questions, max 2-3 sentences; never refuse browser actions)\n'
         f"User said: {utterance!r}"
     )
 
@@ -722,6 +771,10 @@ def route_voice_utterance(
             if action not in ALLOWED_ACTIONS:
                 action = "chat_reply"
             params = parsed.get("params") if isinstance(parsed.get("params"), dict) else {}
+            if action == "open_site" and params.get("search_query") and not params.get("url"):
+                site_key = str(params.get("site") or "google").strip().lower()
+                _, tmpl = _SITE_TARGETS.get(site_key, _SITE_TARGETS["google"])
+                params["url"] = tmpl.format(q=quote_plus(str(params["search_query"])))
             if is_indic:
                 params["lang"] = eff_lang
             spoken = _clean_spoken_text(str(parsed.get("spoken_reply") or "On it.")) or "On it."
