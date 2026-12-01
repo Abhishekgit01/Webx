@@ -45,17 +45,32 @@ class _ShopHandler(BaseHTTPRequestHandler):
             </body></html>"""
         elif u.path == "/search":
             q = (qs.get("q") or [""])[0].lower()
-            sort = (qs.get("sort") or [""])[0]
+            sort = (qs.get("sort") or qs.get("s") or [""])[0]
             items = [x for x in PRODUCTS if q in x["t"].lower()]
-            if sort == "asc":
+            if sort in ("asc", "price-asc-rank"):
                 items = sorted(items, key=lambda x: x["p"])
             cards = "".join(
-                f'<div class="product-card"><h3><a href="/product?id={x["id"]}" target="_blank">{x["t"]}</a></h3>'
-                f'<del>₹4,999</del> <span>₹{x["p"]}</span></div>'
+                f'<div class="product-card s-result-item" data-component-type="s-search-result">'
+                f'<h3><a href="/product?id={x["id"]}" target="_blank">{x["t"]}</a></h3>'
+                f'<span class="a-price" data-a-strike="true"><span class="a-offscreen">₹9,999</span></span>'
+                f'<span class="a-price"><span class="a-offscreen">₹{x["p"]}</span></span></div>'
                 for x in items
             )
             html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Results</title></head><body>
-              <a href="/search?q={q}&sort=asc" role="button">Sort: Price Low to High</a>
+              <div class="s-carousel-container">
+                <div class="product-card"><span>Sponsored</span><a href="/product?id=98">EPOS Pro</a><span>₹24,990</span></div>
+              </div>
+              <div class="s-result-item AdHolder" data-component-type="sp-sponsored-result">
+                <span>Sponsored</span>
+                <h3><a href="https://sponsored-ads.amazon.in/clk/bose">Bose QuietComfort Ultra Headphones</a></h3>
+                <span class="a-price"><span class="a-offscreen">₹49,900</span></span>
+              </div>
+              <select id="s-result-sort-select" name="s" aria-label="Sort by:" style="display:none"
+                onchange="location.href='/search?q={q}&s=' + this.value">
+                <option value="relevanceblender">Featured</option>
+                <option value="price-asc-rank">Price: Low to High</option>
+                <option value="price-desc-rank">Price: High to Low</option>
+              </select>
               <div class="grid">{cards}</div>
             </body></html>"""
         elif u.path == "/product":
@@ -151,8 +166,13 @@ def test_webx_extension_polyskill_end_to_end() -> None:
                         [base_url],
                     )
                     assert cold.get("ok") is True, f"Cold run failed: {json.dumps(cold)}"
+                    assert cold.get("error") is None
+                    assert cold["steps"][1]["id"] == "sort" and cold["steps"][1]["ok"] is True
                     assert cold["steps"][2].get("price") == 349
+                    assert cold["steps"][2].get("control") != "Bose QuietComfort Ultra Headphones"
                     assert cold.get("signedBundle") is not None
+                    assert isinstance(cold["signedBundle"].get("publicKeyJwk"), dict)
+                    assert isinstance(cold["signedBundle"].get("signature"), str)
 
                     # Ed25519 receipt + manifest bundle verification on content script
                     ver = sp_page.evaluate(

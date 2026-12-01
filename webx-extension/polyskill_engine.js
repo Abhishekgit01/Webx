@@ -42,7 +42,7 @@ function visible(el) {
   const cs = el.ownerDocument.defaultView.getComputedStyle(el);
   return cs.visibility !== 'hidden' && cs.display !== 'none';
 }
-const SEL = 'a[href],button,input,select,textarea,[role=button],[role=tab],[role=link],[role=combobox],[role=searchbox],[role=textbox],[role=menuitem],[role=radio]';
+const SEL = 'a[href],a.a-dropdown-link,button,input,select,textarea,[role=button],[role=tab],[role=link],[role=combobox],[role=searchbox],[role=textbox],[role=menuitem],[role=option],[role=radio]';
 function collectRoots(rootNode, out = [], seen = new Set()) {
   if (!rootNode || seen.has(rootNode)) return out;
   seen.add(rootNode);
@@ -58,12 +58,17 @@ function collectRoots(rootNode, out = [], seen = new Set()) {
   }
   return out;
 }
+function isSortSelect(el) {
+  if (!el || el.tagName !== 'SELECT') return false;
+  const id = (el.id || '').toLowerCase(), nm = (el.name || '').toLowerCase(), al = (el.getAttribute('aria-label') || '').toLowerCase();
+  return id.includes('sort') || nm === 's' || nm.includes('sort') || al.includes('sort');
+}
 function snapshot(doc) {
   const els = new Set();
   for (const r of collectRoots(doc)) {
     if (r.querySelectorAll) r.querySelectorAll(SEL).forEach(el => els.add(el));
   }
-  return [...els].filter(visible)
+  return [...els].filter(el => visible(el) || isSortSelect(el))
     .map(el => ({ el, role: roleOf(el), name: nameOf(el) })).filter(x => x.role);
 }
 
@@ -93,6 +98,9 @@ function saleTextOf(el) {
   return parts.join(' ');
 }
 function isSponsoredCard(el) {
+  if (el.matches && el.matches('.AdHolder,[data-component-type="sp-sponsored-result"],[data-cel-widget*="sp_"],[data-component-type="s-ads-metrics"]')) return true;
+  if (el.closest && el.closest('.AdHolder,[data-component-type="sp-sponsored-result"],[data-cel-widget*="sp_"],[data-component-type="s-ads-metrics"],[aria-label*="Sponsored" i]')) return true;
+  if (el.querySelector && el.querySelector('a[href*="sponsored-ads.amazon"],a[href*="/sspa/click"],a[href*="aax-"]')) return true;
   const badges = el.querySelectorAll('[class*="sponsor"],[class*="ad-"],[data-ad],[aria-label*="Sponsored" i]');
   for (const b of badges) if (visible(b)) return true;
   const txt = norm(el.textContent || '');
@@ -104,10 +112,23 @@ function isSponsoredCard(el) {
 }
 function isProductCardEl(el) {
   if (!visible(el) || isSponsoredCard(el)) return false;
-  if (el.closest('header,nav,footer,aside,[role="navigation"],[role="banner"],[id*="filter" i],[class*="filter" i],[class*="sidebar" i],[class*="facet" i],[id*="cart" i],[class*="cart" i]')) return false;
+  if (el.closest('header,nav,footer,aside,[role="navigation"],[role="banner"],[id*="filter" i],[class*="filter" i],[class*="sidebar" i],[class*="facet" i],[id*="cart" i],[class*="cart" i],[class*="carousel" i]')) return false;
   const txt = norm(el.textContent || '');
   if (/^(?:under|below|over|above)\s+(?:₹|rs\.?|inr|\$)/i.test(txt)) return false;
   return true;
+}
+function extractCardPriceMatch(el) {
+  const amzPrice = el.querySelector && el.querySelector('.a-price:not([data-a-strike="true"]) .a-offscreen, .a-price:not([data-a-strike="true"]) .a-price-whole');
+  if (amzPrice && !isStruck(amzPrice)) {
+    const raw = (amzPrice.textContent || '').replace(/[^\d.,]/g, '').replace(/,/g, '');
+    const val = parseFloat(raw);
+    if (val > 0 && !Number.isNaN(val)) return { price: val };
+  }
+  const m = PRICE().exec(saleTextOf(el));
+  if (!m) return null;
+  const numStr = (m[1] || m[2] || '0').replace(/,/g, '');
+  const val = parseFloat(numStr);
+  return val > 0 && !Number.isNaN(val) ? { price: val } : null;
 }
 function extractResults(doc) {
   const cardSel = 'li,article,[role=listitem],tr,.product-card,.product-item,.item-box,.s-result-item,[data-component-type="s-search-result"],[data-id],[class*="product"],[class*="card"],.grid > div,[class*="grid"] > div';
@@ -116,12 +137,11 @@ function extractResults(doc) {
     if (r.querySelectorAll) r.querySelectorAll(cardSel).forEach(el => raw.push(el));
   }
   const hits = [...new Set(raw)].filter(isProductCardEl)
-    .map(el => ({ el, m: PRICE().exec(saleTextOf(el)) })).filter(x => x.m);
-  return hits.filter(a => !hits.some(b => b !== a && a.el.contains(b.el))).map(({ el, m }) => {
-    const link = el.querySelector('a[href]');
+    .map(el => ({ el, pm: extractCardPriceMatch(el) })).filter(x => x.pm);
+  return hits.filter(a => !hits.some(b => b !== a && a.el.contains(b.el))).map(({ el, pm }) => {
+    const link = [...el.querySelectorAll('a[href]')].find(a => !/sponsored-ads\.amazon|\/sspa\/click/i.test(a.getAttribute('href') || '')) || null;
     const h = el.querySelector('h1,h2,h3,h4');
-    const numStr = (m[1] || m[2] || '0').replace(/,/g, '');
-    return { el, link, price: parseFloat(numStr), title: ((h || link || {}).textContent || '').trim() };
+    return { el, link, price: pm.price, title: ((h || link || {}).textContent || '').trim() };
   });
 }
 const isAsc = a => a.every((v, i) => i === 0 || a[i - 1] <= v);
@@ -130,7 +150,8 @@ const isAsc = a => a.every((v, i) => i === 0 || a[i - 1] <= v);
 const verify = {
   search(doc, item) {
     const r = extractResults(doc), toks = norm(item).split(' ');
-    return { ok: r.length > 0 && r.every(x => toks.some(t => norm(x.title).includes(t))), n: r.length };
+    const matched = r.filter(x => toks.some(t => norm(x.title).includes(t)));
+    return { ok: r.length > 0 && (matched.length === r.length || matched.length >= Math.max(1, Math.ceil(r.length * 0.5))), n: r.length };
   },
   sort(before, after) {   // before/after: price arrays
     return { ok: after.length >= 2 && isAsc(after) && !isAsc(before), asc: isAsc(after), changed: before.join() !== after.join() };
@@ -414,9 +435,9 @@ async function opSort(ctx) {
 
 async function opOpen(ctx, p) {
   const { doc } = ctx, rec = { id: 'open_result', modelCalls: 0, tries: 1, candidatesConsidered: [], verifyResult: null };
-  const ok = extractResults(doc).filter(r => r.link && r.price <= p.budget);
+  const ok = extractResults(doc).filter(r => r.link && r.price > 0 && r.price <= p.budget);
   rec.candidatesConsidered = ok.slice(0, 8).map(r => r.title + ' (' + r.price + ')');
-  if (!ok.length) { rec.verifyResult = { ok: false, reason: 'nothing_under_budget' }; return { ...rec, ok: false, reason: 'nothing_under_budget' }; }
+  if (!ok.length) { rec.verifyResult = { ok: false, reason: 'nothing_under_budget' }; return { ...rec, ok: false, reason: 'nothing_under_budget', detail: `No non-sponsored results under ₹${p.budget}` }; }
   const best = ok.reduce((a, b) => (b.price < a.price ? b : a)), url = doc.defaultView.location.href;
   await ghost(doc, best.link, 'Opening cheapest under ₹' + p.budget + ': ' + best.title, ctx.slow);
   best.link.click(); await settle(doc);
@@ -630,8 +651,8 @@ async function execStep(name, stepIdx, params, opts = {}) {
   }
 
   // stepIdx === 2: open_result
-  const ok = extractResults(doc).filter(r => r.link && r.price <= params.budget);
-  if (!ok.length) return { status: 'settled', adapters, step: { id: 'open_result', ok: false, reason: 'nothing_under_budget', modelCalls: 0, tries: 1 } };
+  const ok = extractResults(doc).filter(r => r.link && r.price > 0 && r.price <= params.budget);
+  if (!ok.length) return { status: 'settled', adapters, step: { id: 'open_result', ok: false, reason: 'nothing_under_budget', detail: `No non-sponsored results under ₹${params.budget}`, modelCalls: 0, tries: 1 } };
   const best = ok.reduce((a, b) => (b.price < a.price ? b : a));
   const cand = { title: best.title, price: best.price, href: best.link.href || '', targetBlank: best.link.getAttribute('target') === '_blank' };
   if (typeof opts.onCandidate === 'function') { try { await opts.onCandidate(cand); } catch (_e) {} }

@@ -6858,11 +6858,11 @@ async function init() {
       const item = String(($("polyskill-item-input") && $("polyskill-item-input").value) || "headphones").trim();
       const budget = Number(($("polyskill-budget-input") && $("polyskill-budget-input").value) || 5000);
       if ($("polyskill-run-status")) $("polyskill-run-status").textContent = "Running PolySkill…";
-      const res = await send("polyskill:run", {
-        tabId,
-        skill: "cheapest_under",
-        params: { item, budget },
-      }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+      const res = await chrome.runtime.sendMessage({
+        __webx: true,
+        type: "polyskill:run",
+        payload: { tabId, skill: "cheapest_under", params: { item, budget } },
+      }).catch((e) => ({ ok: false, error: `${(e && e.name) || "Error"}: ${(e && e.message) || e}` }));
 
       psState.totalRuns += 1;
       if (res && res.cacheHit) psState.warmRuns += 1;

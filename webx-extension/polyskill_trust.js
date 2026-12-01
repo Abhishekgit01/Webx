@@ -39,10 +39,33 @@
     }));
   }
 
+  const KEYPAIR_STORAGE_KEY = "webx_polyskill_ed25519_jwk_v1";
   let cachedKeyPair = null;
   async function getOrCreateKeyPair() {
     if (cachedKeyPair) return cachedKeyPair;
-    cachedKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      try {
+        const stored = await chrome.storage.local.get(KEYPAIR_STORAGE_KEY);
+        const entry = stored && stored[KEYPAIR_STORAGE_KEY];
+        if (entry && entry.privateJwk && entry.publicJwk) {
+          const privateKey = await crypto.subtle.importKey("jwk", entry.privateJwk, { name: "Ed25519" }, true, ["sign"]);
+          const publicKey = await crypto.subtle.importKey("jwk", entry.publicJwk, { name: "Ed25519" }, true, ["verify"]);
+          cachedKeyPair = { privateKey, publicKey };
+          return cachedKeyPair;
+        }
+      } catch (_e) {
+        cachedKeyPair = null;
+      }
+    }
+    const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      try {
+        const privateJwk = await crypto.subtle.exportKey("jwk", kp.privateKey);
+        const publicJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+        await chrome.storage.local.set({ [KEYPAIR_STORAGE_KEY]: { privateJwk, publicJwk } });
+      } catch (_e) {}
+    }
+    cachedKeyPair = kp;
     return cachedKeyPair;
   }
 

@@ -96,9 +96,10 @@
     }
   }
 
-  function waitForTabComplete(tabId, timeoutMs = 12000) {
+  function waitForTabComplete(tabId, timeoutMs = 12000, prevUrl = "") {
     return new Promise((resolve) => {
       let done = false;
+      let sawLoading = false;
       const finish = (ok) => {
         if (done) return;
         done = true;
@@ -107,13 +108,17 @@
         resolve(ok);
       };
       const onUpd = (id, info) => {
-        if (id === tabId && info && info.status === "complete") finish(true);
+        if (id !== tabId || !info) return;
+        if (info.status === "loading" || info.url) sawLoading = true;
+        if (info.status === "complete") finish(true);
       };
       chrome.tabs.onUpdated.addListener(onUpd);
       const timer = setTimeout(() => finish(false), timeoutMs);
       chrome.tabs.get(tabId, (t) => {
         if (chrome.runtime.lastError) return;
-        if (t && t.status === "complete") setTimeout(() => finish(true), 150);
+        if (t && t.status === "complete" && (sawLoading || !prevUrl || t.url !== prevUrl)) {
+          setTimeout(() => finish(true), 150);
+        }
       });
     });
   }
@@ -227,17 +232,26 @@
               reason: okNewTab ? undefined : "open_not_verified",
             };
           } else {
-            await waitForTabComplete(tabId, 12000);
+            await waitForTabComplete(tabId, 12000, preUrl);
             await new Promise((r) => setTimeout(r, 350));
-            const verRes = await sendToTab(tabId, "polyskill:verifyStep", { skill, stepIdx, params, preState, candidate, adapters })
-              .catch(() => ({ ok: false, step: { id: actionName, ok: false, reason: `${actionName}_not_verified`, modelCalls: 0 } }));
+            let verRes = await sendToTab(tabId, "polyskill:verifyStep", { skill, stepIdx, params, preState, candidate, adapters })
+              .catch(() => null);
+            if (!verRes) {
+              await new Promise((r) => setTimeout(r, 300));
+              verRes = await sendToTab(tabId, "polyskill:verifyStep", { skill, stepIdx, params, preState, candidate, adapters })
+                .catch((err) => ({ ok: false, step: { id: actionName, ok: false, reason: `${actionName}_not_verified: ${(err && err.name) || "Error"}: ${(err && err.message) || err}`, modelCalls: 0 } }));
+            }
             if (verRes && verRes.adapters) adapters = verRes.adapters;
             stepRec = verRes && verRes.step ? verRes.step : { id: actionName, ok: false, reason: `${actionName}_not_verified`, modelCalls: 0 };
           }
         }
 
         steps.push(stepRec);
-        await setAdapters(adapters);
+        if (stepRec.ok) {
+          await setAdapters(adapters);
+        } else {
+          adapters = await getAdapters();
+        }
         await appendReceipt(receipts, {
           skill, site, step: stepRec.id, ok: stepRec.ok, resolver: stepRec.resolver,
           level: stepRec.level, modelCalls: stepRec.modelCalls || 0, control: stepRec.control,
@@ -268,8 +282,9 @@
       receipts,
     }).catch(() => null);
 
+    const errReason = ok ? undefined : ((steps[steps.length - 1] && (steps[steps.length - 1].reason || steps[steps.length - 1].error)) || "run_failed");
     const finalState = {
-      ok, status: ok ? "completed" : "failed", steps, logs: steps, adapters, receipts,
+      ok, status: ok ? "completed" : "failed", error: errReason, steps, logs: steps, adapters, receipts,
       signedBundle: signRes && signRes.signedBundle ? signRes.signedBundle : null,
       needsHuman: ok ? null : steps[steps.length - 1],
       stats,
@@ -291,7 +306,7 @@
       case "polyskill:adaptersSet":
         return { ok: true, adapters: await setAdapters(payload && payload.adapters) };
       case "polyskill:adaptersClear":
-        return { ok: true, adapters: await clearSiteAdapter(payload && payload.site) };
+        return { ok: true, adapters: await clearSiteAdapter(payload && (payload.site || payload.host)) };
       case "polyskill:runStateGet":
         return { ok: true, state: await getRunState() };
       case "polyskill:runStateSet":
