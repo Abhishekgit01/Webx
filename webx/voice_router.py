@@ -118,6 +118,8 @@ ALLOWED_ACTIONS = {
     "yt_action",
     "jarvis_briefing",
     "polyskill_run",
+    "deep_research",
+    "review_comments",
     "chat_reply",
 }
 
@@ -621,6 +623,24 @@ def route_deterministic(
                 "action": "yt_action",
                 "params": {"command": "like"},
                 "spoken_reply": "Liking this video.",
+            }
+
+    if re.search(r"\b(?:review|summarize)\s+(?:page\s+|these\s+)?comments?\b", low):
+        return {
+            "ok": True,
+            "action": "review_comments",
+            "params": {},
+            "spoken_reply": "Reviewing comments on this page.",
+        }
+    dr_m = re.match(r"^(?:deep\s+research|research\s+(?:about|on)?)\s+(.+)$", text, re.I)
+    if dr_m:
+        topic = dr_m.group(1).strip(" .?!\"'")
+        if topic:
+            return {
+                "ok": True,
+                "action": "deep_research",
+                "params": {"query": topic},
+                "spoken_reply": f"Running deep research on {topic}.",
             }
 
     # 5. Explain current page / video (with optional duration_mins)

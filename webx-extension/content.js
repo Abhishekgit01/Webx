@@ -3373,6 +3373,14 @@
         const vc = window.__webxVoiceClicker;
         return vc ? vc.typeIntoTarget(String((payload && payload.text) || ""), String((payload && payload.field) || ""), Boolean(payload && payload.submit)) : { ok: false, error: "VoiceClicker unavailable" };
       }
+      case "page:extractComments": {
+        return {
+          ok: true,
+          url: location.href,
+          pageTitle: clampText(document.title || "", 140),
+          comments: extractPageComments(Number((payload && payload.maxItems) || 25)),
+        };
+      }
       case "voice:executeClarification": {
         const vc = window.__webxVoiceClicker;
         return vc ? vc.executeClarificationChoice(Number(payload && payload.number), payload || {}) : { ok: false, error: "VoiceClicker unavailable" };
@@ -4701,6 +4709,42 @@
     return false;
   }
 
+  function extractPageComments(maxItems = 25) {
+    const selectors = [
+      "ytd-comment-thread-renderer #content-text",
+      '[data-hook="review-body"]',
+      ".review-text-content",
+      "shreddit-comment",
+      '[data-testid="comment"]',
+      ".Comment",
+      ".timeline-comment .comment-body",
+      ".commtext",
+      '[itemtype*="Comment"]',
+      '[class*="comment-body" i]',
+      '[class*="comment-content" i]',
+      '[class*="review-text" i]',
+      "article .comment",
+    ];
+    const seen = new Set();
+    const out = [];
+    for (const sel of selectors) {
+      let nodes = [];
+      try { nodes = Array.from(document.querySelectorAll(sel)); } catch (_e) { nodes = []; }
+      for (const el of nodes) {
+        if (!el || (el.closest && el.closest("[data-webx-lens-host],[data-webx-host]"))) continue;
+        const txt = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt || txt.length < 12) continue;
+        const capped = txt.slice(0, 400);
+        const key = capped.toLowerCase().slice(0, 80);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ text: capped });
+        if (out.length >= maxItems) return out;
+      }
+    }
+    return out;
+  }
+
   function detectAmbientContext(openTabCount = 1) {
     const videoEl = document.querySelector("video");
     const isVideoHost = /(?:youtube\.com|youtu\.be|vimeo\.com|twitch\.tv)/i.test(location.hostname || "") ||
@@ -4762,10 +4806,13 @@
       ? "native"
       : "polyfilled";
 
+    const comments = extractPageComments(25);
+
     return {
       ok: true,
       kind,
       title: clampText(document.title || "", 120),
+      selection: clampText((window.getSelection && window.getSelection().toString()) || "", 160),
       domain: location.hostname || "",
       trap_count: trapCount,
       form_field_count: formFieldCount,
@@ -4773,6 +4820,7 @@
       has_captions: hasCaptions,
       video_title: videoTitle,
       price_count: priceCount,
+      comment_count: comments.length,
       word_count: wordCount,
       read_mins: readMins,
       open_tab_count: openTabCount,

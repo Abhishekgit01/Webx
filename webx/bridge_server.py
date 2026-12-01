@@ -1272,6 +1272,37 @@ def create_bridge_server(
                 self._send_json(200, res)
                 return
 
+            if path == "/api/deep_research":
+                from webx.deep_research import run_deep_research
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = run_deep_research(
+                    query=str(data.get("query") or ""),
+                    page_context=data.get("pageContext") if isinstance(data.get("pageContext"), dict) else None,
+                    open_tabs_context=data.get("openTabsContext") if isinstance(data.get("openTabsContext"), list) else None,
+                    mode=str(data.get("mode") or "hybrid"),
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
+                return
+
+            if path == "/api/review_comments":
+                from webx.deep_research import review_comments
+
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = review_comments(
+                    url=str(data.get("url") or ""),
+                    page_title=str(data.get("pageTitle") or ""),
+                    comments=data.get("comments") if isinstance(data.get("comments"), list) else [],
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
+                return
+
             self._send_json(404, {"ok": False, "error": f"Unknown POST route: {path}"})
 
         def log_message(self, format: str, *args: Any) -> None:

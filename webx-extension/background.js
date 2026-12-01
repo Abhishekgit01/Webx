@@ -1883,6 +1883,8 @@ async function handleMessage(message, sender) {
     "polyskill:adaptersSet",
     "polyskill:runStateSet",
     "polyskill:skillSave",
+    "webx:deepResearch",
+    "webx:reviewComments",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -1907,6 +1909,10 @@ async function handleMessage(message, sender) {
       return { ok: true, settings: await saveSettings(payload) };
     case "mission:run":
       return runMission();
+    case "webx:deepResearch":
+      return runDeepResearchAction(payload || {});
+    case "webx:reviewComments":
+      return runCommentReviewAction(payload || {}, sender);
     case "command:run":
       return runCommand(payload.text);
     case "privacy:reject":
@@ -7712,6 +7718,33 @@ async function executeVoiceCommand(payload = {}) {
       const res = await runVisualExplainer({ topic });
       actionPill = `✓ Visual Explainer · ${topic.slice(0, 28)}`;
       extra = { spec: (res && res.spec) || null };
+    } else if (action === "deep_research") {
+      const q = String(params.query || activeTitle || "").trim();
+      if (activeTab && activeTab.windowId && chrome.sidePanel && typeof chrome.sidePanel.open === "function") {
+        await chrome.storage.local.set({
+          webx_pending_sidepanel_action: { action: "deep_research", query: q, tabId: activeTab.id, ts: Date.now() },
+        }).catch(() => {});
+        chrome.sidePanel.open({ windowId: activeTab.windowId }).catch(() => {});
+      }
+      const res = await runDeepResearchAction({ query: q, mode: "hybrid" });
+      if (res && res.ok) {
+        spokenReply = res.executiveSummary || `Completed deep research on ${q}.`;
+        actionPill = `✓ Deep Research · ${(res.sources || []).length} sources`;
+        extra = { deepResearch: res };
+      } else {
+        spokenReply = (res && res.error) || "Could not complete deep research.";
+        actionPill = "! Research failed";
+      }
+    } else if (action === "review_comments") {
+      const res = await runCommentReviewAction({}, activeTab ? { tab: activeTab } : null);
+      if (res && res.ok) {
+        spokenReply = res.verdict || `Reviewed ${res.commentCount} comments.`;
+        actionPill = `✓ Comment Review · ${res.commentCount}`;
+        extra = { commentReview: res };
+      } else {
+        spokenReply = (res && res.error) || "No comments found to review.";
+        actionPill = "! No comments";
+      }
     } else if (action === "yt_action") {
       const cmd = String(params.command || "subscribe").toLowerCase();
       let ytHost = "";
@@ -8018,6 +8051,85 @@ async function executeVoiceCommand(payload = {}) {
   };
 }
 
+async function runDeepResearchAction(payload = {}) {
+  const mode = String(payload.mode || "hybrid");
+  const activeTab = await resolveActiveHttpTab().catch(() => null);
+  let pageContext = null;
+  if (activeTab && activeTab.id && /^https?:/i.test(activeTab.url || "")) {
+    await ensureContentScript(activeTab.id).catch(() => {});
+    const ext = await sendToTab(activeTab.id, "page:extractText", {}, 3000).catch(() => null);
+    pageContext = {
+      title: (ext && ext.title) || activeTab.title || "",
+      url: activeTab.url || "",
+      text: (ext && ext.text) || "",
+    };
+  }
+  const allTabs = await chrome.tabs.query({ currentWindow: true }).catch(() => []);
+  const openTabsContext = [];
+  for (const t of allTabs) {
+    if (!t || !t.id || !/^https?:/i.test(t.url || "")) continue;
+    if (activeTab && t.id === activeTab.id) continue;
+    openTabsContext.push({ title: t.title || "", url: t.url || "", excerpt: t.title || "" });
+    if (openTabsContext.length >= 4) break;
+  }
+  const query = String(payload.query || (pageContext && pageContext.title) || "").trim();
+  if (!query) return { ok: false, error: "Enter a topic or open a webpage first." };
+
+  let result = null;
+  await withKeepAlive(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 16000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/api/deep_research", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query, pageContext, openTabsContext, mode }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) result = await resp.json().catch(() => null);
+    } catch (_e) {
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  return result || { ok: false, error: "Local bridge unavailable for Deep Research." };
+}
+
+async function runCommentReviewAction(payload = {}, sender = null) {
+  const tab = (sender && sender.tab && sender.tab.id) ? sender.tab : await resolveActiveHttpTab().catch(() => null);
+  if (!tab || !tab.id || !/^https?:/i.test(tab.url || "")) {
+    return { ok: false, error: "Open a webpage with comments first." };
+  }
+  await ensureContentScript(tab.id).catch(() => {});
+  const extracted = await sendToTab(tab.id, "page:extractComments", { maxItems: 25 }, 3500).catch(() => null);
+  const comments = (extracted && Array.isArray(extracted.comments)) ? extracted.comments : [];
+  if (!comments.length) {
+    return { ok: false, error: "No comments or reviews detected on this page." };
+  }
+  let result = null;
+  await withKeepAlive(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 16000);
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/api/review_comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          url: (extracted && extracted.url) || tab.url || "",
+          pageTitle: (extracted && extracted.pageTitle) || tab.title || "",
+          comments,
+        }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) result = await resp.json().catch(() => null);
+    } catch (_e) {
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  return result || { ok: false, error: "Local bridge unavailable for Comment Review." };
+}
+
 async function runAmbientSuggestion(payload = {}, sender = null) {
   const intent = String(payload.intent || "");
   const contextKind = String(payload.context_kind || "general");
@@ -8027,9 +8139,22 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
   await ensureContentScript(tId).catch(() => { });
 
   // Open side panel ONLY for rich visual stages when user-gesture windowId is available
-  const richVisualIntents = new Set(["explain_page_3m", "video_chapters", "compare_tabs", "visual_explain"]);
+  const richVisualIntents = new Set(["explain_page_3m", "video_chapters", "compare_tabs", "visual_explain", "deep_research", "comment_review"]);
   if (richVisualIntents.has(intent) && chrome.sidePanel && typeof chrome.sidePanel.open === "function" && tab.windowId) {
+    if (intent === "deep_research" || intent === "comment_review") {
+      await chrome.storage.local.set({
+        webx_pending_sidepanel_action: {
+          action: intent,
+          query: (payload && payload.title) || tab.title || "",
+          tabId: tId,
+          ts: Date.now(),
+        },
+      }).catch(() => {});
+    }
     chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => { });
+    if (intent === "deep_research" || intent === "comment_review") {
+      chrome.runtime.sendMessage({ __webx: true, type: "webx:sidepanelAction", payload: { action: intent, query: (payload && payload.title) || tab.title || "", tabId: tId } }).catch(() => {});
+    }
   }
 
   let summary = "Done ✓";
@@ -8068,6 +8193,10 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
     } else if (intent === "organize_tabs" || intent === "hibernate_tabs") {
       const res = await organizeCurrentWindowTabs({ hibernate: intent === "hibernate_tabs" });
       summary = `✓ Organized ${(res && res.totalScanned) || 0} tabs`;
+    } else if (intent === "deep_research") {
+      summary = "✓ Opening Deep Research";
+    } else if (intent === "comment_review") {
+      summary = "✓ Opening Comment Review";
     } else if (intent === "explain_selection") {
       const text = String(payload.text || "").slice(0, 600);
       const activeLang = await getActiveLang();

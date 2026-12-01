@@ -2838,6 +2838,7 @@
       const i18n = window.__webxI18n;
       const tr = (k, p) => (i18n && typeof i18n.t === "function" ? i18n.t(k, p) : k);
 
+      const commentCount = Number(ctx.comment_count || 0);
       let obsText = "Webx ready";
       let chips = [];
       if (kind === "checkout_traps" || kind === "checkout_form" || trapCount > 0) {
@@ -2878,7 +2879,17 @@
         ];
         ambientState.collapsed = false;
       } else {
-        ambientState.collapsed = true;
+        obsText = commentCount >= 3 ? `${commentCount} comments detected` : "Ready to research";
+        chips = [
+          { label: "Deep Research", intent: "deep_research", primary: true },
+          { label: commentCount >= 1 ? `Comment Review (${commentCount})` : "Page Brief", intent: commentCount >= 1 ? "comment_review" : "explain_page", primary: false },
+        ];
+        ambientState.collapsed = false;
+      }
+
+      if (commentCount >= 3 && !chips.some((c) => c.intent === "comment_review")) {
+        chips.push({ label: `Comment Review (${commentCount})`, intent: "comment_review", primary: false });
+        ambientState.collapsed = false;
       }
 
       if (!ambientEl) {

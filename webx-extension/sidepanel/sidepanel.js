@@ -6821,7 +6821,7 @@ async function init() {
       const opt = document.createElement("option");
       opt.value = sk.id;
       opt.setAttribute("data-custom", "1");
-      opt.textContent = `⭐ ${sk.title || sk.name || sk.id}`;
+      opt.textContent = `⭐ ${sk.name || sk.id}`;
       sel.appendChild(opt);
     }
   }
@@ -6995,7 +6995,7 @@ async function init() {
         __webx: true,
         type: "polyskill:run",
         payload: customSk
-          ? { tabId, skill: customSk.blueprint === "custom_workflow" ? "custom_workflow" : (customSk.skillKey || "cheapest_under"), customSteps: customSk.steps || customSk.customSteps || null, startUrl: customSk.startUrl || null, manifest: customSk.manifest || null, params }
+          ? { tabId, skill: customSk.blueprint === "custom_workflow" ? "custom_workflow" : (customSk.skillKey || "cheapest_under"), customSteps: customSk.customSteps || null, manifest: customSk.manifest || null, params }
           : { tabId, skill: skillId, params },
       }).catch((e) => ({ ok: false, error: `${(e && e.name) || "Error"}: ${(e && e.message) || e}` }));
 
@@ -7093,8 +7093,8 @@ async function init() {
       if ($("polyskill-run-status")) {
         if (ok) {
           const sk = compiled.skill;
-          const cnt = Number(compiled.eventsCount || (sk.steps && sk.steps.length) || 0);
-          $("polyskill-run-status").textContent = `Compiled: ${sk.title || sk.blueprint} (${cnt} steps) — ${sk.teachBack || ""}`;
+          const cnt = Number(compiled.eventsCount || 0);
+          $("polyskill-run-status").textContent = `Compiled: ${sk.blueprint} (${cnt} steps) — "${sk.teachBack || ""}"`;
         } else {
           $("polyskill-run-status").textContent = `Compile failed: ${(compiled && compiled.error) || "0 actions recorded on this tab"}`;
         }
@@ -7165,6 +7165,245 @@ async function init() {
   refreshCustomSkillsInDropdown().then(renderSelectedSkillInputs).catch(renderSelectedSkillInputs);
 
   refreshPolySkillAdapters().catch(() => { });
+
+  // --- Deep Research & Auto AI Comment Review ---
+  let lastResearchMd = "";
+
+  function renderDeepResearchResult(res) {
+    const out = $("deep-research-output");
+    const stageEl = $("deep-research-stage");
+    const copyBtn = $("deep-research-copy-btn");
+    if (!out) return;
+    while (out.firstChild) out.removeChild(out.firstChild);
+    if (!res || !res.ok) {
+      if (stageEl) stageEl.textContent = (res && res.error) || "Research failed";
+      if (copyBtn) copyBtn.disabled = true;
+      return;
+    }
+    if (stageEl) stageEl.textContent = `${(res.stages || []).join(" → ")} (${res.generatedBy || "local"})`;
+    const sumP = document.createElement("p");
+    sumP.style.fontSize = "12.5px";
+    sumP.style.lineHeight = "1.45";
+    sumP.textContent = String(res.executiveSummary || "");
+    out.appendChild(sumP);
+
+    const sources = Array.isArray(res.sources) ? res.sources : [];
+    const srcMap = new Map(sources.map((s) => [s.id, s]));
+
+    if (Array.isArray(res.keyFindings) && res.keyFindings.length) {
+      const ul = document.createElement("ul");
+      ul.style.paddingLeft = "16px";
+      ul.style.margin = "6px 0";
+      for (const f of res.keyFindings) {
+        const li = document.createElement("li");
+        li.style.fontSize = "12px";
+        li.style.marginBottom = "4px";
+        li.appendChild(document.createTextNode(String(f.point || "")));
+        for (const cid of (f.citations || [])) {
+          const src = srcMap.get(cid);
+          const a = document.createElement("a");
+          a.className = "wx-citation-pill";
+          a.textContent = `[${cid}]`;
+          if (src && src.url) {
+            a.href = src.url;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+          } else {
+            a.href = "#";
+          }
+          li.appendChild(a);
+        }
+        ul.appendChild(li);
+      }
+      out.appendChild(ul);
+    }
+
+    if (Array.isArray(res.contradictionsOrGaps) && res.contradictionsOrGaps.length) {
+      const gapP = document.createElement("p");
+      gapP.className = "field-note";
+      gapP.textContent = `Gaps / Caveats: ${res.contradictionsOrGaps.join(" · ")}`;
+      out.appendChild(gapP);
+    }
+
+    if (sources.length) {
+      const srcHdr = document.createElement("strong");
+      srcHdr.style.fontSize = "11.5px";
+      srcHdr.textContent = "Sources";
+      out.appendChild(srcHdr);
+      const ol = document.createElement("ol");
+      ol.style.paddingLeft = "16px";
+      ol.style.margin = "4px 0";
+      for (const s of sources) {
+        const li = document.createElement("li");
+        li.style.fontSize = "11.5px";
+        if (s.url) {
+          const a = document.createElement("a");
+          a.href = s.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = s.title || s.url;
+          li.appendChild(a);
+        } else {
+          li.textContent = s.title || "Source";
+        }
+        ol.appendChild(li);
+      }
+      out.appendChild(ol);
+    }
+
+    lastResearchMd = [
+      `# Deep Research: ${res.query}`,
+      "",
+      res.executiveSummary || "",
+      "",
+      "## Key Findings",
+      ...(res.keyFindings || []).map((f) => `- ${f.point} ${(f.citations || []).map((c) => `[${c}]`).join("")}`),
+      "",
+      "## Sources",
+      ...sources.map((s) => `${s.id}. [${s.title}](${s.url || "#"})`),
+    ].join("\n");
+    if (copyBtn) copyBtn.disabled = false;
+  }
+
+  async function triggerDeepResearch(overrideQuery = "") {
+    const qInput = $("deep-research-query");
+    const modeSel = $("deep-research-mode");
+    const stageEl = $("deep-research-stage");
+    if (overrideQuery && qInput) qInput.value = overrideQuery;
+    const query = (qInput && qInput.value.trim()) || "";
+    const mode = (modeSel && modeSel.value) || "hybrid";
+    if (stageEl) stageEl.textContent = "Planning → Gathering sources → Synthesizing…";
+    const res = await send("webx:deepResearch", { query, mode }).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+    renderDeepResearchResult(res);
+  }
+
+  function renderCommentReviewResult(res) {
+    const out = $("comment-review-output");
+    const stEl = $("comment-review-status");
+    if (!out) return;
+    while (out.firstChild) out.removeChild(out.firstChild);
+    if (!res || !res.ok) {
+      if (stEl) stEl.textContent = (res && res.error) || "Comment review failed";
+      return;
+    }
+    const sent = res.sentiment || {};
+    if (stEl) stEl.textContent = `${res.commentCount || 0} comments · ${sent.label || "Mixed"} (${res.generatedBy || "local"})`;
+
+    const bar = document.createElement("div");
+    bar.className = "wx-sentiment-bar";
+    const segPos = document.createElement("div");
+    segPos.className = "wx-sentiment-pos";
+    segPos.style.width = `${Number(sent.positivePct || 0)}%`;
+    const segNeu = document.createElement("div");
+    segNeu.className = "wx-sentiment-neu";
+    segNeu.style.width = `${Number(sent.neutralPct || 0)}%`;
+    const segNeg = document.createElement("div");
+    segNeg.className = "wx-sentiment-neg";
+    segNeg.style.width = `${Number(sent.negativePct || 0)}%`;
+    bar.appendChild(segPos);
+    bar.appendChild(segNeu);
+    bar.appendChild(segNeg);
+    out.appendChild(bar);
+
+    const verdictP = document.createElement("p");
+    verdictP.style.fontSize = "12.5px";
+    verdictP.style.fontWeight = "600";
+    verdictP.textContent = String(res.verdict || "");
+    out.appendChild(verdictP);
+
+    const appendSection = (title, items) => {
+      if (!Array.isArray(items) || !items.length) return;
+      const h = document.createElement("strong");
+      h.style.fontSize = "11.5px";
+      h.textContent = title;
+      out.appendChild(h);
+      const ul = document.createElement("ul");
+      ul.style.paddingLeft = "16px";
+      ul.style.margin = "4px 0 6px";
+      for (const it of items) {
+        const li = document.createElement("li");
+        li.style.fontSize = "12px";
+        li.textContent = String(it);
+        ul.appendChild(li);
+      }
+      out.appendChild(ul);
+    };
+    appendSection("Consensus", res.consensus);
+    appendSection("Complaints & Red Flags", res.complaintsAndRedFlags);
+
+    const guard = document.createElement("span");
+    guard.className = "wx-guard-badge";
+    const flagged = Number(res.spamOrInjectionCount || 0);
+    guard.textContent = `${flagged} spam / prompt injection${flagged === 1 ? "" : "s"} flagged`;
+    out.appendChild(guard);
+
+    if (res.highlightQuote) {
+      const qEl = document.createElement("blockquote");
+      qEl.style.margin = "8px 0 0";
+      qEl.style.paddingLeft = "8px";
+      qEl.style.borderLeft = "2px solid rgba(16, 185, 129, 0.5)";
+      qEl.style.fontSize = "11.5px";
+      qEl.textContent = `"${res.highlightQuote}"`;
+      out.appendChild(qEl);
+    }
+  }
+
+  async function triggerCommentReview() {
+    const stEl = $("comment-review-status");
+    if (stEl) stEl.textContent = "Scanning & reviewing comments…";
+    const res = await send("webx:reviewComments", {}).catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+    renderCommentReviewResult(res);
+  }
+
+  if ($("deep-research-run-btn")) {
+    $("deep-research-run-btn").addEventListener("click", () => { triggerDeepResearch(); });
+  }
+  if ($("deep-research-copy-btn")) {
+    $("deep-research-copy-btn").addEventListener("click", () => {
+      if (lastResearchMd && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lastResearchMd).catch(() => {});
+        if ($("deep-research-stage")) $("deep-research-stage").textContent = "Copied Markdown!";
+      }
+    });
+  }
+  if ($("comment-review-run-btn")) {
+    $("comment-review-run-btn").addEventListener("click", () => { triggerCommentReview(); });
+  }
+  if ($("comment-review-auto-toggle") && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get("webx_auto_review_comments", (d) => {
+      $("comment-review-auto-toggle").checked = Boolean(d && d.webx_auto_review_comments);
+    });
+    $("comment-review-auto-toggle").addEventListener("change", () => {
+      chrome.storage.local.set({ webx_auto_review_comments: Boolean($("comment-review-auto-toggle").checked) }).catch(() => {});
+    });
+  }
+
+  function handlePendingSidepanelAction(act) {
+    if (!act || !act.action) return;
+    if (typeof window.__webxSetTab === "function") window.__webxSetTab("live");
+    if (act.action === "deep_research") {
+      triggerDeepResearch(act.query || "");
+    } else if (act.action === "comment_review") {
+      triggerCommentReview();
+    }
+  }
+
+  if (chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get("webx_pending_sidepanel_action", (d) => {
+      const act = d && d.webx_pending_sidepanel_action;
+      if (act && (Date.now() - Number(act.ts || 0)) < 15000) {
+        chrome.storage.local.remove("webx_pending_sidepanel_action").catch(() => {});
+        handlePendingSidepanelAction(act);
+      }
+    });
+  }
+  if (chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.__webx && msg.type === "webx:sidepanelAction") {
+        handlePendingSidepanelAction(msg.payload || {});
+      }
+    });
+  }
 
   ui.initialized = true;
   log("info", "Side panel ready");

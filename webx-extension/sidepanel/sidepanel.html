@@ -599,6 +599,46 @@
             </details>
           </div>
         </details>
+
+        <section class="card glass" id="deep-research-card" aria-labelledby="deep-research-title">
+          <div class="card-head">
+            <div>
+              <h2 id="deep-research-title">Deep Research</h2>
+              <p class="field-note">Local-first research with citations across web snippets and open tabs.</p>
+            </div>
+            <button class="text-button" id="deep-research-copy-btn" type="button" disabled>Copy MD</button>
+          </div>
+          <div class="field-row" style="display:flex;gap:6px;margin-bottom:8px;">
+            <input id="deep-research-query" type="text" placeholder="Topic or question (auto-fills from page)" style="flex:1;" />
+            <select id="deep-research-mode" aria-label="Research source mode" style="width:auto;">
+              <option value="hybrid">Web + Tabs</option>
+              <option value="tabs">Open Tabs Only</option>
+            </select>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button class="btn-primary" id="deep-research-run-btn" type="button">Run Deep Research</button>
+            <span class="field-note" id="deep-research-stage" aria-live="polite">Ready</span>
+          </div>
+          <div id="deep-research-output" style="margin-top:10px;" aria-live="polite"></div>
+        </section>
+
+        <section class="card glass" id="comment-review-card" aria-labelledby="comment-review-title">
+          <div class="card-head">
+            <div>
+              <h2 id="comment-review-title">Auto AI Comment Review</h2>
+              <p class="field-note">Sentiment, consensus, red flags &amp; prompt-injection guard.</p>
+            </div>
+            <label class="check-row" style="font-size:11px;">
+              <input id="comment-review-auto-toggle" type="checkbox">
+              <span>Auto-Review on Comment Pages</span>
+            </label>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button class="btn-secondary" id="comment-review-run-btn" type="button">Review Page Comments</button>
+            <span class="field-note" id="comment-review-status" aria-live="polite">Ready</span>
+          </div>
+          <div id="comment-review-output" style="margin-top:10px;" aria-live="polite"></div>
+        </section>
       </div>
 
       <div id="panel-vault" class="tab-panel" role="tabpanel" aria-labelledby="tab-vault">
