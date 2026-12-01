@@ -4081,7 +4081,7 @@
   }
 
   if (window.top === window) {
-    document.addEventListener("keydown", (e) => {
+    window.addEventListener("keydown", (e) => {
       const isPgUp = e.key === "PageUp" || e.key === "Prior" || e.code === "PageUp";
       if (e.shiftKey && isPgUp && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();

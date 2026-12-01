@@ -3158,7 +3158,8 @@
         } catch (_err) {
           ambientState.listening = false;
           if (activeMic) activeMic.setAttribute("data-listening", "false");
-          window.__webxOverlay.renderVoiceHud({ state: "idle" });
+          window.__webxOverlay.renderVoiceHud({ state: "thinking", transcript: "Allow mic for this site" });
+          setTimeout(() => window.__webxOverlay.renderVoiceHud({ state: "idle" }), 2500);
           setProg(100, "Mic permission denied — allow mic for this site");
         }
       };
