@@ -22,6 +22,9 @@
   let connectorCount = 0;
   let pinCount = 0;
   let listenersBound = false;
+  let placedPins = [];
+  let spotlightEl = null;
+  let spotlightTimer = 0;
   const mountedCards = new Map();
 
   function buildStyles() {
@@ -97,6 +100,31 @@
       }
       .lens-cards > * {
         pointer-events: auto;
+      }
+      @keyframes webx-spotlight-pulse {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(1.015); opacity: 0.88; }
+      }
+      .lens-spotlight {
+        position: fixed;
+        border-radius: 12px;
+        border: 3px solid #f59e0b;
+        box-sizing: border-box;
+        pointer-events: none;
+        animation: webx-spotlight-pulse 1.35s ease-in-out infinite;
+        z-index: 2147483646;
+      }
+      .lens-spotlight-label {
+        position: absolute;
+        top: -24px;
+        left: 0;
+        padding: 3px 9px;
+        border-radius: 999px;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 800;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
       }
       .lens-pin {
         position: fixed;
@@ -370,6 +398,12 @@
     if (cardsLayer) cardsLayer.textContent = "";
     mountedCards.clear();
     pinCount = 0;
+    placedPins = [];
+    if (spotlightTimer) {
+      clearTimeout(spotlightTimer);
+      spotlightTimer = 0;
+    }
+    spotlightEl = null;
   }
 
   function destroy() {
@@ -385,7 +419,7 @@
   }
 
   function resolveRect(target) {
-    if (!target) return { left: 16, top: 16, width: 120, height: 28 };
+    if (!target) return null;
     if (typeof target.getBoundingClientRect === "function") return target.getBoundingClientRect();
     return {
       left: Number(target.left || 0),
@@ -395,14 +429,108 @@
     };
   }
 
+  function resolveVisibleTarget(targetEl) {
+    if (!targetEl) return null;
+    if (typeof targetEl.getBoundingClientRect !== "function") {
+      const r = resolveRect(targetEl);
+      return r && r.width > 10 && r.height > 10 ? { el: null, rect: r, collapsed: false } : null;
+    }
+    const r = targetEl.getBoundingClientRect();
+    if (r && r.width > 10 && r.height > 10) {
+      return { el: targetEl, rect: r, collapsed: false };
+    }
+    let cur = targetEl.parentElement;
+    for (let i = 0; i < 8 && cur; i += 1) {
+      const cr = cur.getBoundingClientRect();
+      if (cr && cr.width > 10 && cr.height > 10) {
+        return { el: cur, rect: cr, collapsed: true };
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  function spotlightElement(targetEl, opts = {}) {
+    ensureMounted();
+    if (spotlightTimer) {
+      clearTimeout(spotlightTimer);
+      spotlightTimer = 0;
+    }
+    if (spotlightEl && spotlightEl.parentNode) {
+      spotlightEl.parentNode.removeChild(spotlightEl);
+      spotlightEl = null;
+    }
+
+    const resolved = resolveVisibleTarget(targetEl);
+    if (!resolved) return null;
+    if (resolved.el && typeof resolved.el.scrollIntoView === "function") {
+      try {
+        resolved.el.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (_e) {
+        resolved.el.scrollIntoView();
+      }
+    }
+
+    const drawBox = () => {
+      const latest = resolveVisibleTarget(targetEl);
+      if (!latest || !halosLayer) return null;
+      const r = latest.rect;
+      const palette = resolvePalette(opts.color || "amber");
+      if (spotlightEl && spotlightEl.parentNode) {
+        spotlightEl.parentNode.removeChild(spotlightEl);
+      }
+      const box = document.createElement("div");
+      box.className = "lens-spotlight";
+      const pad = 6;
+      box.style.left = `${Math.max(4, r.left - pad)}px`;
+      box.style.top = `${Math.max(4, r.top - pad)}px`;
+      box.style.width = `${Math.max(24, r.width + pad * 2)}px`;
+      box.style.height = `${Math.max(24, r.height + pad * 2)}px`;
+      box.style.borderColor = palette.stroke;
+      box.style.background = palette.bg;
+      box.style.boxShadow = `0 0 0 4px ${palette.glow}, 0 0 28px ${palette.glow}`;
+
+      const lbl = document.createElement("span");
+      lbl.className = "lens-spotlight-label";
+      lbl.style.background = palette.badgeBg;
+      lbl.textContent = latest.collapsed
+        ? `Collapsed Section · ${String(opts.title || "Finding")}`
+        : `Spotlight · ${String(opts.title || "Finding")}`;
+      box.appendChild(lbl);
+      halosLayer.appendChild(box);
+      spotlightEl = box;
+      return box;
+    };
+
+    const box = drawBox();
+    spotlightTimer = setTimeout(drawBox, 320);
+    return box;
+  }
+
   function pinToElement(rectOrEl, opts = {}) {
     ensureMounted();
     const palette = resolvePalette(opts.color || "red");
     const r = resolveRect(rectOrEl);
+    if (!r || r.width <= 10 || r.height <= 10 || r.top < 0) {
+      return null;
+    }
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
-    const x = Math.max(8, Math.min(vw - 268, r.left));
-    const y = Math.max(8, Math.min(vh - 76, r.top > 36 ? r.top - 8 : r.top + r.height + 6));
+    const x = Math.max(8, Math.min(vw - 368, r.left));
+    let y = Math.max(56, Math.min(vh - 76, r.top > 56 ? r.top - 8 : r.top + r.height + 6));
+
+    // Collision avoidance: stagger vertically if within 48px of an existing pin
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const collides = placedPins.some(
+        (p) => Math.abs(p.y - y) < 48 && Math.abs(p.x - x) < 250
+      );
+      if (!collides) break;
+      y += 52;
+    }
+    if (y > vh - 72) {
+      return null;
+    }
+    placedPins.push({ x, y, width: 260, height: 48 });
 
     const pin = document.createElement("div");
     pin.className = "lens-pin";
@@ -498,6 +626,7 @@
     drawHalo,
     drawConnector,
     pinToElement,
+    spotlightElement,
     openPanel,
     showSummaryBanner,
     mountCard,

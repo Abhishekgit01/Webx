@@ -481,10 +481,6 @@
     graphMount.hidden = true;
     box.appendChild(graphMount);
 
-    const graphMount = document.createElement("div");
-    graphMount.hidden = true;
-    box.appendChild(graphMount);
-
     const body = document.createElement("article");
     body.className = "wx-sp-comfort-body";
     body.style.fontSize = `${fontSize}px`;

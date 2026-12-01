@@ -533,8 +533,7 @@ async function tabMessage(tabId, type, payload, timeout = MESSAGE_TIMEOUT) {
 
 async function injectContentScript(tabId) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "overlay.js", "content.js"] });
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "overlay.js", "content.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["policy.js", "superpowers_ui.js", "voice_blob.js", "lens_canvas.js", "xray_scanner.js", "compare_ui.js", "dry_run.js", "prereq_graph.js", "overlay.js", "content.js"] });
   } catch (error) {
     throw new Error(`Could not attach to this page. Reload the tab and try again. (${messageOf(error, 160)})`);
   }
@@ -1813,6 +1812,10 @@ async function handleMessage(message, sender) {
     "prereq:explain",
     "prereq:graph",
     "prereq:mark_known",
+    "dryrun:audit",
+    "dryrun:mint_receipt",
+    "dryrun:verify_receipt",
+    "guardian:verify",
   ]);
   if (fromContentScript && !ALLOWED_CONTENT_TYPES.has(type)) {
     return { ok: false, error: "Control messages are only accepted from the Webx side panel." };
@@ -2037,6 +2040,16 @@ async function handleMessage(message, sender) {
       } catch (_e) { }
       return { ok: true, memory_contradictions: [], fine_print_traps: [], fallback_used: true };
     }
+    case "tabs:smartCompare":
+      return runSmartCompareTabs(payload || {});
+    case "tabs:jumpTo": {
+      const tid = Number(payload && payload.tabId);
+      if (tid) {
+        await chrome.tabs.update(tid, { active: true }).catch(() => { });
+        return { ok: true, tabId: tid };
+      }
+      return { ok: false, error: "Invalid tabId" };
+    }
     case "tab:sendSafe": {
       const tab = payload.tabId ? await getTab(payload.tabId) : await getActiveTab();
       if (!tab || !tab.id) return { ok: false, error: "No active tab is available." };
@@ -2071,6 +2084,20 @@ async function handleMessage(message, sender) {
       return getGuardianConfig();
     case "guardian:save":
       return saveGuardianConfig(payload || {});
+    case "guardian:verify":
+      return verifyGuardianBeforeResume(payload || {});
+    case "dryrun:audit":
+      return bridgePostJson("/dryrun/audit", payload || {}, 4000);
+    case "dryrun:mint_receipt":
+      return bridgePostJson("/dryrun/receipt/mint", payload || {}, 4000);
+    case "dryrun:verify_receipt":
+      return bridgePostJson("/dryrun/receipt/verify", payload || {}, 4000);
+    case "dryrun:trigger": {
+      const tab = (payload && payload.tabId) ? await getTab(payload.tabId) : await resolveActiveHttpTab();
+      if (!tab || !tab.id) return { ok: false, error: "No active http(s) tab" };
+      await ensureContentScript(tab.id);
+      return sendToTab(tab.id, "dryrun:simulate", payload || {}, 8000);
+    }
     case "community:import":
       return importCommunityTrapRules(payload || {});
     case "community:list":
@@ -6352,6 +6379,28 @@ async function sha256HexStr(raw) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+async function bridgePostJson(endpoint, payload = {}, timeoutMs = 4000) {
+  return withKeepAlive(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`http://127.0.0.1:8766${endpoint}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload || {}),
+        signal: ctrl.signal,
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data) return data;
+      return { ok: false, error: (data && data.error) || `Bridge ${endpoint} returned ${resp.status}` };
+    } catch (err) {
+      return { ok: false, error: messageOf(err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
 async function getGuardianConfig() {
   const res = await chrome.storage.local.get("webxGuardian").catch(() => ({}));
   const g = (res && res.webxGuardian) || { enabled: false, pinHash: "" };
@@ -6834,9 +6883,18 @@ async function executeVoiceCommand(payload = {}) {
         } else if (cmd === "comfort_lens") {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:toggleComfort", payload: {} });
           actionPill = "✓ Toggled Comfort Lens";
+        } else if (cmd === "compare_tabs") {
+          await sendToActiveTabSafe(activeTab.id, { type: "compare:openModal", payload: {} });
+          actionPill = "✓ Smart Tab Compare";
+        } else if (cmd === "compare_tabs") {
+          await sendToActiveTabSafe(activeTab.id, { type: "compare:openModal", payload: {} });
+          actionPill = "✓ Smart Tab Compare";
         } else if (cmd === "xray_page") {
           await sendToActiveTabSafe(activeTab.id, { type: "xray:run", payload: {} });
           actionPill = "✓ Live X-Ray active";
+        } else if (cmd === "dry_run") {
+          await sendToTab(activeTab.id, "dryrun:simulate", {}, 8000).catch(() => null);
+          actionPill = "✓ Pre-Flight Dry-Run active";
         } else if (cmd === "unit_price") {
           await sendToActiveTabSafe(activeTab.id, { type: "sp:unitPriceScan", payload: {} });
           actionPill = "✓ True-Cost X-Ray";
@@ -6980,8 +7038,8 @@ async function runAmbientSuggestion(payload = {}, sender = null) {
       await sendToActiveTabSafe(tId, { type: "sp:unitPriceScan", payload: {} });
       summary = "✓ True-Cost X-Ray active";
     } else if (intent === "compare_tabs") {
-      await generateTwoVoiceTabBriefing({});
-      summary = "✓ Comparing open tabs";
+      await sendToActiveTabSafe(tId, { type: "compare:openModal", payload: {} });
+      summary = "✓ Smart Tab Compare ready";
     } else if (intent === "comfort_lens") {
       await sendToActiveTabSafe(tId, { type: "sp:toggleComfort", payload: {} });
       summary = "✓ Toggled Comfort Lens";
@@ -7205,6 +7263,137 @@ async function synthesizeVoiceBase64(payload = {}) {
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err || "TTS bridge unavailable") };
   }
+}
+
+const SHOPPING_HOSTS_RE = /(?:amazon\.|flipkart\.com|croma\.com|reliancedigital\.in|vijaysales\.com|myntra\.com|tatacliq\.com|nykaa\.com|ajio\.com|bestbuy\.com|walmart\.com|ebay\.)/i;
+const PRIVATE_HOSTS_RE = /(?:mail\.google\.com|gmail\.com|web\.whatsapp\.com|accounts\.google\.com|netbanking|hdfcbank|icicibank|sbi\.co\.in|chase\.com|paypal\.com)/i;
+
+function cleanSiteBadge(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    if (h.includes("amazon.in")) return "Amazon.in";
+    if (h.includes("amazon.")) return "Amazon";
+    if (h.includes("flipkart.")) return "Flipkart";
+    if (h.includes("croma.")) return "Croma";
+    if (h.includes("reliancedigital.")) return "Reliance Digital";
+    if (h.includes("vijaysales.")) return "Vijay Sales";
+    if (h.includes("myntra.")) return "Myntra";
+    return h.split(".")[0].replace(/^./, (c) => c.toUpperCase());
+  } catch (_e) {
+    return "Tab";
+  }
+}
+
+async function runSmartCompareTabs(payload = {}) {
+  const tabs = await chrome.tabs.query({ currentWindow: true }).catch(() => []);
+  const httpTabs = tabs.filter((t) => t && t.id && /^https?:\/\//i.test(String(t.url || "")));
+  const activeTab = httpTabs.find((t) => t.active) || httpTabs[0];
+  const activeIsShopping = activeTab && SHOPPING_HOSTS_RE.test(activeTab.url || "");
+
+  const explicitIds = Array.isArray(payload.selectedTabIds)
+    ? new Set(payload.selectedTabIds.map((x) => Number(x)))
+    : null;
+
+  const candidates = httpTabs.map((t) => {
+    const u = String(t.url || "");
+    const isPrivate = PRIVATE_HOSTS_RE.test(u);
+    const isShopping = SHOPPING_HOSTS_RE.test(u);
+    const isProductUrl = /\/(?:dp|gp\/product|p|product|item)\b/i.test(u) || /shop\.html|compare/i.test(u);
+    const preselect = !isPrivate && (
+      t.active ||
+      isShopping ||
+      (!activeIsShopping && isProductUrl)
+    );
+    return {
+      tabId: t.id,
+      title: String(t.title || "Untitled").slice(0, 80),
+      url: u,
+      site: cleanSiteBadge(u),
+      selected: explicitIds ? explicitIds.has(t.id) : preselect,
+      isPrivate,
+    };
+  });
+
+  const targetTabs = candidates.filter((c) => c.selected);
+  const extracted = [];
+  for (const cand of targetTabs.slice(0, 8)) {
+    try {
+      await ensureContentScript(cand.tabId);
+      const res = await tabMessage(cand.tabId, "tabs:extractRichItem", {}, 4000);
+      if (res && res.ok) {
+        extracted.push({ ...res, tabId: cand.tabId });
+      }
+    } catch (_e) {
+      extracted.push({
+        tabId: cand.tabId,
+        site: cand.site,
+        title: cand.title,
+        url: cand.url,
+        price: "—",
+        price_num: 0,
+        rating: 0,
+        review_count: 0,
+        category: "General Product",
+        key_specs: {},
+      });
+    }
+  }
+
+  let analysis = null;
+  if (extracted.length > 0) {
+    try {
+      const resp = await fetch("http://127.0.0.1:8766/tabs/compare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          items: extracted,
+          priority: String(payload.priority || "best_overall"),
+          custom_preference: String(payload.custom_preference || ""),
+        }),
+      });
+      if (resp.ok) analysis = await resp.json();
+    } catch (_e) { }
+  }
+
+  if (!analysis || !analysis.ok) {
+    // Deterministic JS fallback if bridge server is offline
+    const ranked = extracted.map((it, idx) => ({
+      rank: idx + 1,
+      tabId: it.tabId,
+      site: it.site,
+      title: it.title,
+      url: it.url,
+      price: it.price || "—",
+      score: Math.max(50, 88 - idx * 7),
+      badge: idx === 0 ? "🏆 Best Overall" : (idx === 1 ? "🥈 Best Runner-Up" : `#${idx + 1} Option`),
+      why_it_wins: [`Listed on ${it.site} at ${it.price || "—"}`],
+      tradeoffs: "Bridge offline — local heuristic ranking",
+      best_for: idx === 0 ? "Top extracted option" : "Alternative option",
+      rating: it.rating || 0,
+      review_count: it.review_count || 0,
+      key_specs: it.key_specs || {},
+    }));
+    analysis = {
+      ok: true,
+      detected_category: "Products",
+      follow_up_question: "What matters most for this decision?",
+      suggested_chips: [
+        { id: "best_overall", label: "Best Overall" },
+        { id: "best_value", label: "Best Value" },
+        { id: "top_rated", label: "Top Rated" },
+        { id: "lowest_cost", label: "Lowest Cost" },
+      ],
+      rankings: ranked,
+      spec_matrix: [],
+      verdict_spoken: ranked[0] ? `${ranked[0].site} is ranked #1 at ${ranked[0].price}.` : "No tabs selected.",
+      fallback_used: true,
+    };
+  }
+
+  return {
+    ...analysis,
+    tabCandidates: candidates,
+  };
 }
 
 log("info", "Service worker ready");

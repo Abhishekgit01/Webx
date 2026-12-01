@@ -43,6 +43,7 @@ from webx.providers.elevenlabs_tts import HybridTTSProvider
 from webx.providers.tts_woof import WoofLocalTTSProvider, format_for_speech, strip_think_blocks
 from webx.skills_pack import sign_skill_pack, verify_skill_pack
 from webx.tab_briefing import TabBriefingEngine
+from webx.tab_comparator import compare_tabs_with_reasoning
 from webx.vision_explain import VisionExplainEngine
 from webx.video_timemachine import VideoTimeMachineEngine
 from webx.visual_explainer import VisualExplainerEngine, clean_topic_query
@@ -864,6 +865,19 @@ def create_bridge_server(
                     self.wfile.write(audio_bytes)
                 except Exception as exc:
                     self._send_json(503, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/tabs/compare":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    data = {}
+                res = compare_tabs_with_reasoning(
+                    items=data.get("items") if isinstance(data.get("items"), list) else [],
+                    priority=str(data.get("priority") or "best_overall"),
+                    custom_preference=str(data.get("custom_preference") or ""),
+                )
+                self._send_json(200, res)
                 return
 
             if path == "/xray/analyze":

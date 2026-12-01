@@ -276,6 +276,20 @@ def route_deterministic(
 
     # 4. Page actions (disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
     # 4. Page actions (xray, disarm traps, fill form, comfort lens, unit price, circle search, scroll, back, numbers)
+    if re.search(r"\b(?:compare\s+(?:my\s+|open\s+)?tabs|which\s+(?:one|product|tab)\s+is\s+best)\b", low):
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "compare_tabs"},
+            "spoken_reply": "Comparing your open tabs with multi-factor reasoning.",
+        }
+    if re.search(r"\b(?:compare\s+(?:my\s+|these\s+|open\s+)?tabs?|which\s+(?:one|tab|product)\s+is\s+best)\b", low):
+        return {
+            "ok": True,
+            "action": "page_action",
+            "params": {"command": "compare_tabs"},
+            "spoken_reply": "Comparing your open tabs with multi-factor reasoning.",
+        }
     if re.search(r"\b(?:x-?ray\s+(?:this\s+)?(?:page|site|tab|screen)|scan\s+(?:this\s+page\s+)?for\s+traps?)\b", low) or low in {"x-ray", "xray"}:
         return {
             "ok": True,

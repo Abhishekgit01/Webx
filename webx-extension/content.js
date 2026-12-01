@@ -3103,6 +3103,8 @@
         return scanUnitPricesAndFees();
       case "sp:toggleComfort":
         return toggleComfortLens();
+      case "tabs:extractRichItem":
+        return extractRichCompareItem();
       case "prereq:openGraph": {
         if (window.__webxPrereqGraph && typeof window.__webxPrereqGraph.openStandalone === "function") {
           const article = typeof extractCleanArticle === "function" ? extractCleanArticle() : null;
@@ -3979,7 +3981,155 @@
     return { ok: true, clicked: num, label };
   }
 
-  function scanUnitPricesAndFees() {
+  function extractRichCompareItem() {
+  const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
+  const siteMap = {
+    "amazon.in": "Amazon.in",
+    "amazon.com": "Amazon.com",
+    "flipkart.com": "Flipkart",
+    "croma.com": "Croma",
+    "reliancedigital.in": "Reliance Digital",
+    "vijaysales.com": "Vijay Sales",
+    "myntra.com": "Myntra",
+    "tatacliq.com": "Tata CLiQ",
+  };
+  const site = siteMap[host] || (host.split(".")[0] ? host.split(".")[0].replace(/^./, (c) => c.toUpperCase()) : "Web");
+
+  let ldProduct = null;
+  const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+  for (const sc of ldScripts) {
+    try {
+      const parsed = JSON.parse(sc.textContent || "null");
+      const list = Array.isArray(parsed) ? parsed : (parsed && parsed["@graph"] ? parsed["@graph"] : [parsed]);
+      for (const node of list) {
+        if (node && String(node["@type"] || "").toLowerCase().includes("product")) {
+          ldProduct = node;
+          break;
+        }
+      }
+      if (ldProduct) break;
+    } catch (_e) { }
+  }
+
+  const titleEl = document.querySelector("#productTitle, h1[class*='title'], h1[class*='Title'], h1");
+  const title = String(
+    (ldProduct && ldProduct.name) ||
+    (titleEl && titleEl.textContent) ||
+    document.title ||
+    "Untitled"
+  ).replace(/\s+/g, " ").trim().slice(0, 140);
+
+  const imgEl = document.querySelector("#landingImage, img[data-old-hires], meta[property='og:image']");
+  let imageUrl = "";
+  if (ldProduct && ldProduct.image) {
+    imageUrl = Array.isArray(ldProduct.image) ? String(ldProduct.image[0] || "") : String(ldProduct.image.url || ldProduct.image || "");
+  } else if (imgEl) {
+    imageUrl = imgEl.getAttribute("content") || imgEl.getAttribute("src") || "";
+  }
+
+  const bodyText = document.body ? String(document.body.innerText || "").slice(0, 12000) : "";
+  const offers = ldProduct && (Array.isArray(ldProduct.offers) ? ldProduct.offers[0] : ldProduct.offers);
+  let priceNum = offers && offers.price ? Number(String(offers.price).replace(/[^\d.]/g, "")) : 0;
+  let priceStr = "";
+  const priceSel = document.querySelector(
+    ".a-price .a-offscreen, ._30jeq3._16Jk6d, .Nx9bqj.CxhGGd, [data-testid='price'], .pdp-price strong, .price"
+  );
+  if (priceSel && priceSel.textContent) {
+    priceStr = priceSel.textContent.replace(/\s+/g, " ").trim();
+    if (!priceNum) priceNum = Number(priceStr.replace(/[^\d.]/g, "")) || 0;
+  }
+  if (!priceStr && priceNum > 0) {
+    const cur = (offers && offers.priceCurrency) || (host.endsWith(".in") ? "₹" : "$");
+    priceStr = `${cur === "INR" ? "₹" : (cur === "USD" ? "$" : cur)}${priceNum.toLocaleString("en-IN")}`;
+  }
+  if (!priceStr) {
+    const pm = bodyText.match(/(?:₹|Rs\.?|\$)\s?([\d,]+(?:\.\d{1,2})?)/);
+    if (pm) {
+      priceStr = pm[0].trim();
+      priceNum = Number(pm[1].replace(/,/g, "")) || 0;
+    }
+  }
+
+  let mrp = "";
+  const mrpEl = document.querySelector(".a-text-price .a-offscreen, .yRaY8j.A6+E6v, ._3I9_wc._2p6lqe, .mrp, s, del");
+  if (mrpEl && mrpEl.textContent) mrp = mrpEl.textContent.trim().slice(0, 24);
+
+  const discM = bodyText.match(/(\d{1,2})\s*%\s*off/i);
+  const discountPct = discM ? Number(discM[1]) : 0;
+
+  const feeM = bodyText.match(/(?:delivery|installation|shipping|convenience)\s*(?:fee|charge)s?[:\s]*(?:₹|Rs\.?|\$)\s?([\d,]+)/i);
+  const extraFees = feeM ? feeM[0].trim().slice(0, 40) : "";
+
+  const agg = ldProduct && ldProduct.aggregateRating;
+  let rating = agg && agg.ratingValue ? Number(agg.ratingValue) : 0;
+  let reviewCount = agg && (agg.reviewCount || agg.ratingCount) ? Number(String(agg.reviewCount || agg.ratingCount).replace(/[^\d]/g, "")) : 0;
+  if (!rating) {
+    const rm = bodyText.match(/\b([1-4]\.\d|5\.0)\s*(?:out of 5|\/\s*5|\u2605)/i);
+    if (rm) rating = Number(rm[1]);
+  }
+  if (!reviewCount) {
+    const rcm = bodyText.match(/([\d,]+)\s*(?:ratings?|reviews?)/i);
+    if (rcm) reviewCount = Number(rcm[1].replace(/,/g, "")) || 0;
+  }
+
+  const keySpecs = {};
+  if (ldProduct && ldProduct.brand) {
+    keySpecs.Brand = String(ldProduct.brand.name || ldProduct.brand).slice(0, 40);
+  }
+  const rows = document.querySelectorAll("table tr, #productDetails_techSpec_section_1 tr, ._14cfVK tr, .WJdYP6 tr, dl");
+  for (const row of rows) {
+    if (Object.keys(keySpecs).length >= 8) break;
+    const cells = row.querySelectorAll("th, td, dt, dd");
+    if (cells.length >= 2) {
+      const k = cells[0].textContent.replace(/\s+/g, " ").trim().slice(0, 36);
+      const v = cells[1].textContent.replace(/\s+/g, " ").trim().slice(0, 64);
+      if (k && v && k !== v && !keySpecs[k]) keySpecs[k] = v;
+    }
+  }
+  if (Object.keys(keySpecs).length < 4) {
+    const bullets = document.querySelectorAll("#feature-bullets li, ._21Ahn-, .xFVion li, main li");
+    for (const li of bullets) {
+      if (Object.keys(keySpecs).length >= 7) break;
+      const t = li.textContent.replace(/\s+/g, " ").trim();
+      const colon = t.indexOf(":");
+      if (colon > 2 && colon < 32 && t.length < 110) {
+        const k = t.slice(0, colon).trim();
+        const v = t.slice(colon + 1).trim();
+        if (k && v && !keySpecs[k]) keySpecs[k] = v;
+      }
+    }
+  }
+
+  const low = `${title} ${bodyText.slice(0, 2000)}`.toLowerCase();
+  const category = /refrigerator|fridge|frost free/.test(low)
+    ? "Refrigerator"
+    : (/washing machine|washer|front load|top load/.test(low)
+      ? "Washing Machine"
+      : (/laptop|macbook|thinkpad/.test(low)
+        ? "Laptop"
+        : (/smartphone|iphone|galaxy|5g/.test(low)
+          ? "Smartphone"
+          : (/headphone|earbud|airpods/.test(low) ? "Headphones" : (priceNum > 0 ? "General Product" : "Article/Plan")))));
+
+  return {
+    ok: true,
+    site,
+    title,
+    url: location.href,
+    image_url: imageUrl,
+    price: priceStr || "—",
+    price_num: priceNum,
+    mrp,
+    discount_pct: discountPct,
+    extra_fees: extraFees,
+    rating,
+    review_count: reviewCount,
+    category,
+    key_specs: keySpecs,
+  };
+}
+
+function scanUnitPricesAndFees() {
     if (!window.__webxSuperpowersUI) return { ok: false, count: 0 };
     const priceRe = /(₹|Rs\.?|INR|\$|€)\s*([\d,]+(?:\.\d{1,2})?)/i;
     const qtyRe = /(\d+(?:\.\d+)?)\s*(kg|g|ml|l|ltr|gb|tb|months?|mo)\b/i;

@@ -72,6 +72,39 @@ def _parse_json_object(raw: str) -> dict[str, Any] | None:
         return None
 
 
+def _infer_why_and_title(snippet: str) -> tuple[str, str]:
+    low = snippet.lower()
+    if "non-refundable" in low or "no refund" in low:
+        return (
+            "Non-Refundable Clause",
+            "You cannot get your money back after the cutoff window, even if you cancel early.",
+        )
+    if "early termination" in low or "cancellation fee" in low or "50% of remaining" in low:
+        return (
+            "Early Cancellation Penalty",
+            "Canceling before the term ends triggers an extra termination fee.",
+        )
+    if "automatically renew" in low or "auto-renew" in low or "auto renew" in low or "renews automatically" in low or "then-current rate" in low:
+        return (
+            "Auto-Renewal Rate Jump",
+            "Your subscription renews and charges you automatically at the standard rate unless you cancel beforehand.",
+        )
+    if "12-month" in low or "annual commitment" in low or "billed annually" in low:
+        return (
+            "Annual Lock-In Commitment",
+            "You are locked into a full-year commitment rather than a flexible monthly plan.",
+        )
+    if "price subject to change" in low or "after the offer" in low or "after the first year" in low or "introductory" in low or len(_PRICE_RE.findall(snippet)) >= 2:
+        return (
+            "Introductory Price Jump",
+            "The promotional price expires after the intro period and jumps to a higher recurring rate.",
+        )
+    return (
+        "Fine-Print Billing Clause",
+        "This billing or cancellation term adds recurring charges or restricts how you can cancel.",
+    )
+
+
 def _heuristic_analyze(
     *,
     url: str,
@@ -95,7 +128,9 @@ def _heuristic_analyze(
             contradictions.append({
                 "title": "Price mismatch vs visited page",
                 "detail": f"Current page shows {sorted(current_prices)[0]} vs {sorted(hit_prices)[0]} on {hit.get('title') or hit.get('domain') or 'earlier tab'}.",
+                "why": f"Another page you visited listed {sorted(hit_prices)[0]}, which differs from the {sorted(current_prices)[0]} shown here.",
                 "quote": sorted(current_prices)[0],
+                "where_label": "Visible page pricing",
             })
             break
         if ("non-refundable" in low_text or "cancellation fee" in low_text or "12-month" in low_text or "automatically renew" in low_text) and (
@@ -104,7 +139,9 @@ def _heuristic_analyze(
             contradictions.append({
                 "title": "Subscription / refund terms conflict",
                 "detail": f"Terms conflict with previously read page: {hit.get('title') or hit.get('domain') or 'earlier tab'}.",
+                "why": "This page's cancellation or refund terms contradict the promise on a page you visited earlier.",
                 "quote": "non-refundable" if "non-refundable" in low_text else "automatically renew",
+                "where_label": "Visible terms section",
             })
             break
 
@@ -114,10 +151,13 @@ def _heuristic_analyze(
         if not snippet or snippet.lower() in seen_fp:
             continue
         seen_fp.add(snippet.lower())
+        title, why = _infer_why_and_title(snippet)
         fine_print.append({
-            "title": "Fine-print billing / lock-in clause",
+            "title": title,
             "detail": snippet[:140],
-            "quote": snippet[:64],
+            "why": why,
+            "quote": snippet[:96],
+            "where_label": "Page terms text",
         })
         if len(fine_print) >= 5:
             break
@@ -128,10 +168,13 @@ def _heuristic_analyze(
             if len(_PRICE_RE.findall(s)) >= 2 and _RENEW_JUMP_RE.search(s):
                 if s.lower() not in seen_fp:
                     seen_fp.add(s.lower())
+                    title, why = _infer_why_and_title(s)
                     fine_print.append({
-                        "title": "Renewal rate jump detected",
+                        "title": title,
                         "detail": s[:140],
-                        "quote": s[:64],
+                        "why": why,
+                        "quote": s[:96],
+                        "where_label": "Renewal pricing text",
                     })
                     if len(fine_print) >= 5:
                         break
@@ -231,7 +274,9 @@ def analyze_xray(
         {
             "title": redact_pii(c["title"]),
             "detail": redact_pii(c["detail"]),
-            **({"quote": redact_pii(c["quote"])} if c.get("quote") else {}),
+            "why": redact_pii(c.get("why") or c["detail"]),
+            "quote": redact_pii(c.get("quote") or c["detail"][:64]),
+            "where_label": redact_pii(c.get("where_label") or "Visible page text"),
         }
         for c in contradictions[:4]
     ]
@@ -239,7 +284,9 @@ def analyze_xray(
         {
             "title": redact_pii(f["title"]),
             "detail": redact_pii(f["detail"]),
-            **({"quote": redact_pii(f["quote"])} if f.get("quote") else {}),
+            "why": redact_pii(f.get("why") or _infer_why_and_title(f["detail"])[1]),
+            "quote": redact_pii(f.get("quote") or f["detail"][:64]),
+            "where_label": redact_pii(f.get("where_label") or "Page terms text"),
         }
         for f in fine_print[:6]
     ]

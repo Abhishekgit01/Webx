@@ -2128,6 +2128,7 @@ function bindEvents() {
       ticket.classList.add("is-signed");
     }
   }
+  window.__webxUpdateReceiptTicket = updateReceiptTicket;
 
   let activeAudio = null;
   let activeAudioUrl = "";
@@ -2581,7 +2582,9 @@ function bindEvents() {
           });
         }
       }
-      if (res && res.receipt) updateReceiptTicket(res.receipt);
+      if (res && res.receipt && typeof window.__webxUpdateReceiptTicket === "function") {
+      window.__webxUpdateReceiptTicket(res.receipt);
+    }
       if (res && res.ok) {
         setStatusPill("done", "Done, verified", "✓");
         if (res.spokenText) await narrate(res.spokenText);
@@ -2862,6 +2865,11 @@ function bindEvents() {
     if (el) el.addEventListener("change", () => saveProfileVault(true));
   }
 
+  if ($("dryrun-toggle-btn")) {
+    $("dryrun-toggle-btn").addEventListener("click", async () => {
+      await send("dryrun:trigger", {}).catch(() => null);
+    });
+  }
   if ($("fill-form-autopilot-btn")) {
     $("fill-form-autopilot-btn").addEventListener("click", async () => {
       if (!vaultState.unlocked) {
@@ -4986,7 +4994,9 @@ function bindEvents() {
       pri.textContent = "True-Cost X-Ray";
       sec.textContent = "Compare Tabs";
       pri.onclick = () => runProactiveWithProgress("Scanning unit prices…", () => send("sp:unitPriceScan"));
-      sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () => handleBriefPillAction("compare_search"));
+      sec.onclick = () => runProactiveWithProgress("Comparing across tabs…", () =>
+        send("tab:sendSafe", { messageType: "compare:openModal" })
+      );
     } else if (ctx.kind === "article" || ctx.kind === "dense_article" || Number(ctx.word_count || 0) > 350) {
       const mins = Math.max(1, Math.round(Number(ctx.word_count || 400) / 220));
       badge.textContent = `~${mins} min read`;
@@ -5507,7 +5517,9 @@ async function init() {
     // Discard stale response if user interrupted during fetch
     if (mySeq !== jarvis.turnSeq) return;
 
-    if (res && res.receipt) updateReceiptTicket(res.receipt);
+    if (res && res.receipt && typeof window.__webxUpdateReceiptTicket === "function") {
+      window.__webxUpdateReceiptTicket(res.receipt);
+    }
     if (res && Array.isArray(res.chapters) && res.chapters.length) {
       const vc = $("video-copilot-card");
       if (vc) vc.hidden = false;
@@ -5558,9 +5570,13 @@ async function init() {
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
+      let heardSpeech = false;
       rec.onstop = async () => {
         stopJarvisListening();
-        if (!jarvis.active || !chunks.length) return;
+        if (!jarvis.active || !chunks.length || !heardSpeech) {
+          if (jarvis.active) startJarvisListening();
+          return;
+        }
         setJarvisState("thinking", "Transcribing locally…");
         try {
           const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
@@ -5583,7 +5599,6 @@ async function init() {
       analyser.fftSize = 256;
       src.connect(analyser);
       const buf = new Uint8Array(analyser.fftSize);
-      let heardSpeech = false;
       let silenceStart = 0;
       let lastHudPush = 0;
       const startedAt = Date.now();
