@@ -14,15 +14,15 @@
   </script>
   <style>
     :root {
-      --bg: #06090f;
-      --panel: rgba(11, 16, 24, 0.84);
-      --panel-2: rgba(17, 24, 36, 0.92);
-      --border: rgba(148, 163, 184, 0.14);
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --emerald: #10b981;
-      --cyan: #38bdf8;
-      --amber: #f59e0b;
+      --bg: #000000;
+      --panel: #050806;
+      --panel-2: #0a100c;
+      --border: rgba(34, 197, 94, 0.22);
+      --text: #ecfdf5;
+      --muted: #6ee7b7;
+      --emerald: #22c55e;
+      --cyan: #22c55e;
+      --amber: #eab308;
       --crimson: #f43f5e;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -121,14 +121,19 @@
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 4px 9px;
+      border-radius: 9999px;
+      padding: 5px 12px;
       font-family: var(--mono);
       font-size: 11px;
       cursor: pointer;
       text-decoration: none;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
     }
-    .btn:hover, .btn.active { border-color: var(--cyan); color: var(--cyan); }
+    .btn:hover, .btn.active {
+      border-color: var(--emerald);
+      background: rgba(34, 197, 94, 0.14);
+      color: #4ade80;
+    }
 
     .hero {
       display: grid;
@@ -162,19 +167,19 @@
       position: absolute;
       top: 0;
       left: 0;
-      padding: 3px 7px;
-      border-radius: 5px;
-      background: rgba(6, 9, 15, 0.78);
-      border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 3px 8px;
+      border-radius: 9999px;
+      background: rgba(0, 0, 0, 0.86);
+      border: 1px solid rgba(34, 197, 94, 0.35);
       font-family: var(--mono);
       font-size: 10px;
       color: var(--text);
       white-space: nowrap;
       transition: opacity 0.15s;
     }
-    .hud-title { font-weight: 700; color: var(--cyan); }
+    .hud-title { font-weight: 700; color: #4ade80; }
     .hud-stat { color: var(--muted); font-size: 9px; }
-    .hud-device { border-color: rgba(16, 185, 129, 0.35); color: var(--emerald); }
+    .hud-device { border-color: rgba(34, 197, 94, 0.45); color: #22c55e; }
     .stage-overlay-top {
       position: absolute;
       top: 10px;
@@ -187,21 +192,21 @@
       z-index: 3;
     }
     .stage-badge {
-      padding: 2px 8px;
-      border-radius: 5px;
+      padding: 3px 10px;
+      border-radius: 9999px;
       font-family: var(--mono);
       font-size: 10px;
-      background: rgba(6, 9, 15, 0.85);
+      background: rgba(0, 0, 0, 0.88);
       border: 1px solid var(--border);
       color: var(--muted);
     }
     .tooltip {
       position: fixed;
       z-index: 50;
-      padding: 5px 9px;
-      border-radius: 6px;
-      background: rgba(6, 9, 15, 0.94);
-      border: 1px solid var(--cyan);
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.94);
+      border: 1px solid var(--emerald);
       color: var(--text);
       font-family: var(--mono);
       font-size: 11px;
@@ -277,13 +282,13 @@
     .b-ok { background: rgba(16, 185, 129, 0.14); color: var(--emerald); }
     .b-warn { background: rgba(245, 158, 11, 0.14); color: var(--amber); }
     .b-err { background: rgba(244, 63, 94, 0.14); color: var(--crimson); }
-    .b-info { background: rgba(56, 189, 248, 0.14); color: var(--cyan); }
+    .b-info { background: rgba(34, 197, 94, 0.14); color: #4ade80; }
     .device-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
     .chip {
       font-family: var(--mono);
       font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 4px;
+      padding: 2px 8px;
+      border-radius: 9999px;
       background: var(--panel-2);
       border: 1px solid var(--border);
     }
@@ -383,8 +388,8 @@
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 3px 8px;
+      border-radius: 9999px;
+      padding: 4px 10px;
       font-family: var(--mono);
       font-size: 11px;
       width: 140px;
@@ -407,7 +412,6 @@
       <div class="brand">
         <span class="crosshair" aria-hidden="true"></span>
         <h1>Webx Observability Command Deck</h1>
-        <span id="sse-pill" class="sse-pill"><span class="pulse-dot"></span><span id="sse-label">SSE CONNECTED</span></span>
       </div>
       <div class="header-right">
         <span>Uptime: <strong id="hdr-uptime">00:00:00</strong></span>
@@ -792,8 +796,8 @@
         .catch(() => {});
     }
     function setSseState(ok) {
-      $("sse-pill").classList.toggle("polling", !ok);
-      $("sse-label").textContent = ok ? "SSE CONNECTED" : "POLLING (2s)";
+      if ($("sse-pill")) $("sse-pill").classList.toggle("polling", !ok);
+      if ($("sse-label")) $("sse-label").textContent = ok ? "SSE CONNECTED" : "POLLING (2s)";
     }
 
     fetchSnap();

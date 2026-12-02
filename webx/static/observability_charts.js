@@ -1,12 +1,12 @@
 /* High-DPI Canvas Analytics Charts with Hover Crosshair Tooltips */
 
 const SUBSYSTEM_COLORS = {
-  bridge: "#38bdf8",
+  bridge: "#22c55e",
   polyskill: "#10b981",
-  deep_research: "#2dd4bf",
-  comments: "#f59e0b",
+  deep_research: "#4ade80",
+  comments: "#86efac",
   policygate: "#f43f5e",
-  lenses: "#60a5fa",
+  lenses: "#16a34a",
   ollama: "#a3e635",
 };
 

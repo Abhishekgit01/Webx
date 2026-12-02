@@ -1,12 +1,12 @@
 /* 3D Three.js WebGL2 Command Deck Topology + Zero-Dependency Canvas2D 3D-Projection Fallback */
 
 const SUBSYSTEM_META = [
-  { key: "bridge", label: "Bridge API", color: 0x38bdf8, hex: "#38bdf8" },
+  { key: "bridge", label: "Bridge API", color: 0x22c55e, hex: "#22c55e" },
   { key: "polyskill", label: "PolySkill", color: 0x10b981, hex: "#10b981" },
-  { key: "deep_research", label: "Deep Research", color: 0x2dd4bf, hex: "#2dd4bf" },
-  { key: "comments", label: "Comment AI", color: 0xf59e0b, hex: "#f59e0b" },
+  { key: "deep_research", label: "Deep Research", color: 0x4ade80, hex: "#4ade80" },
+  { key: "comments", label: "Comment AI", color: 0x86efac, hex: "#86efac" },
   { key: "policygate", label: "PolicyGate", color: 0xf43f5e, hex: "#f43f5e" },
-  { key: "lenses", label: "Webx Lenses", color: 0x60a5fa, hex: "#60a5fa" },
+  { key: "lenses", label: "Webx Lenses", color: 0x16a34a, hex: "#16a34a" },
 ];
 
 export async function createObservability3DStage({ container, hudLayer, tooltipEl, modeBadgeEl }) {
@@ -26,12 +26,12 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(width, height);
-  renderer.setClearColor(0x06090f, 1);
+  renderer.setClearColor(0x000000, 1);
   container.appendChild(renderer.domElement);
   if (modeBadgeEl) modeBadgeEl.textContent = "WEBGL2 3D";
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x06090f, 0.036);
+  scene.fog = new THREE.FogExp2(0x000000, 0.036);
 
   const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 140);
   camera.position.set(0, 8.2, 16.5);
@@ -49,7 +49,7 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
   const floorUniforms = {
     uTime: { value: 0 },
     uRippleStart: { value: -10 },
-    uRippleColor: { value: new THREE.Color(0x38bdf8) },
+    uRippleColor: { value: new THREE.Color(0x22c55e) },
   };
   const floorMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -78,7 +78,7 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
         float age = uTime - uRippleStart;
         float waveRadius = age * 14.0;
         float ring = smoothstep(1.2, 0.0, abs(dist - waveRadius)) * exp(-max(age, 0.0) * 1.4) * step(0.0, age);
-        vec3 baseCol = vec3(0.09, 0.16, 0.24);
+        vec3 baseCol = vec3(0.04, 0.14, 0.08);
         vec3 col = mix(baseCol, uRippleColor, clamp(ring * 1.6, 0.0, 1.0));
         float alpha = (gridAlpha * 0.28 + ring * 0.45) * fade;
         gl_FragColor = vec4(col, alpha);
@@ -96,7 +96,7 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
 
   const coreUniforms = {
     uTime: { value: 0 },
-    uColor: { value: new THREE.Color(0x38bdf8) },
+    uColor: { value: new THREE.Color(0x22c55e) },
     uGlow: { value: 0.7 },
   };
   const coreShader = new THREE.ShaderMaterial({
@@ -126,7 +126,7 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
   const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 2), coreShader);
   const coreWire = new THREE.Mesh(
     new THREE.IcosahedronGeometry(1.36, 1),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.55 })
+    new THREE.MeshBasicMaterial({ color: 0x22c55e, wireframe: true, transparent: true, opacity: 0.55 })
   );
   const ring1 = new THREE.Mesh(
     new THREE.TorusGeometry(1.95, 0.025, 12, 64),
@@ -135,7 +135,7 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
   ring1.rotation.x = Math.PI * 0.38;
   const ring2 = new THREE.Mesh(
     new THREE.TorusGeometry(2.35, 0.02, 12, 64),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+    new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.45 })
   );
   ring2.rotation.y = Math.PI * 0.25;
   coreGroup.add(coreMesh, coreWire, ring1, ring2);
@@ -323,7 +323,7 @@ function initThreeScene({ THREE, OrbitControls, container, hudLayer, tooltipEl, 
     const errPct = Number(snap.errorRatePct || 0);
     spinRate = 1.0 + Math.min(rpm / 15.0, 3.5);
     coreUniforms.uGlow.value = 0.65 + Math.min(rpm / 20.0, 0.85);
-    coreUniforms.uColor.value.setHex(errPct >= 10 ? 0xf43f5e : (errPct > 0 ? 0xf59e0b : 0x38bdf8));
+    coreUniforms.uColor.value.setHex(errPct >= 10 ? 0xf43f5e : (errPct > 0 ? 0xeab308 : 0x22c55e));
 
     const sc = snap.subsystemCounts || {};
     for (const [k, node] of subsystemNodes.entries()) {
@@ -458,7 +458,7 @@ function initCanvas2DFallback({ container, hudLayer, modeBadgeEl }) {
     requestAnimationFrame(draw);
     const w = canvas.width = (container.clientWidth || 720) * (window.devicePixelRatio || 1);
     const h = canvas.height = (container.clientHeight || 420) * (window.devicePixelRatio || 1);
-    ctx.fillStyle = "#06090f";
+    ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, w, h);
     if (!paused) angle += 0.008;
 
@@ -466,18 +466,18 @@ function initCanvas2DFallback({ container, hudLayer, modeBadgeEl }) {
     const rx = Math.min(w, h) * 0.34;
     const ry = rx * 0.45;
 
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+    ctx.strokeStyle = "rgba(34, 197, 94, 0.25)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     // Core
-    ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.fillStyle = "rgba(34, 197, 94, 0.22)";
     ctx.beginPath();
     ctx.arc(cx, cy, 28, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = "#22c55e";
     ctx.stroke();
 
     const sc = (snap && snap.subsystemCounts) || {};
