@@ -1,8 +1,130 @@
-# Webx
+# webx
 
-**Local-first, voice-first, zero-trust AI browser copilot** — pairing a Manifest V3 Chrome/Brave extension (`webx-extension/`) with a local Python bridge (`webx/bridge_server.py`) and local Ollama models (`bonsai-2:4b` + `gemma3:4b`).
+Webx — a voice-controlled AI browser agent for privacy, navigation, and cross-tab orchestration.
 
----
+> **Project Category:** Hybrid (Developer Tool / Browser Extension + AI/ML)
+> **Detected Stack:** Python, JavaScript / Node.js, FastAPI, Playwright, pytest, GitHub Actions
+
+## Core Capabilities
+
+- Category: **Hybrid**
+- Powered by **Python**
+- Powered by **JavaScript / Node.js**
+- Powered by **FastAPI**
+- Powered by **Playwright**
+- Powered by **pytest**
+- Powered by **GitHub Actions**
+- `polyskill-extension/background.js` — PolySkill MV3 Service Worker — brokers chrome.storage.local and Ollama ranker calls.
+
+## Architecture & Trust Model
+
+Repository layout:
+
+- `.github/`
+- `assets/`
+- `demo/`
+- `docs/`
+- `infra/`
+- `polyskill-extension/`
+- `scripts/`
+- `skills/`
+- `src/`
+- `tests/`
+
+Key entrypoints:
+
+- `polyskill-extension/background.js`: PolySkill MV3 Service Worker — brokers chrome.storage.local and Ollama ranker calls.
+
+## Commands / Integrations
+
+CLI entrypoints:
+- `webx`
+CI/CD workflows:
+- `.github/workflows/whackiest-readme.yml`
+
+## Installation
+
+```bash
+webx --help
+```
+
+## Verification & Testing
+
+```bash
+python3 -m pytest -q
+```
+
+Detected test suites:
+- `tests/`
+- `tests/test_agent_verification.py`
+- `tests/test_bridge_and_explain.py`
+- `tests/test_canvas_gen.py`
+- `tests/test_circle_search.py`
+- `tests/test_circle_to_search.py`
+
+## Problem Statement
+
+# Webx — Problem Statement
+
+Modern browser agents either leak user page data to cloud LLMs or execute brittle, unverified DOM actions without user-enforced security boundaries.
+
+**Webx** is a local-first, zero-trust, voice-native AI browser layer designed to run on a **4 GB consumer GPU** (with deterministic offline fallbacks). It pairs a Manifest V3 Chrome extension with a local Python bridge server to deliver:
+
+- **Closed Shadow DOM Isolation & Zero-Trust Execution**: UI overlays and side-panel controls are isolated from host page scripts.
+- **Deterministic `PolicyGate` & Guardian PIN**: High-risk actions (submissions, purchases, account mutations) require explicit policy clearance and Guardian PIN approval.
+- **Ed25519 Cryptographic Receipts**: Tamper-evident, locally signed execution receipts for Blast-Radius Dry-Run audits and verified runs.
+- **Adversarial X-Ray**: Detects dark patterns, hidden fees, auto-renewal traps, and privacy trackers on live pages.
+- **Living Prerequisite Graph & Explain Beats**: Extracts concept dependencies and generates synchronized visual/spoken explanations.
+- **Blast-Radius Dry-Run & Smart Tab Comparator**: Simulates side effects before execution and compares multi-tab options with local reasoning.
+
+## Architecture & Model Stack
+
+Repository layout:
+
+- `.github/`
+- `assets/`
+- `demo/`
+- `docs/`
+- `infra/`
+- `polyskill-extension/`
+- `scripts/`
+- `skills/`
+- `src/`
+- `tests/`
+
+Key entrypoints:
+
+- `polyskill-extension/background.js`: PolySkill MV3 Service Worker — brokers chrome.storage.local and Ollama ranker calls.
+
+## Datasets / Knowledge Sources
+
+Configured workflows and repository modules for **datasets / knowledge sources**:
+
+- `.github/`
+- `assets/`
+- `demo/`
+- `docs/`
+- `infra/`
+
+## Evaluation & Benchmarks
+
+```bash
+python3 -m pytest -q
+```
+
+Detected test suites:
+- `tests/`
+- `tests/test_agent_verification.py`
+- `tests/test_bridge_and_explain.py`
+- `tests/test_canvas_gen.py`
+- `tests/test_circle_search.py`
+- `tests/test_circle_to_search.py`
+
+## Setup & Usage
+
+```bash
+webx --help
+```
 
 ## Key Features
 
@@ -32,6 +154,7 @@
 ---
 
 ## Security & Privacy Invariants
+
 - **Closed Shadow DOM (`dom_untouched: true`):** All overlays, pins, ripples, and drawers use `createElement` + `textContent` only — zero `innerHTML` or `eval`.
 - **Fail-Closed `PolicyGate` + Guardian PIN:** Consequential clicks (`Place Order`, `Pay Now`, `Delete`) and non-GET form submissions require explicit user approval.
 - **PII Redaction & Untrusted-Content Framing (`webx/pii.py`):** Blocks outbound search egress when PII is detected (`contains_sensitive_pii`) and redacts PII / strips prompt-injection payloads before calling local Ollama.
@@ -56,15 +179,3 @@ scripts/start_bridge.py  # Starts the local Webx bridge server at http://127.0.0
 3. **Load the extension:** Open `chrome://extensions` (or `brave://extensions`), enable **Developer mode**, and click **Load unpacked** → select `webx-extension/`.
 
 ---
-
-## Verification & Testing
-```bash
-# 1. Extension JavaScript syntax check
-node --check webx-extension/*.js webx-extension/sidepanel/*.js
-
-# 2. PolySkill deterministic engine & receipt verification
-python3 test_polyskill.py
-
-# 3. Deep Research, Comment Review, X-Ray, Voice Clicker & Integration tests
-python3 -m pytest -q tests/test_deep_research_and_comments.py tests/test_xray_analyzer.py tests/test_voice_clicker.py tests/test_webx_polyskill_integration.py
-```
