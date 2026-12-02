@@ -40,12 +40,18 @@ def test_observability_zero_self_pollution_and_real_metrics() -> None:
     base = f"http://127.0.0.1:{port}"
 
     try:
-        # 1. Viewing /observability, /api/observability/metrics, /metrics must NOT inflate counters
+        # 1. Viewing /observability, /observability/assets/*, /api/observability/metrics, /metrics must NOT inflate counters
         st_html, html = _http_get(f"{base}/observability")
         assert st_html == 200
-        assert "Webx Observability" in html
-        assert "LIVE (SSE)" in html
-        assert "Active Users / Devices" in html
+        assert "Webx Observability Command Deck" in html
+        assert "three@0.187.0" in html
+        assert "/observability/assets/observability_3d.js" in html
+        assert "/observability/assets/observability_charts.js" in html
+
+        st_3d, js_3d = _http_get(f"{base}/observability/assets/observability_3d.js")
+        assert st_3d == 200 and "createObservability3DStage" in js_3d
+        st_ch, js_ch = _http_get(f"{base}/observability/assets/observability_charts.js")
+        assert st_ch == 200 and "createChartsController" in js_ch
 
         st_prom, prom0 = _http_get(f"{base}/metrics")
         assert st_prom == 200
@@ -125,6 +131,10 @@ def test_observability_zero_self_pollution_and_real_metrics() -> None:
         assert m1["avgLatencyMs"] > 0
         assert m1["avgLatencyMs"] == expected_avg
         assert m1["p95LatencyMs"] == expected_p95
+        assert sum(m1["latencyBuckets"].values()) == 5
+        assert m1["subsystemCounts"]["polyskill"]["count"] >= 1
+        assert m1["subsystemCounts"]["policygate"]["errors"] >= 1
+        assert len(m1["trafficSeries"]) == 24
 
         # 4. Prometheus exposition matches
         _, prom1 = _http_get(f"{base}/metrics")
@@ -141,8 +151,9 @@ def test_observability_zero_self_pollution_and_real_metrics() -> None:
             assert "text/event-stream" in resp_sse.headers.get("Content-Type", "")
             first_line = resp_sse.readline().decode("utf-8").strip()
             assert first_line.startswith("data: ")
-            sse_snap = json.loads(first_line[len("data: "):])
-            assert sse_snap["totalRequests"] == 5
+            sse_msg = json.loads(first_line[len("data: "):])
+            assert sse_msg["type"] == "snapshot"
+            assert sse_msg["data"]["totalRequests"] == 5
     finally:
         srv.shutdown()
         srv.server_close()

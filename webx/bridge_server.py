@@ -432,10 +432,29 @@ def create_bridge_server(
             path = self.path.split("?", 1)[0]
             qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
             if path == "/observability":
-                body = render_observability_html().encode("utf-8")
+                html_path = Path(__file__).resolve().parent / "static" / "observability.html"
+                body = html_path.read_bytes() if html_path.exists() else render_observability_html().encode("utf-8")
                 self.send_response(200)
                 self._send_cors_headers()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path.startswith("/observability/assets/"):
+                asset_name = path[len("/observability/assets/"):].strip("/")
+                if asset_name not in {"observability_3d.js", "observability_charts.js"}:
+                    self._send_json(404, {"ok": False, "error": f"Unknown asset: {asset_name}"})
+                    return
+                asset_path = Path(__file__).resolve().parent / "static" / asset_name
+                if not asset_path.exists():
+                    self._send_json(404, {"ok": False, "error": f"Missing asset: {asset_name}"})
+                    return
+                body = asset_path.read_bytes()
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -463,13 +482,14 @@ def create_bridge_server(
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Connection", "close")
                     self.end_headers()
-                    init_msg = f"data: {json.dumps(obs_collector.snapshot())}\n\n".encode("utf-8")
+                    init_payload = {"type": "snapshot", "data": obs_collector.snapshot()}
+                    init_msg = f"data: {json.dumps(init_payload)}\n\n".encode("utf-8")
                     self.wfile.write(init_msg)
                     self.wfile.flush()
                     while True:
                         try:
-                            snap = sub_q.get(timeout=2.0)
-                            payload = f"data: {json.dumps(snap)}\n\n".encode("utf-8")
+                            msg_obj = sub_q.get(timeout=2.0)
+                            payload = f"data: {json.dumps(msg_obj)}\n\n".encode("utf-8")
                         except queue.Empty:
                             payload = b": keepalive\n\n"
                         self.wfile.write(payload)

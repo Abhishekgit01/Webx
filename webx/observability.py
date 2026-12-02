@@ -16,12 +16,59 @@ from typing import Any
 IGNORED_PREFIXES = ("/observability", "/api/observability")
 IGNORED_EXACT = {"/metrics", "/favicon.ico"}
 
+SUBSYSTEM_KEYS = (
+    "bridge",
+    "polyskill",
+    "deep_research",
+    "comments",
+    "policygate",
+    "lenses",
+    "ollama",
+)
+
+LATENCY_BUCKET_LABELS = ("<50ms", "50-250ms", "250ms-1s", "1s-5s", ">5s")
+
 
 def is_ignored_path(path: str) -> bool:
     clean = (path or "").split("?", 1)[0].strip()
     if clean in IGNORED_EXACT:
         return True
     return any(clean == p or clean.startswith(p + "/") for p in IGNORED_PREFIXES)
+
+
+def classify_subsystem(
+    route: str = "",
+    action: str = "",
+    source: str = "bridge",
+    error_detail: str = "",
+    status_code: int = 200,
+) -> str:
+    blob = f"{route} {action} {error_detail}".lower()
+    if "policygate" in blob or "guardian" in blob or int(status_code or 200) == 403:
+        return "policygate"
+    if "polyskill" in blob or "/skills/" in blob:
+        return "polyskill"
+    if "deep_research" in blob or "research" in blob:
+        return "deep_research"
+    if "comment" in blob or "review_comments" in blob:
+        return "comments"
+    if "xray" in blob or "comfort" in blob or "explain" in blob or "lens/" in blob or "vault/" in blob:
+        return "lenses"
+    if "ollama" in blob or "llm" in blob:
+        return "ollama"
+    return "bridge"
+
+
+def latency_bucket_for(ms: float) -> str:
+    if ms < 50.0:
+        return "<50ms"
+    if ms < 250.0:
+        return "50-250ms"
+    if ms < 1000.0:
+        return "250ms-1s"
+    if ms < 5000.0:
+        return "1s-5s"
+    return ">5s"
 
 
 def parse_device_label(user_agent: str, explicit_device: str = "") -> str:
@@ -99,7 +146,7 @@ class ObservabilityCollector:
             self._route_stats.clear()
 
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
-        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=64)
+        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=128)
         with self._lock:
             self._subscribers.add(q)
         return q
@@ -136,12 +183,14 @@ class ObservabilityCollector:
         cid = str(client_id or "local")[:64]
         dlabel = str(device_label or "Local Client")[:48]
         err = str(error_detail or "")[:240]
+        subsystem = classify_subsystem(clean_route, clean_action, src, err, code)
 
         entry = {
             "id": uuid.uuid4().hex[:12],
             "ts": now,
             "isoTime": iso_time,
             "source": src,
+            "subsystem": subsystem,
             "method": str(method or ("ACTION" if src == "extension" else "GET")).upper(),
             "route": clean_route,
             "action": clean_action,
@@ -168,19 +217,23 @@ class ObservabilityCollector:
                     "firstSeen": now,
                     "lastSeen": now,
                     "requestCount": 1,
+                    "lastAction": clean_action,
                 }
             else:
                 cinfo["lastSeen"] = max(cinfo["lastSeen"], now)
                 if dlabel and dlabel != "Local Client":
                     cinfo["deviceLabel"] = dlabel
                 cinfo["requestCount"] += 1
+                cinfo["lastAction"] = clean_action
 
             rkey = (src, clean_action if src == "extension" else clean_route)
             rstat = self._route_stats.get(rkey)
             if rstat is None:
                 rstat = {
                     "key": rkey[1],
+                    "route": rkey[1],
                     "source": src,
+                    "subsystem": subsystem,
                     "count": 0,
                     "errors": 0,
                     "latencies": deque(maxlen=500),
@@ -200,13 +253,14 @@ class ObservabilityCollector:
             snap = self._build_snapshot_locked(now)
             subs = list(self._subscribers)
 
+        msg = {"type": "event", "event": entry, "snapshot": snap}
         for q in subs:
             try:
-                q.put_nowait(snap)
+                q.put_nowait(msg)
             except queue.Full:
                 try:
                     q.get_nowait()
-                    q.put_nowait(snap)
+                    q.put_nowait(msg)
                 except Exception:
                     pass
         return entry
@@ -231,9 +285,9 @@ class ObservabilityCollector:
         ]
         active_devices.sort(key=lambda c: c["lastSeen"], reverse=True)
 
-        # 20 buckets of 15s each (trailing 5 minutes) for RPM/traffic sparkline
+        # 24 rolling 15s buckets (trailing 6 minutes)
         bucket_sec = 15.0
-        num_buckets = 20
+        num_buckets = 24
         end_bucket = math.floor(now / bucket_sec) * bucket_sec
         start_bucket = end_bucket - (num_buckets - 1) * bucket_sec
         buckets = []
@@ -241,29 +295,62 @@ class ObservabilityCollector:
             b_start = start_bucket + i * bucket_sec
             b_end = b_start + bucket_sec
             in_b = [e for e in events_list if b_start <= e["ts"] < b_end]
+            cnt = len(in_b)
+            errs = sum(1 for e in in_b if not e["ok"])
             buckets.append({
                 "ts": b_start,
                 "label": datetime.fromtimestamp(b_start, tz=timezone.utc).strftime("%H:%M:%S"),
-                "count": len(in_b),
-                "errors": sum(1 for e in in_b if not e["ok"]),
+                "total": cnt,
+                "count": cnt,
+                "errors": errs,
             })
 
-        lat_series = [
-            {
+        # Last 40 individual requests with rolling avg & p95
+        tail_40 = events_list[-40:]
+        lat_series = []
+        running_lats: list[float] = []
+        for e in tail_40:
+            running_lats.append(e["latencyMs"])
+            sorted_run = sorted(running_lats)
+            lat_series.append({
                 "ts": e["ts"],
                 "label": e["isoTime"],
                 "latencyMs": e["latencyMs"],
                 "ok": e["ok"],
-            }
-            for e in events_list[-30:]
-        ]
+                "action": e["action"],
+                "subsystem": e["subsystem"],
+                "avgMs": round(sum(sorted_run) / len(sorted_run), 2),
+                "p95Ms": _percentile(sorted_run, 95.0),
+            })
+
+        # 5 latency histogram buckets
+        latency_buckets = {k: 0 for k in LATENCY_BUCKET_LABELS}
+        for e in events_list:
+            latency_buckets[latency_bucket_for(e["latencyMs"])] += 1
+
+        # Subsystem counts
+        subsystem_counts = {k: {"count": 0, "errors": 0, "avgMs": 0.0, "_sum": 0.0} for k in SUBSYSTEM_KEYS}
+        for e in events_list:
+            sk = e.get("subsystem") or "bridge"
+            if sk not in subsystem_counts:
+                subsystem_counts[sk] = {"count": 0, "errors": 0, "avgMs": 0.0, "_sum": 0.0}
+            subsystem_counts[sk]["count"] += 1
+            subsystem_counts[sk]["_sum"] += e["latencyMs"]
+            if not e["ok"]:
+                subsystem_counts[sk]["errors"] += 1
+        for sk, sv in subsystem_counts.items():
+            cnt = sv["count"]
+            sv["avgMs"] = round(sv["_sum"] / cnt, 2) if cnt > 0 else 0.0
+            del sv["_sum"]
 
         route_rows = []
         for r in self._route_stats.values():
             rlats = sorted(r["latencies"])
             route_rows.append({
                 "key": r["key"],
+                "route": r["route"],
                 "source": r["source"],
+                "subsystem": r["subsystem"],
                 "count": r["count"],
                 "errors": r["errors"],
                 "avgMs": round(sum(rlats) / len(rlats), 2) if rlats else 0.0,
@@ -274,8 +361,8 @@ class ObservabilityCollector:
             })
         route_rows.sort(key=lambda r: (r["lastSeen"], r["count"]), reverse=True)
 
-        recent = list(reversed(events_list[-80:]))
-        recent_errors = [e for e in recent if not e["ok"]][:20]
+        recent = list(reversed(events_list[-100:]))
+        recent_errors = [e for e in recent if not e["ok"]][:25]
 
         return {
             "uptimeSec": round(max(0.0, now - self._start_ts), 1),
@@ -289,7 +376,9 @@ class ObservabilityCollector:
             "maxLatencyMs": max_ms,
             "activeDevicesCount": len(active_devices),
             "activeDevices": active_devices,
-            "routeStats": route_rows[:30],
+            "subsystemCounts": subsystem_counts,
+            "latencyBuckets": latency_buckets,
+            "routeStats": route_rows[:40],
             "trafficSeries": buckets,
             "latencySeries": lat_series,
             "recentEvents": recent,

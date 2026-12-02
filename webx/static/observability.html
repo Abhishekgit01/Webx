@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Webx Observability Command Deck</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #06090f;
+      --panel: rgba(11, 16, 24, 0.84);
+      --panel-2: rgba(17, 24, 36, 0.92);
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --emerald: #10b981;
+      --cyan: #38bdf8;
+      --amber: #f59e0b;
+      --crimson: #f43f5e;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .deck {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 14px 18px 34px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .crosshair {
+      width: 14px;
+      height: 14px;
+      border: 1.5px solid var(--cyan);
+      border-radius: 50%;
+      position: relative;
+      display: inline-block;
+    }
+    .crosshair::after {
+      content: "";
+      position: absolute;
+      inset: 3px;
+      background: var(--cyan);
+      border-radius: 50%;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .sse-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(16, 185, 129, 0.14);
+      color: var(--emerald);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .sse-pill.polling {
+      background: rgba(245, 158, 11, 0.14);
+      color: var(--amber);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.8); }
+    }
+    .header-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .btn {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-family: var(--mono);
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover, .btn.active { border-color: var(--cyan); color: var(--cyan); }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 1020px) {
+      .hero { grid-template-columns: 1fr; }
+    }
+    .stage-card {
+      position: relative;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      min-height: 430px;
+      overflow: hidden;
+    }
+    #stage-3d {
+      width: 100%;
+      height: 430px;
+      position: relative;
+    }
+    #hud-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .hud-tag {
+      position: absolute;
+      top: 0;
+      left: 0;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: rgba(6, 9, 15, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text);
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .hud-title { font-weight: 700; color: var(--cyan); }
+    .hud-stat { color: var(--muted); font-size: 9px; }
+    .hud-device { border-color: rgba(16, 185, 129, 0.35); color: var(--emerald); }
+    .stage-overlay-top {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .stage-badge {
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 10px;
+      background: rgba(6, 9, 15, 0.85);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .tooltip {
+      position: fixed;
+      z-index: 50;
+      padding: 5px 9px;
+      border-radius: 6px;
+      background: rgba(6, 9, 15, 0.94);
+      border: 1px solid var(--cyan);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #stage-tooltip { position: absolute; }
+
+    .kpi-rail {
+      display: grid;
+      grid-template-rows: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .kpi-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .kpi-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 4px 0;
+    }
+    .kpi-val {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 24px;
+      font-weight: 700;
+    }
+    .kpi-sub {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .health-track {
+      height: 5px;
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .health-fill {
+      height: 100%;
+      background: var(--emerald);
+      transition: width 0.3s ease, background 0.3s ease;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .b-ok { background: rgba(16, 185, 129, 0.14); color: var(--emerald); }
+    .b-warn { background: rgba(245, 158, 11, 0.14); color: var(--amber); }
+    .b-err { background: rgba(244, 63, 94, 0.14); color: var(--crimson); }
+    .b-info { background: rgba(56, 189, 248, 0.14); color: var(--cyan); }
+    .device-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 900px) {
+      .charts-grid { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .panel-head h2 {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .chart-box {
+      padding: 10px 12px;
+      height: 200px;
+    }
+    .chart-box canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .donut-wrap {
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      align-items: center;
+      gap: 10px;
+      height: 200px;
+      padding: 10px 14px;
+    }
+    .donut-wrap canvas { width: 180px; height: 180px; }
+    .legend-list { display: flex; flex-direction: column; gap: 6px; font-family: var(--mono); font-size: 11px; }
+    .legend-item { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .legend-dot { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+
+    .ops-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 1020px) {
+      .ops-grid { grid-template-columns: 1fr; }
+    }
+    .table-wrap {
+      max-height: 330px;
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: var(--panel-2);
+      color: var(--muted);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }
+    td.mono { font-family: var(--mono); font-size: 11px; }
+    tr.clickable:hover { background: rgba(56, 189, 248, 0.07); cursor: pointer; }
+    .empty-row td { text-align: center; color: var(--muted); padding: 20px; font-style: italic; }
+    .search-inp {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 3px 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      width: 140px;
+    }
+    .inspector {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: rgba(6, 9, 15, 0.9);
+      font-family: var(--mono);
+      font-size: 11px;
+      white-space: pre-wrap;
+      max-height: 150px;
+      overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="deck">
+    <header class="topbar">
+      <div class="brand">
+        <span class="crosshair" aria-hidden="true"></span>
+        <h1>Webx Observability Command Deck</h1>
+        <span id="sse-pill" class="sse-pill"><span class="pulse-dot"></span><span id="sse-label">SSE CONNECTED</span></span>
+      </div>
+      <div class="header-right">
+        <span>Uptime: <strong id="hdr-uptime">00:00:00</strong></span>
+        <span>Events: <strong id="hdr-total">0</strong></span>
+        <button class="btn preset-btn active" type="button" data-preset="orbit">Orbit</button>
+        <button class="btn preset-btn" type="button" data-preset="top">Top-Down</button>
+        <button class="btn preset-btn" type="button" data-preset="core">Focus Core</button>
+        <button class="btn" id="pause-spin-btn" type="button">Pause Spin</button>
+        <a class="btn" href="/api/observability/metrics" target="_blank" rel="noopener">JSON</a>
+        <a class="btn" href="/metrics" target="_blank" rel="noopener">/metrics</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="stage-card">
+        <div class="stage-overlay-top">
+          <span class="stage-badge" id="stage-mode-badge">INITIALIZING 3D…</span>
+          <span class="stage-badge">Drag: Orbit · Scroll: Zoom · Live Packet Beams</span>
+        </div>
+        <div id="stage-3d"></div>
+        <div id="hud-layer"></div>
+        <div id="stage-tooltip" class="tooltip" hidden></div>
+      </div>
+
+      <div class="kpi-rail">
+        <article class="kpi-card">
+          <div class="kpi-head"><span>Request Traffic</span><span class="badge b-info">req/min</span></div>
+          <div class="kpi-row">
+            <span class="kpi-val" id="kpi-rpm">0</span>
+            <span class="kpi-sub">Total: <strong id="kpi-total">0</strong></span>
+          </div>
+          <div class="kpi-sub">Trailing 60-second sliding window</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head"><span>Error Monitoring</span><span id="kpi-err-badge" class="badge b-ok">0.00%</span></div>
+          <div class="kpi-row">
+            <span class="kpi-val" id="kpi-failed">0</span>
+            <span class="kpi-sub">HTTP &gt;= 400 / PolicyGate / Fail</span>
+          </div>
+          <div class="health-track"><div id="health-fill" class="health-fill" style="width:100%"></div></div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head"><span>Response Latency</span><span id="kpi-p95-badge" class="badge b-warn">P95: 0 ms</span></div>
+          <div class="kpi-row">
+            <span class="kpi-val" id="kpi-avg-lat">0 ms</span>
+            <span class="kpi-sub" id="kpi-lat-sub">P50: 0 ms · Max: 0 ms</span>
+          </div>
+          <div class="kpi-sub">Real perf_counter &amp; performance.now()</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head"><span>Active Users / Devices</span><span class="badge b-ok">5m window</span></div>
+          <div class="kpi-row">
+            <span class="kpi-val" id="kpi-devices">0</span>
+            <span class="kpi-sub">Distinct X-Webx-Client-Id</span>
+          </div>
+          <div id="device-chips" class="device-chips"></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="charts-grid" aria-label="Telemetry Analytics Charts">
+      <article class="panel">
+        <div class="panel-head"><h2>Request Traffic &amp; Errors Over Time</h2><span class="kpi-sub">24 × 15s buckets</span></div>
+        <div class="chart-box"><canvas id="chart-traffic"></canvas></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head"><h2>Latency Telemetry (Avg, P95 Ceiling &amp; Scatter)</h2><span class="kpi-sub">Last 40 requests</span></div>
+        <div class="chart-box"><canvas id="chart-latency"></canvas></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head"><h2>Latency Histogram Distribution</h2><span class="kpi-sub">5 precision buckets</span></div>
+        <div class="chart-box"><canvas id="chart-hist"></canvas></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head"><h2>Subsystem Traffic &amp; Error Share</h2><span class="kpi-sub">Hover slice/legend</span></div>
+        <div class="donut-wrap">
+          <canvas id="chart-donut"></canvas>
+          <div id="donut-legend" class="legend-list"></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="ops-grid" aria-label="Operations Deck">
+      <article class="panel">
+        <div class="panel-head"><h2>Active Devices &amp; Endpoint Performance</h2><span class="kpi-sub" id="route-count">0 routes</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-sort="key">Route / Action</th>
+                <th data-sort="subsystem">Subsystem</th>
+                <th data-sort="count">Hits</th>
+                <th data-sort="errors">Err</th>
+                <th data-sort="avgMs">Avg ms</th>
+                <th data-sort="p95Ms">P95 ms</th>
+                <th data-sort="lastStatus">Status</th>
+              </tr>
+            </thead>
+            <tbody id="routes-tbody">
+              <tr class="empty-row"><td colspan="7">0 routes recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <h2>Live Streaming Telemetry Console</h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button class="btn filter-btn active" type="button" data-filter="all">All</button>
+            <button class="btn filter-btn" type="button" data-filter="errors">Errors</button>
+            <button class="btn filter-btn" type="button" data-filter="bridge">Bridge</button>
+            <button class="btn filter-btn" type="button" data-filter="extension">Extension</button>
+            <input class="search-inp" id="console-search" type="search" placeholder="Filter route/device…" aria-label="Filter telemetry console" />
+            <button class="btn" id="pause-scroll-btn" type="button">Pause Scroll</button>
+          </div>
+        </div>
+        <div id="console-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Source</th>
+                <th>Action / Route</th>
+                <th>Status</th>
+                <th>Latency</th>
+                <th>Device</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr class="empty-row"><td colspan="6">0 live events — interact with Webx to watch real packets traverse the 3D topology</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <pre id="event-inspector" class="inspector" hidden></pre>
+      </article>
+    </section>
+  </div>
+
+  <div id="chart-tooltip" class="tooltip" hidden></div>
+
+  <script type="module">
+    import { createObservability3DStage } from "/observability/assets/observability_3d.js";
+    import { createChartsController } from "/observability/assets/observability_charts.js";
+
+    const $ = (id) => document.getElementById(id);
+    const state = {
+      snap: null,
+      filter: "all",
+      search: "",
+      sortKey: "lastSeen",
+      sortAsc: false,
+      pauseScroll: false,
+      animNums: {},
+    };
+
+    function clearEl(el) {
+      while (el && el.firstChild) el.removeChild(el.firstChild);
+    }
+
+    function fmtClock(sec) {
+      const s = Math.max(0, Math.floor(Number(sec || 0)));
+      const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+      const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+      const ss = String(s % 60).padStart(2, "0");
+      return `${hh}:${mm}:${ss}`;
+    }
+
+    function animateValue(el, key, target, suffix = "", decimals = 0) {
+      if (!el) return;
+      const start = Number(state.animNums[key] ?? 0);
+      const end = Number(target || 0);
+      state.animNums[key] = end;
+      if (Math.abs(end - start) < 0.01) {
+        el.textContent = end.toFixed(decimals) + suffix;
+        return;
+      }
+      const t0 = performance.now();
+      const dur = 260;
+      function step(now) {
+        const p = Math.min(1, (now - t0) / dur);
+        const cur = start + (end - start) * p;
+        el.textContent = cur.toFixed(decimals) + suffix;
+        if (p < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+
+    function makeBadge(text, cls) {
+      const sp = document.createElement("span");
+      sp.className = `badge ${cls}`;
+      sp.textContent = text;
+      return sp;
+    }
+
+    const stage = await createObservability3DStage({
+      container: $("stage-3d"),
+      hudLayer: $("hud-layer"),
+      tooltipEl: $("stage-tooltip"),
+      modeBadgeEl: $("stage-mode-badge"),
+    });
+
+    const charts = createChartsController({
+      trafficCanvas: $("chart-traffic"),
+      latencyCanvas: $("chart-latency"),
+      histCanvas: $("chart-hist"),
+      donutCanvas: $("chart-donut"),
+      donutLegendEl: $("donut-legend"),
+      tooltipEl: $("chart-tooltip"),
+    });
+
+    function renderRoutes() {
+      const routes = [...((state.snap && state.snap.routeStats) || [])];
+      routes.sort((a, b) => {
+        const av = a[state.sortKey];
+        const bv = b[state.sortKey];
+        if (typeof av === "number" && typeof bv === "number") return state.sortAsc ? av - bv : bv - av;
+        return state.sortAsc ? String(av || "").localeCompare(String(bv || "")) : String(bv || "").localeCompare(String(av || ""));
+      });
+      $("route-count").textContent = `${routes.length} routes`;
+      const tbody = $("routes-tbody");
+      clearEl(tbody);
+      if (!routes.length) {
+        const tr = document.createElement("tr");
+        tr.className = "empty-row";
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.textContent = "0 routes recorded yet.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      routes.forEach((r) => {
+        const tr = document.createElement("tr");
+        const c1 = document.createElement("td"); c1.className = "mono"; c1.textContent = r.route || r.key;
+        const c2 = document.createElement("td"); c2.appendChild(makeBadge(r.subsystem || r.source, "b-info"));
+        const c3 = document.createElement("td"); c3.className = "mono"; c3.textContent = String(r.count);
+        const c4 = document.createElement("td"); c4.className = "mono"; c4.textContent = String(r.errors);
+        const c5 = document.createElement("td"); c5.className = "mono"; c5.textContent = Number(r.avgMs || 0).toFixed(1);
+        const c6 = document.createElement("td"); c6.className = "mono"; c6.textContent = Number(r.p95Ms || 0).toFixed(1);
+        const c7 = document.createElement("td"); c7.appendChild(makeBadge(String(r.lastStatus), r.lastOk ? "b-ok" : "b-err"));
+        tr.append(c1, c2, c3, c4, c5, c6, c7);
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderConsole() {
+      const evs = (state.snap && state.snap.recentEvents) || [];
+      const q = state.search.toLowerCase();
+      const filtered = evs.filter((e) => {
+        if (state.filter === "errors" && e.ok) return false;
+        if (state.filter === "bridge" && e.source !== "bridge") return false;
+        if (state.filter === "extension" && e.source !== "extension") return false;
+        if (q) {
+          const blob = `${e.action} ${e.route} ${e.deviceLabel} ${e.clientId} ${e.errorDetail}`.toLowerCase();
+          if (!blob.includes(q)) return false;
+        }
+        return true;
+      });
+      const tbody = $("events-tbody");
+      clearEl(tbody);
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        tr.className = "empty-row";
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.textContent = evs.length
+          ? "No matching events for current filter."
+          : "0 live events — interact with Webx to watch real packets traverse the 3D topology";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      filtered.forEach((e) => {
+        const tr = document.createElement("tr");
+        tr.className = "clickable";
+        const c1 = document.createElement("td"); c1.className = "mono"; c1.textContent = e.isoTime || "";
+        const c2 = document.createElement("td"); c2.appendChild(makeBadge(e.source, e.source === "extension" ? "b-info" : "b-ok"));
+        const c3 = document.createElement("td"); c3.className = "mono"; c3.textContent = e.action || e.route;
+        const c4 = document.createElement("td"); c4.appendChild(makeBadge(String(e.statusCode || (e.ok ? 200 : "ERR")), e.ok ? "b-ok" : "b-err"));
+        const c5 = document.createElement("td"); c5.className = "mono"; c5.textContent = `${Number(e.latencyMs || 0).toFixed(1)} ms`;
+        const c6 = document.createElement("td"); c6.className = "mono"; c6.textContent = e.deviceLabel || e.clientId;
+        tr.append(c1, c2, c3, c4, c5, c6);
+        tr.addEventListener("click", () => {
+          const insp = $("event-inspector");
+          insp.hidden = false;
+          insp.textContent = JSON.stringify(e, null, 2);
+        });
+        tbody.appendChild(tr);
+      });
+      if (!state.pauseScroll && $("console-wrap")) {
+        $("console-wrap").scrollTop = 0;
+      }
+    }
+
+    function applySnapshot(snap) {
+      if (!snap) return;
+      state.snap = snap;
+      $("hdr-uptime").textContent = fmtClock(snap.uptimeSec);
+      $("hdr-total").textContent = String(snap.totalRequests || 0);
+      animateValue($("kpi-rpm"), "rpm", snap.requestsPerMin || 0);
+      $("kpi-total").textContent = String(snap.totalRequests || 0);
+      animateValue($("kpi-failed"), "failed", snap.failedRequests || 0);
+
+      const errPct = Number(snap.errorRatePct || 0);
+      const errBadge = $("kpi-err-badge");
+      errBadge.textContent = `${errPct.toFixed(2)}%`;
+      errBadge.className = `badge ${errPct === 0 ? "b-ok" : (errPct < 10 ? "b-warn" : "b-err")}`;
+      const fill = $("health-fill");
+      fill.style.width = `${Math.max(4, 100 - errPct)}%`;
+      fill.style.background = errPct === 0 ? "#10b981" : (errPct < 10 ? "#f59e0b" : "#f43f5e");
+
+      animateValue($("kpi-avg-lat"), "avgLat", snap.avgLatencyMs || 0, " ms", 1);
+      $("kpi-p95-badge").textContent = `P95: ${Number(snap.p95LatencyMs || 0).toFixed(1)} ms`;
+      $("kpi-lat-sub").textContent = `P50: ${Number(snap.p50LatencyMs || 0).toFixed(1)} ms · Max: ${Number(snap.maxLatencyMs || 0).toFixed(1)} ms`;
+
+      animateValue($("kpi-devices"), "devices", snap.activeDevicesCount || 0);
+      const chips = $("device-chips");
+      clearEl(chips);
+      (snap.activeDevices || []).slice(0, 6).forEach((d) => {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = `${d.deviceLabel || d.clientId} (${d.requestCount})`;
+        chips.appendChild(chip);
+      });
+
+      stage.updateSnapshot(snap);
+      charts.update(snap);
+      renderRoutes();
+      renderConsole();
+    }
+
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".preset-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        stage.setPreset(btn.getAttribute("data-preset"));
+      });
+    });
+
+    $("pause-spin-btn").addEventListener("click", () => {
+      const paused = stage.togglePause();
+      $("pause-spin-btn").textContent = paused ? "Resume Spin" : "Pause Spin";
+      $("pause-spin-btn").classList.toggle("active", paused);
+    });
+
+    document.querySelectorAll(".filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filter = btn.getAttribute("data-filter") || "all";
+        document.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderConsole();
+      });
+    });
+
+    $("console-search").addEventListener("input", (e) => {
+      state.search = e.target.value || "";
+      renderConsole();
+    });
+
+    $("pause-scroll-btn").addEventListener("click", () => {
+      state.pauseScroll = !state.pauseScroll;
+      $("pause-scroll-btn").textContent = state.pauseScroll ? "Resume Scroll" : "Pause Scroll";
+      $("pause-scroll-btn").classList.toggle("active", state.pauseScroll);
+    });
+
+    document.querySelectorAll("th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const k = th.getAttribute("data-sort");
+        if (state.sortKey === k) state.sortAsc = !state.sortAsc;
+        else { state.sortKey = k; state.sortAsc = false; }
+        renderRoutes();
+      });
+    });
+
+    let pollTimer = null;
+    function fetchSnap() {
+      fetch("/api/observability/metrics", { cache: "no-store" })
+        .then((r) => r.json())
+        .then(applySnapshot)
+        .catch(() => {});
+    }
+    function setSseState(ok) {
+      $("sse-pill").classList.toggle("polling", !ok);
+      $("sse-label").textContent = ok ? "SSE CONNECTED" : "POLLING (2s)";
+    }
+
+    fetchSnap();
+    if (typeof EventSource !== "undefined") {
+      const es = new EventSource("/api/observability/stream");
+      es.onopen = () => { setSseState(true); if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "snapshot" && msg.data) {
+            applySnapshot(msg.data);
+          } else if (msg.type === "event") {
+            if (msg.snapshot) applySnapshot(msg.snapshot);
+            if (msg.event) stage.firePacket(msg.event);
+          } else if (msg.totalRequests !== undefined) {
+            applySnapshot(msg);
+          }
+        } catch (_e) {}
+      };
+      es.onerror = () => {
+        setSseState(false);
+        if (!pollTimer) pollTimer = setInterval(fetchSnap, 2000);
+      };
+    } else {
+      setSseState(false);
+      pollTimer = setInterval(fetchSnap, 2000);
+    }
+  </script>
+</body>
+</html>
