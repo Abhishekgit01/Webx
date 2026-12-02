@@ -384,8 +384,22 @@
   async function handleMessage(type, payload = {}, sender = null) {
     const tabId = (payload && payload.tabId) || (sender && sender.tab && sender.tab.id);
     switch (type) {
-      case "polyskill:run":
-        return await runOrchestrated({ ...(payload || {}), tabId });
+      case "polyskill:run": {
+        const t0 = performance.now();
+        const res = await runOrchestrated({ ...(payload || {}), tabId });
+        if (typeof self !== "undefined" && typeof self.__webxEmitObs === "function") {
+          const skName = (payload && payload.skill) || "run";
+          self.__webxEmitObs({
+            action: `polyskill/${skName}`,
+            route: `polyskill/${skName}`,
+            ok: Boolean(res && res.ok),
+            statusCode: res && res.haltedByPolicy ? 403 : (res && res.ok ? 200 : 500),
+            latencyMs: performance.now() - t0,
+            errorDetail: (res && (res.error || (res.haltedByPolicy ? "PolicyGate halted" : ""))) || "",
+          });
+        }
+        return res;
+      }
       case "polyskill:adaptersGet":
         return { ok: true, adapters: await getAdapters() };
       case "polyskill:adaptersSet":
@@ -507,6 +521,7 @@
         const site = (() => {
           try { return startUrl ? new URL(startUrl).host : "unknown"; } catch (_e) { return "unknown"; }
         })();
+        const t0 = performance.now();
         const skill = comp.compileDemo(events, {
           narration: (payload && payload.narration) || (rec && rec.narration) || "",
           site,
@@ -514,9 +529,15 @@
           origin,
         });
         if (skill.blueprint === "custom_workflow" && (!skill.steps || !skill.steps.length)) {
+          if (typeof self !== "undefined" && typeof self.__webxEmitObs === "function") {
+            self.__webxEmitObs({ action: "polyskill/compile", route: "polyskill/compile", ok: false, statusCode: 400, latencyMs: performance.now() - t0, errorDetail: "No actions recorded" });
+          }
           return { ok: false, error: "No actions were recorded. Stay on the target site while recording." };
         }
         await chrome.storage.local.set({ webx_polyskill_draft_v1: skill }).catch(() => { });
+        if (typeof self !== "undefined" && typeof self.__webxEmitObs === "function") {
+          self.__webxEmitObs({ action: "polyskill/compile", route: "polyskill/compile", ok: true, statusCode: 200, latencyMs: performance.now() - t0 });
+        }
         return {
           ok: true,
           eventsCount: events.length,
@@ -529,6 +550,7 @@
       }
       case "polyskill:selfTest": {
         if (!tabId) return { ok: false, error: "no_active_tab" };
+        const t0 = performance.now();
         const sk = (payload && payload.skill) || {};
         const tabInfo = await chrome.tabs.get(tabId).catch(() => null);
         const tabOrigin = (() => { try { return new URL((tabInfo && tabInfo.url) || "").origin; } catch (_e) { return ""; } })();
@@ -556,6 +578,16 @@
           const next = [sk, ...list.filter((x) => x && x.id !== sk.id)].slice(0, 20);
           await chrome.storage.local.set({ [SKILLS_KEY]: next });
           saved = true;
+        }
+        if (typeof self !== "undefined" && typeof self.__webxEmitObs === "function") {
+          self.__webxEmitObs({
+            action: "polyskill/self_test",
+            route: "polyskill/self_test",
+            ok: Boolean(runRes && runRes.ok),
+            statusCode: runRes && runRes.haltedByPolicy ? 403 : (runRes && runRes.ok ? 200 : 500),
+            latencyMs: performance.now() - t0,
+            errorDetail: (runRes && (runRes.error || (runRes.haltedByPolicy ? "PolicyGate halted" : ""))) || "",
+          });
         }
         return { ...(runRes || { ok: false }), saved };
       }

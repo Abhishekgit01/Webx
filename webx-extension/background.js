@@ -3,6 +3,77 @@
 
 importScripts("providers.js", "policy.js", "receipt.js", "vault.js", "skills_recorder.js", "polyskill_compiler.js", "polyskill_worker.js");
 
+const OBS_BRIDGE_BASE = "http://127.0.0.1:8766";
+const OBS_CLIENT_KEY = "webx_obs_client_id_v1";
+let obsIdentityPromise = null;
+
+function detectObsDeviceLabel() {
+  const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+  const low = ua.toLowerCase();
+  const browser = low.includes("brave") ? "Brave Extension" : (low.includes("edg/") ? "Edge Extension" : "Chrome Extension");
+  const os = low.includes("linux") ? "Linux" : (low.includes("mac") ? "macOS" : (low.includes("win") ? "Windows" : ""));
+  return os ? `${browser} · ${os}` : browser;
+}
+
+async function getObsIdentity() {
+  if (obsIdentityPromise) return obsIdentityPromise;
+  obsIdentityPromise = (async () => {
+    let clientId = "";
+    try {
+      const d = await chrome.storage.local.get(OBS_CLIENT_KEY);
+      clientId = d && d[OBS_CLIENT_KEY] ? String(d[OBS_CLIENT_KEY]) : "";
+    } catch (_e) {}
+    if (!clientId) {
+      const rnd = (typeof crypto !== "undefined" && crypto.randomUUID)
+        ? crypto.randomUUID().split("-")[0]
+        : Math.random().toString(36).slice(2, 10);
+      clientId = `webx_device_${rnd}`;
+      try { await chrome.storage.local.set({ [OBS_CLIENT_KEY]: clientId }); } catch (_e) {}
+    }
+    return { clientId, deviceLabel: detectObsDeviceLabel() };
+  })();
+  return obsIdentityPromise;
+}
+
+const rawFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async function webxObsFetch(input, init = {}) {
+  try {
+    const urlStr = typeof input === "string" ? input : (input && input.url) || "";
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost):8766\//i.test(urlStr)) {
+      const id = await getObsIdentity();
+      const headers = new Headers((init && init.headers) || (typeof input !== "string" && input && input.headers) || undefined);
+      if (!headers.has("X-Webx-Client-Id")) headers.set("X-Webx-Client-Id", id.clientId);
+      if (!headers.has("X-Webx-Device")) headers.set("X-Webx-Device", id.deviceLabel);
+      return rawFetch(input, { ...(init || {}), headers });
+    }
+  } catch (_e) {}
+  return rawFetch(input, init);
+};
+
+function emitObsEvent({ action = "", route = "", ok = true, statusCode = null, latencyMs = 0, errorDetail = "" } = {}) {
+  getObsIdentity()
+    .then((id) => rawFetch(`${OBS_BRIDGE_BASE}/api/observability/event`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webx-Client-Id": id.clientId,
+        "X-Webx-Device": id.deviceLabel,
+      },
+      body: JSON.stringify({
+        action,
+        route: route || action,
+        ok: Boolean(ok),
+        statusCode: statusCode || (ok ? 200 : 500),
+        latencyMs: Math.max(0, Number(latencyMs || 0)),
+        clientId: id.clientId,
+        deviceLabel: id.deviceLabel,
+        errorDetail: String(errorDetail || ""),
+      }),
+    }))
+    .catch(() => {});
+}
+self.__webxEmitObs = emitObsEvent;
+
 const SETTINGS_KEY = "webxSettings";
 const STATE_KEY = "webxState";
 const CAPTURE_KEY = "webxCapture";
@@ -1896,6 +1967,47 @@ async function handleMessage(message, sender) {
   if (typeof type === "string" && type.startsWith("polyskill:") && self.__webxPolySkillWorker) {
     return await self.__webxPolySkillWorker.handleMessage(type, payload, sender);
   }
+  const OBS_ACTION_MAP = {
+    "xray:analyze": "lens/xray",
+    "lens:comfort": "lens/comfort",
+    "explain:element": "lens/explain",
+    "explain:toggle": "lens/explain",
+    "vault:unlock": "vault/unlock",
+    "webx:deepResearch": "hud/deep_research",
+    "webx:reviewComments": "hud/comment_review",
+  };
+  const obsAction = OBS_ACTION_MAP[type] || "";
+  const obsT0 = obsAction ? performance.now() : 0;
+  try {
+    const res = await dispatchWebxMessage(type, payload, sender);
+    if (obsAction) {
+      const ok = !res || res.ok !== false;
+      emitObsEvent({
+        action: obsAction,
+        route: obsAction,
+        ok,
+        statusCode: ok ? 200 : 500,
+        latencyMs: performance.now() - obsT0,
+        errorDetail: (!ok && res && res.error) ? String(res.error) : "",
+      });
+    }
+    return res;
+  } catch (err) {
+    if (obsAction) {
+      emitObsEvent({
+        action: obsAction,
+        route: obsAction,
+        ok: false,
+        statusCode: 500,
+        latencyMs: performance.now() - obsT0,
+        errorDetail: String((err && err.message) || err),
+      });
+    }
+    throw err;
+  }
+}
+
+async function dispatchWebxMessage(type, payload, sender) {
   switch (type) {
     case "state:get": {
       const state = await getState();

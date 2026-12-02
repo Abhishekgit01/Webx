@@ -6968,6 +6968,14 @@ async function init() {
     });
   }
 
+  if ($("open-observability-btn")) {
+    $("open-observability-btn").addEventListener("click", () => {
+      if (chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: "http://127.0.0.1:8766/observability", active: true }).catch(() => { });
+      }
+    });
+  }
+
   if ($("tab-skills")) {
     $("tab-skills").addEventListener("click", () => {
       refreshPolySkillAdapters().catch(() => { });

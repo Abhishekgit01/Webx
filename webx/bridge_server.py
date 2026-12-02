@@ -15,6 +15,7 @@ import hashlib
 import inspect
 import json
 import os
+import queue
 import re
 import tempfile
 import threading
@@ -37,6 +38,8 @@ from webx.dryrun_audit import (
 from webx.explain_beats import generate_explain_beats
 from webx.memory_store import LocalMemoryStore
 from webx.mindmap_gen import MindmapGenerator
+from webx.observability import collector as obs_collector, extract_client_identity, is_ignored_path
+from webx.observability_ui import render_observability_html
 from webx.pocket_export import PocketBundleStore
 from webx.prereq_learning import explain_prerequisite, extract_prereq_graph, extract_prerequisites
 from webx.providers.llm_adapters import OpenAICompatibleLLMProvider
@@ -295,14 +298,20 @@ def create_bridge_server(
     }
 
     class BridgeHandler(BaseHTTPRequestHandler):
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self._obs_status = int(code)
+            super().send_response(code, message)
+
         def _send_cors_headers(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Webx-Client-Id, X-Webx-Device")
             self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Access-Control-Expose-Headers", "X-Webx-TTS-Provider, X-Webx-TTS-Model, X-Webx-TTS-Fallback")
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            if int(status) >= 400 and isinstance(payload, dict) and payload.get("error"):
+                self._obs_error = str(payload.get("error"))
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self._send_cors_headers()
@@ -381,9 +390,95 @@ def create_bridge_server(
             self._send_cors_headers()
             self.end_headers()
 
+        def _record_bridge_call(self, method: str, path: str, t0: float) -> None:
+            if is_ignored_path(path):
+                return
+            lat_ms = (time.perf_counter() - t0) * 1000.0
+            client_ip = self.client_address[0] if self.client_address else "127.0.0.1"
+            cid, dev = extract_client_identity(self.headers, client_ip)
+            status_code = int(getattr(self, "_obs_status", 200) or 200)
+            err = str(getattr(self, "_obs_error", "") or "")
+            obs_collector.record_event(
+                source="bridge",
+                method=method,
+                route=path,
+                action=path,
+                status_code=status_code,
+                ok=(status_code < 400),
+                latency_ms=lat_ms,
+                client_id=cid,
+                device_label=dev,
+                error_detail=err,
+            )
+
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
+            t0 = time.perf_counter()
+            self._obs_status = 200
+            self._obs_error = ""
+            try:
+                self._dispatch_GET()
+            except Exception as exc:
+                self._obs_status = 500
+                self._obs_error = str(exc)
+                try:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                except Exception:
+                    pass
+            finally:
+                self._record_bridge_call("GET", path, t0)
+
+        def _dispatch_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
             qs = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            if path == "/observability":
+                body = render_observability_html().encode("utf-8")
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == "/api/observability/metrics":
+                self._send_json(200, obs_collector.snapshot())
+                return
+            if path == "/metrics":
+                body = obs_collector.render_prometheus().encode("utf-8")
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == "/api/observability/stream":
+                sub_q = obs_collector.subscribe()
+                try:
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    init_msg = f"data: {json.dumps(obs_collector.snapshot())}\n\n".encode("utf-8")
+                    self.wfile.write(init_msg)
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            snap = sub_q.get(timeout=2.0)
+                            payload = f"data: {json.dumps(snap)}\n\n".encode("utf-8")
+                        except queue.Empty:
+                            payload = b": keepalive\n\n"
+                        self.wfile.write(payload)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+                finally:
+                    obs_collector.unsubscribe(sub_q)
+                return
             if path == "/tts/stream":
                 text = str((qs.get("text") or [""])[0]).strip()
                 voice = str((qs.get("voice") or ["Juno"])[0]).strip()
@@ -465,7 +560,56 @@ def create_bridge_server(
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
+            t0 = time.perf_counter()
+            self._obs_status = 200
+            self._obs_error = ""
+            try:
+                self._dispatch_POST()
+            except Exception as exc:
+                self._obs_status = 500
+                self._obs_error = str(exc)
+                try:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                except Exception:
+                    pass
+            finally:
+                self._record_bridge_call("POST", path, t0)
+
+        def _dispatch_POST(self) -> None:
+            path = self.path.split("?", 1)[0]
             raw = self._read_body()
+
+            if path == "/api/observability/event":
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                    return
+                client_ip = self.client_address[0] if self.client_address else "127.0.0.1"
+                hdr_cid, hdr_dev = extract_client_identity(self.headers, client_ip)
+                cid = str(data.get("clientId") or hdr_cid).strip() or hdr_cid
+                dev = str(data.get("deviceLabel") or hdr_dev).strip() or hdr_dev
+                act = str(data.get("action") or data.get("route") or "extension/action").strip()
+                rt = str(data.get("route") or act).strip()
+                ok_val = data.get("ok")
+                is_ok = True if ok_val is None else bool(ok_val)
+                code = int(data.get("statusCode") or (200 if is_ok else 500))
+                lat_ms = float(data.get("latencyMs") or 0.0)
+                err = str(data.get("errorDetail") or "")
+                entry = obs_collector.record_event(
+                    source="extension",
+                    method="ACTION",
+                    route=rt,
+                    action=act,
+                    status_code=code,
+                    ok=is_ok,
+                    latency_ms=lat_ms,
+                    client_id=cid,
+                    device_label=dev,
+                    error_detail=err,
+                )
+                self._send_json(200, {"ok": True, "id": entry["id"]})
+                return
 
             if path == "/explain":
                 try:
